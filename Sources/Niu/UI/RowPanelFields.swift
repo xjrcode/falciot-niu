@@ -1,0 +1,348 @@
+import AppKit
+import SwiftUI
+
+/// The Row panel's fields are drawn cheaply (`FieldSummary`: SwiftUI text and shapes, no AppKit view), and only the
+/// field the pointer rests on, the one being edited (focused, with typed text not staged, or with its list open) and
+/// the one last clicked or reached with Tab have the real editor (`FieldEditor`: a text field, menus, buttons, the
+/// code editor). With a real editor for every field (about 50 on a wide table), each field coming into view while the
+/// panel scrolled added AppKit views to the window, and the window then went over every view it holds for the regions
+/// it can be dragged by, in the frame (stack samples of the `window-perf` scene, on screen: half the scroll's frames
+/// late, some by 100–400 ms).
+@MainActor @Observable
+final class RowPanelLive {
+    /// The field the pointer rests on (after `rest`, never while the panel scrolls).
+    private(set) var hovered: Int?
+    /// The field last clicked, focused or reached with Tab: stays live until another one is.
+    var pinned: Int?
+    /// Fields with typed text not staged, and fields with their value list open.
+    private(set) var drafts: Set<Int> = []
+    private(set) var busy: Set<Int> = []
+    /// What a field made live from its summary does first (consumed by its editor).
+    private(set) var activation: (index: Int, kind: FieldActivation)?
+    /// A field to bring into view and focus (`focusRequest` counts the requests).
+    private(set) var focusTarget: (index: Int, text: Bool)?
+    private(set) var focusRequest = 0
+
+    @ObservationIgnored private var pending: Int?
+    /// The last one made (the self-test drives a panel's fields through it, as clicks and the pointer do).
+    @ObservationIgnored static weak var lastMade: RowPanelLive?
+    init() { Self.lastMade = self }
+    /// How long the pointer rests on a field before it gets its editor: a pointer crossing the panel makes none.
+    static let rest: TimeInterval = 0.08
+
+    func isLive(_ i: Int) -> Bool { i == hovered || i == pinned || drafts.contains(i) || busy.contains(i) }
+
+    func hover(_ i: Int, inside: Bool) {
+        guard inside else { if pending == i { pending = nil }; return }
+        pending = i
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rest) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pending == i, self.hovered != i, !ScrollPerf.rowPanel.scrolling else { return }
+                self.hovered = i
+            }
+        }
+    }
+
+    func setDraft(_ i: Int, _ on: Bool) {
+        if on, !drafts.contains(i) { drafts.insert(i) } else if !on, drafts.contains(i) { drafts.remove(i) }
+    }
+
+    func setBusy(_ i: Int, _ on: Bool) {
+        if on, !busy.contains(i) { busy.insert(i) } else if !on, busy.contains(i) { busy.remove(i) }
+    }
+
+    /// Makes field `i` live (a click on its summary, VoiceOver, Tab) and asks for it to be shown and, for a text,
+    /// focused.
+    func activate(_ i: Int, _ kind: FieldActivation) {
+        pinned = i
+        activation = kind == .look ? nil : (i, kind)
+        focusTarget = (i, kind == .typeText || kind == .typeOverBadge)
+        focusRequest += 1
+    }
+
+    func activationDone(_ i: Int) { if activation?.index == i { activation = nil } }
+
+    /// Another row (or set of rows): no field is live.
+    func reset() {
+        hovered = nil; pinned = nil; pending = nil
+        if !drafts.isEmpty { drafts = [] }
+        if !busy.isEmpty { busy = [] }
+        activation = nil
+    }
+}
+
+/// What a field made live from its summary does first.
+enum FieldActivation: Equatable {
+    /// Nothing: the editor is shown.
+    case look
+    /// Its text field takes the focus.
+    case typeText
+    /// NULL or DEFAULT: typing a value in place of the badge.
+    case typeOverBadge
+    /// Its value list opens.
+    case openChoices
+}
+
+/// A field's summary or, while it is live, its editor (`RowPanelLive`). The pointer resting on it makes it live.
+struct LiveField<Summary: View, Editor: View>: View {
+    let index: Int
+    let live: RowPanelLive
+    @ViewBuilder let summary: () -> Summary
+    @ViewBuilder let editor: () -> Editor
+
+    var body: some View {
+        Group {
+            if live.isLive(index) { editor() } else { summary() }
+        }
+        .onHover { live.hover(index, inside: $0) }
+    }
+}
+
+/// A Row panel field drawn as its editor looks, without its controls: the name and type, the marks, and the value as
+/// the text field, the NULL / DEFAULT badge, the value list's button or the code editor shows it, at the same height
+/// (`FieldEditor.textCap`, `TallValueField.shownHeight`). A click makes the field live and does what the click would
+/// have done there; VoiceOver reads it as a button with the field's name and value.
+struct FieldSummary: View {
+    let name: String
+    let type: String
+    let value: Cell
+    var isDefault = false
+    var mixed = false
+    let editable: Bool
+    var links: [GridMenuItem] = []
+    var choices: [ValueChoice]? = nil
+    var isBoolean = false
+    var hasMenu = false
+    var heightKey: String? = nil
+    let activate: (FieldActivation) -> Void
+
+    var body: some View {
+        let _ = MainStallWatch.count("row panel: field summary body")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(verbatim: name).font(.callout.weight(.medium))
+                Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
+                Spacer()
+                linkMark
+                if editable && hasMenu { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
+            }
+            .frame(height: FieldEditor.headerHeight)
+            valueArea
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { activate(firstActivation) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: spokenValue))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activate(firstActivation) }
+        .accessibilityActions {
+            if realLinks.count == 1 { Button(L("Go to Referenced Row")) { realLinks[0].action() } }
+        }
+    }
+
+    private var realLinks: [GridMenuItem] { links.filter { !$0.isHeader && !$0.title.isEmpty } }
+
+    private var hasChoices: Bool { (choices.map { !$0.isEmpty } ?? false) && editable }
+    private var showsBadge: Bool { !hasChoices && (isDefault || value == nil) && !mixed }
+    private var isTall: Bool { !hasChoices && !showsBadge && !mixed && TallValueField.wants(type: type, value: value) }
+
+    private var firstActivation: FieldActivation {
+        guard editable else { return .look }
+        if hasChoices { return isBoolean ? .look : .openChoices }
+        if showsBadge { return .typeOverBadge }
+        return isTall ? .look : .typeText
+    }
+
+    private var spokenValue: String { Self.spoken(value: value, isDefault: isDefault, mixed: mixed, isBoolean: isBoolean) }
+
+    /// What VoiceOver reads as a field's value: the value, NULL, DEFAULT, "empty string" or "Multiple values".
+    static func spoken(value: Cell, isDefault: Bool, mixed: Bool, isBoolean: Bool) -> String {
+        if mixed { return L("Multiple values") }
+        if isDefault { return "DEFAULT" }
+        guard let v = value else { return "NULL" }
+        if isBoolean { return BoolColumn.display(v) ?? v }
+        return v.isEmpty ? L("empty string") : v
+    }
+
+    @ViewBuilder private var linkMark: some View {
+        if !realLinks.isEmpty {
+            Image(systemName: GridCell.outSymbol).foregroundStyle(Color.paletteIcon)
+                .contentShape(Rectangle())
+                .onTapGesture { if realLinks.count == 1 { realLinks[0].action() } else { activate(.look) } }
+        }
+    }
+
+    @ViewBuilder private var valueArea: some View {
+        if hasChoices {
+            FieldEditor.choiceLabel(title: FieldEditor.choiceTitle(value: value, isDefault: isDefault, mixed: mixed, isBoolean: isBoolean),
+                                    value: value, isDefault: isDefault, mixed: mixed)
+        } else if showsBadge {
+            SpecialValueBadge(kind: isDefault ? .defaultValue : .null)
+        } else if isTall {
+            TallValueSummary(text: value ?? "", json: TallValueField.isJSON(type: type, value: value), heightKey: heightKey, column: name)
+        } else {
+            textBox
+        }
+    }
+
+    /// The rounded text field's look: the text in the code font with the field's insets, up to the field's 8 lines.
+    private var textBox: some View {
+        let v = value ?? ""
+        let prompt = mixed ? L("Multiple values") : (value == "" ? L("empty string") : "")
+        let empty = mixed || v.isEmpty
+        let colour: Color = empty ? Color(nsColor: .placeholderTextColor) : (editable ? .primary : Color(nsColor: .disabledControlTextColor))
+        return Text(verbatim: empty ? (prompt.isEmpty ? " " : prompt) : v)
+            .font(Theme.tableMono)
+            .foregroundStyle(colour)
+            .lineLimit(8)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 5).padding(.vertical, 4)
+            .frame(maxHeight: FieldEditor.textCap, alignment: .top)
+            .clipped()
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.18)))
+    }
+}
+
+/// A tall field (JSON, long text) as the code editor shows it: coloured as it colours JSON, at the height the editor
+/// takes (`TallValueField.shownHeight`), the bar of a JSON field and the grip kept in their places.
+struct TallValueSummary: View {
+    let text: String
+    let json: Bool
+    let heightKey: String?
+    let column: String
+    /// The text drawn: enough to fill the tallest field (the editor scrolls the rest).
+    static let shownLimit = 8000
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if json { Color.clear.frame(height: TallValueField.barHeight) }
+            Text(attributed)
+                .lineLimit(nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 6 + 5).padding(.vertical, 6)
+                .frame(height: TallValueField.shownHeight(text: text, heightKey: heightKey, column: column), alignment: .top)
+                .clipped()
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.18)))
+            Capsule().fill(Color.primary.opacity(0.15)).frame(width: 34, height: 4)
+                .frame(maxWidth: .infinity).frame(height: 8)
+        }
+    }
+
+    private var attributed: AttributedString {
+        let shown = text.utf16.count > Self.shownLimit ? String(text.prefix(Self.shownLimit)) : text
+        let s = NSMutableAttributedString(string: shown, attributes: [.font: Theme.nsTableMono, .foregroundColor: NSColor.labelColor])
+        if json {
+            for sp in JSONHighlight.spans(shown) where NSMaxRange(sp.range) <= s.length {
+                s.addAttribute(.foregroundColor, value: JSONColors.color(sp.kind), range: sp.range)
+            }
+        }
+        return (try? AttributedString(s, including: \.appKit)) ?? AttributedString(shown)
+    }
+}
+
+/// `focused(_:equals:)` when there is a binding to focus with.
+struct OptionalFocus: ViewModifier {
+    let focus: FocusState<Int?>.Binding?
+    let index: Int
+    func body(content: Content) -> some View {
+        if let focus { content.focused(focus, equals: index) } else { content }
+    }
+}
+
+/// Where the Row panel's fields were scrolled to (`TableTabModel.rowPanelScroll`): the row by its identity, the
+/// search it was filtered by, and the vertical position.
+struct RowPanelScroll: Equatable {
+    var row: UUID
+    var search: String
+    var y: CGFloat
+}
+
+/// Put in a scroll view's content: reports the scroll view's vertical position at every move (`onMove`), and puts
+/// `restoreY` back once when it first finds the scroll view. The watching is attached to the scroll view itself
+/// (`Watcher`), so it goes on while a lazy stack has taken this view out, and ends with the scroll view.
+struct ScrollPositionTap: NSViewRepresentable {
+    var restoreY: CGFloat?
+    let onMove: @MainActor (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> TapView {
+        let v = TapView()
+        v.restoreY = restoreY
+        v.onMove = onMove
+        return v
+    }
+
+    func updateNSView(_ v: TapView, context: Context) {
+        v.onMove = onMove
+        v.watcher?.onMove = onMove
+    }
+
+    /// Watches one scroll view's clip view for moves while the scroll view is in a window.
+    @MainActor
+    final class Watcher: NSObject {
+        weak var scroll: NSScrollView?
+        var onMove: (@MainActor (CGFloat) -> Void)?
+        /// Moves while a position is being put back are not the person's.
+        var restoring = false
+        private static var key: UInt8 = 0
+
+        /// The scroll view's watcher, made the first time.
+        static func of(_ s: NSScrollView) -> Watcher {
+            if let w = objc_getAssociatedObject(s, &key) as? Watcher { return w }
+            let w = Watcher()
+            w.scroll = s
+            s.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(w, selector: #selector(moved(_:)), name: NSView.boundsDidChangeNotification, object: s.contentView)
+            objc_setAssociatedObject(s, &key, w, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return w
+        }
+
+        @objc private func moved(_ n: Notification) {
+            guard !restoring, let s = scroll, s.window != nil, s.frame.height > 0 else { return }
+            onMove?(s.contentView.bounds.minY + s.contentView.contentInsets.top)
+        }
+
+        /// Scrolls to `y` (clamped), trying again for a few run-loop turns while the lazy content is still growing to
+        /// reach it.
+        func restore(_ y: CGFloat, tries: Int = 8) {
+            guard let s = scroll else { return }
+            restoring = true
+            let clip = s.contentView
+            let target = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: clip.bounds.minX, y: y - clip.contentInsets.top), size: clip.bounds.size)).origin
+            clip.scroll(to: target)
+            s.reflectScrolledClipView(clip)
+            let reached = abs(clip.bounds.minY + clip.contentInsets.top - y) < 1
+            if reached || tries <= 1 {
+                restoring = false
+                return
+            }
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.restore(y, tries: tries - 1) } }
+        }
+    }
+
+    final class TapView: NSView {
+        var restoreY: CGFloat?
+        var onMove: (@MainActor (CGFloat) -> Void)?
+        private(set) weak var watcher: Watcher?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, let s = enclosingScrollView else { return }
+            let w = Watcher.of(s)
+            w.onMove = onMove
+            watcher = w
+            if let y = restoreY {
+                restoreY = nil
+                // After this layout pass: the content has its height then.
+                DispatchQueue.main.async { MainActor.assumeIsolated { w.restore(y) } }
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+    }
+}
