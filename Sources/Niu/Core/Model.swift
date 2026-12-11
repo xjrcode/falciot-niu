@@ -1,0 +1,192 @@
+import Foundation
+
+/// Every kind of database the app can open.
+enum DBKind: String, Codable, CaseIterable, Identifiable {
+    case postgres, mysql, mariadb, sqlserver, sqlite, csv, bigquery, redis, mongo
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .postgres: return "PostgreSQL"
+        case .mysql: return "MySQL"
+        case .mariadb: return "MariaDB"
+        case .sqlserver: return "SQL Server"
+        case .sqlite: return "SQLite"
+        case .csv: return "CSV"
+        case .bigquery: return "BigQuery"
+        case .redis: return "Redis"
+        case .mongo: return "MongoDB"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .postgres: return "Pg"
+        case .mysql: return "My"
+        case .mariadb: return "Ma"
+        case .sqlserver: return "Ms"
+        case .sqlite: return "Sl"
+        case .csv: return "Cv"
+        case .bigquery: return "Bq"
+        case .redis: return "Re"
+        case .mongo: return "Mg"
+        }
+    }
+
+    var defaultPort: Int {
+        switch self {
+        case .postgres: return 5432
+        case .mysql, .mariadb: return 3306
+        case .sqlserver: return 1433
+        case .redis: return 6379
+        case .mongo: return 27017
+        default: return 0
+        }
+    }
+
+    /// Databases reached through a file on this Mac.
+    var isFileBased: Bool { self == .sqlite || self == .csv }
+    var isSQL: Bool { self != .redis && self != .mongo }
+}
+
+/// Colour tag shown on a connection.
+enum EnvTag: String, Codable, CaseIterable, Identifiable {
+    case local, development, testing, staging, production
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+/// The SSH server a connection's tunnel goes through (see `SSHTunnel`). `host` may be a Host alias of the ssh
+/// config; an empty user, port 22 (or 0) and an empty key path leave those to ssh and its config.
+struct SSHConfig: Hashable {
+    var enabled = false
+    var host = ""
+    /// 0 (new connections) and 22 (older ones) both leave the port to ssh.
+    var port = 0
+    var user = ""
+    var password = ""
+    var useKey = false
+    var keyPath = ""
+    /// A key's passphrase typed when connecting: in memory only, never saved (not a stored secret).
+    var passphrase = ""
+}
+
+struct ConnectionConfig: Identifiable, Hashable {
+    var id = UUID()
+    var name: String = ""
+    var kind: DBKind = .postgres
+    var tag: EnvTag = .local
+    var host: String = "127.0.0.1"
+    var port: Int = 5432
+    var user: String = ""
+    /// A secret: see `Secrets` for how it is kept.
+    var password: String = ""
+    var database: String = ""
+    var filePath: String = ""
+    var useTLS: Bool = false
+    /// "Don't check the certificate (insecure)": with TLS, any certificate is accepted (a self-signed server). Off by
+    /// default: the chain is checked against this Mac's trusted roots and the name against `tlsServerName`.
+    var tlsSkipVerify: Bool = false
+    /// Not saved: the name TLS checks the certificate against when the driver connects somewhere else (an SSH
+    /// tunnel's local port); empty means `host`. Set by `DBSession` on the copy the drivers get.
+    var tlsHost: String = ""
+    /// Name of the group the connection is listed under; empty for none.
+    var group: String = ""
+    var ssh = SSHConfig()
+    /// Free-form options: bigquery.project, bigquery.keyFile, bigquery.location,
+    /// mongo.uri, mongo.authSource, redis.queuePrefixes, csv.delimiter, csv.header ...
+    var options: [String: String] = [:]
+
+    func opt(_ key: String, _ fallback: String = "") -> String {
+        let v = options[key] ?? ""
+        return v.isEmpty ? fallback : v
+    }
+
+    var subtitle: String {
+        switch kind {
+        case .sqlite, .csv: return (filePath as NSString).abbreviatingWithTildeInPath
+        case .bigquery: return opt("bigquery.project", "project")
+        case .mongo where !opt("mongo.uri").isEmpty: return MongoURIRedactor.redact(opt("mongo.uri"))
+        default:
+            let db = database.isEmpty ? "" : " : \(database)"
+            return "\(host):\(port)\(db)"
+        }
+    }
+}
+
+enum MongoURIRedactor {
+    static func redact(_ uri: String) -> String {
+        guard let at = uri.range(of: "@"), let scheme = uri.range(of: "://") else { return uri }
+        return String(uri[..<scheme.upperBound]) + "•••@" + String(uri[at.upperBound...])
+    }
+}
+
+/// A table, view or collection inside a database.
+struct TableRef: Hashable, Identifiable {
+    enum Kind: String { case table, view, collection, system }
+    var schema: String?
+    var name: String
+    var kind: Kind = .table
+    /// A view whose rows are stored (PostgreSQL, BigQuery materialized views): a `.view` for everything else, its
+    /// own icon in the sidebar, and DROP MATERIALIZED VIEW. Not part of what makes two refs the same object.
+    var materialized = false
+    var id: String { (schema.map { $0 + "." } ?? "") + name }
+
+    init(schema: String? = nil, name: String, kind: Kind = .table, materialized: Bool = false) {
+        self.schema = schema
+        self.name = name
+        self.kind = kind
+        self.materialized = materialized
+    }
+
+    static func == (a: TableRef, b: TableRef) -> Bool { a.schema == b.schema && a.name == b.name && a.kind == b.kind }
+    func hash(into h: inout Hasher) { h.combine(schema); h.combine(name); h.combine(kind) }
+}
+
+struct ColumnInfo: Hashable {
+    var name: String
+    var typeName: String = ""
+}
+
+/// One cell: nil is SQL NULL, everything else is shown as text.
+typealias Cell = String?
+
+struct ResultSet {
+    var columns: [ColumnInfo] = []
+    var rows: [[Cell]] = []
+    var affectedRows: Int? = nil
+    var message: String? = nil
+    var elapsed: TimeInterval = 0
+
+    var isEmptyResult: Bool { columns.isEmpty }
+}
+
+struct ColumnDef: Hashable, Identifiable {
+    var name: String
+    var type: String
+    var nullable: Bool = true
+    var defaultValue: String? = nil
+    var isPrimaryKey: Bool = false
+    var extra: String = ""
+    var comment: String = ""
+    var id: String { name }
+}
+
+struct IndexDef: Hashable, Identifiable {
+    var name: String
+    var columns: [String]
+    var unique: Bool = false
+    var primary: Bool = false
+    var method: String = ""
+    var id: String { name }
+}
+
+struct DBError: LocalizedError, CustomStringConvertible {
+    var message: String
+    /// The server's SQLSTATE, when it sends one (PostgreSQL).
+    var sqlState: String?
+    init(_ message: String, sqlState: String? = nil) { self.message = message; self.sqlState = sqlState }
+    var errorDescription: String? { message }
+    var description: String { message }
+}
