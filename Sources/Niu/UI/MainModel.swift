@@ -1,0 +1,662 @@
+import SwiftUI
+import AppKit
+
+/// What the sidebar can select: a connection, or one item (table, collection, queue…) of a connected one.
+/// The item key is the key of the tab it opens (`WorkspaceTab.key`), so a tab and its row find each other.
+enum SidebarSelection: Hashable {
+    case connection(UUID)
+    case item(UUID, String)
+
+    var connectionID: UUID {
+        switch self { case .connection(let id), .item(let id, _): return id }
+    }
+}
+
+enum MainSheet: Identifiable {
+    case editor(ConnectionConfig, isNew: Bool)
+    case password(ConnectionConfig)
+    /// ssh refused the login without the SSH password or a key's passphrase: ask, then connect again.
+    case sshLogin(ConnectionConfig, SSHCredentialNeeded.Need, account: String)
+    case importer
+    case newGroup(UUID)
+    case renameGroup(String)
+    /// Back Up… or Restore… of a connected connection.
+    case backup(BackupController)
+
+    var id: String {
+        switch self {
+        case .editor(let c, _): return "editor-\(c.id)"
+        case .password(let c): return "password-\(c.id)"
+        case .sshLogin(let c, _, _): return "ssh-login-\(c.id)"
+        case .importer: return "import"
+        case .newGroup(let id): return "group-\(id)"
+        case .renameGroup(let g): return "rename-\(g)"
+        case .backup(let b): return "backup-\(b.id)"
+        }
+    }
+}
+
+/// A question with one destructive answer (delete, drop, truncate).
+struct Confirmation: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let button: String
+    /// A second, non-destructive way out (Review Changes…).
+    var secondary: (title: String, action: () -> Void)? = nil
+    let action: () -> Void
+}
+
+/// The sidebar search's scope (the switch under the search field).
+enum SidebarSearchScope: String { case connection, all }
+
+/// How the sidebar was before a search: restored exactly when the search is cleared. Tested (SelfTestTabs).
+struct SidebarPlace: Equatable {
+    var collapsed: Set<String>
+    var selection: SidebarSelection?
+    var scroll: CGPoint?
+}
+
+/// The one window's state: which connections are open (one `WorkspaceModel` each, kept alive while connected),
+/// which one is shown, and the sheets, questions and notices on top.
+///
+/// Observed per property (Observation): a view redraws only for the properties it read, the store's included.
+@Observable @MainActor
+final class MainModel {
+    let store: ConnectionStore
+    var workspaces: [UUID: WorkspaceModel] = [:]
+    var selectedConnection: UUID? {
+        didSet { if let t = selectedWorkspace?.selectedTab { tabMRU.touch(t) } }
+    }
+    /// ⌃Tab / ⌃⇧Tab: the open tabs of every connection by use, most recent first (see TabMRU).
+    @ObservationIgnored var tabMRU = TabMRU<UUID>()
+    var sidebarSelection: SidebarSelection?
+    /// A connect started on the sidebar (double-click or Return on its row): once connected (the row moves to Connected
+    /// only then) the sidebar scrolls the row into view if it is out of view; a failed attempt scrolls nothing (see
+    /// `SidebarView.reveal`).
+    var revealConnection: UUID?
+    /// How many times the sidebar scrolled for it (read by the `sidebar-reveal` check).
+    @ObservationIgnored var revealScrolls = 0
+    var sheet: MainSheet?
+    var confirmation: Confirmation?
+    var banner: String?
+    /// The window's split view: `.all` with the sidebar shown, `.detailOnly` hidden (the title bar's toggle and Show or
+    /// Hide Sidebar, ⌃⌘S, both set it).
+    var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Groups, connections and item folders that are closed in the sidebar ("g:", "c:", "f:" + id). Everything else
+    /// is open: a new group shows its connections, a new connection its tables.
+    var collapsed: Set<String> = []
+    /// The sidebar's search. Starting one remembers how the sidebar was (sections open, selection, scroll); clearing it
+    /// puts all of that back (`SidebarPlace`).
+    var search = "" {
+        didSet { searchChanged(was: oldValue) }
+    }
+    /// Which connections the search goes through: the one on screen (the default when there is one) or all.
+    var searchScope = SidebarSearchScope.all
+    @ObservationIgnored private(set) var beforeSearch: SidebarPlace?
+    /// The result opened during the search (a click or Return on an item row): kept selected and revealed when the
+    /// search is cleared, instead of the selection from before.
+    @ObservationIgnored private(set) var openedDuringSearch: SidebarSelection?
+    /// The open/closed keys around each row the sidebar has drawn (outermost first), to reveal a row.
+    @ObservationIgnored private var sidebarPaths: [SidebarSelection: [String]] = [:]
+    /// A row to scroll into view once the list has laid it out (read by the sidebar, then cleared).
+    var revealRow: SidebarSelection?
+    /// Whether a row is wholly in view in the sidebar (nil: not drawn), set by the sidebar.
+    @ObservationIgnored var sidebarRowVisible: ((SidebarSelection) -> Bool?)?
+    /// The sidebar's list view (nil while it is not on screen), for `SidebarHealth`.
+    @ObservationIgnored var sidebarOutline: (() -> NSOutlineView?)?
+    /// The sidebar's shown rows from top to bottom (`SidebarRowRegistry.ordered`), for checks.
+    @ObservationIgnored var sidebarRowsInOrder: (() -> [SidebarSelection])?
+    /// Gives the sidebar list the focus, as a click on one of its rows does (the sidebar-click screenshot check).
+    @ObservationIgnored var sidebarTakeFocus: (() -> Void)?
+    /// The middle of a drawn sidebar row in window coordinates (nil: not drawn), set by the sidebar.
+    @ObservationIgnored var sidebarRowY: ((SidebarSelection) -> CGFloat?)?
+    /// The height of everything the sidebar list holds (nil while it is not on screen), set by the sidebar.
+    @ObservationIgnored var sidebarDocumentHeight: (() -> CGFloat?)?
+    /// The sidebar list's scroll offset, read and set by the sidebar (nil while it is not on screen).
+    @ObservationIgnored var sidebarScroll: (get: () -> CGPoint?, set: (CGPoint) -> Void)?
+    /// Passwords typed at connect time without "Save", and key passphrases (never saved): they live as long as the
+    /// app runs. Never shown. An entry left empty is not asked again.
+    @ObservationIgnored private var typedPasswords: [UUID: (db: String?, ssh: String?, passphrase: String?)] = [:]
+    @ObservationIgnored var screenshot = false
+
+    init(store: ConnectionStore) {
+        self.store = store
+        // The store's errors become the banner (now and after each change; on the next turn, as before).
+        observeChanges({ [weak store] in store?.errors }) { [weak self] errs in
+            guard !errs.isEmpty else { return }
+            Task { @MainActor in self?.banner = errs.joined(separator: "\n") }
+        }
+        // Table tabs read their settings here; a change from the filter bar is saved with the rest.
+        TablePrefs.value = store.settings.table
+        TablePrefs.save = { [weak store] t in
+            guard let store, !(store.settings.table == t) else { return }
+            store.settings.table = t
+            _ = store.settings.save()
+        }
+        FormatPrefs.indent = { [weak store] in store?.settings.formatIndent ?? "  " }
+        // MongoDB collection tabs: pinned tree columns and the review panel's state, the same way.
+        MongoPrefs.value = store.settings.mongo
+        MongoPrefs.save = { [weak store] m in
+            guard let store, !(store.settings.mongo == m) else { return }
+            store.settings.mongo = m
+            _ = store.settings.save()
+        }
+    }
+
+    var selectedWorkspace: WorkspaceModel? { selectedConnection.flatMap { workspaces[$0] } }
+
+    // MARK: sidebar search
+
+    private func searchChanged(was old: String) {
+        let before = old.trimmingCharacters(in: .whitespaces).isEmpty, now = search.trimmingCharacters(in: .whitespaces).isEmpty
+        if before && !now {
+            openedDuringSearch = nil
+            beforeSearch = SidebarPlace(collapsed: collapsed, selection: sidebarSelection, scroll: sidebarScroll?.get())
+            searchScope = selectedConnection != nil ? .connection : .all
+        } else if !before && now, let place = beforeSearch {
+            beforeSearch = nil
+            collapsed = place.collapsed
+            let opened = openedDuringSearch
+            openedDuringSearch = nil
+            if let opened {
+                // The result opened stays selected: the sections around it open, the rest as before.
+                for key in sidebarPaths[opened] ?? [] {
+                    if key.hasPrefix("fo:") { collapsed.insert(key) } else { collapsed.remove(key) }
+                }
+                sidebarSelection = opened
+            } else {
+                sidebarSelection = place.selection
+            }
+            // Once the list has laid out the restored sections (twice: a late layout can move it again).
+            if let p = place.scroll {
+                for delay in [0.05, 0.3] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        MainActor.assumeIsolated { self?.sidebarScroll?.set(p) }
+                    }
+                }
+            }
+            // Then the opened result, if the restored scroll left it out of view.
+            if let opened {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    MainActor.assumeIsolated { self?.revealRow = opened }
+                }
+            }
+        }
+    }
+
+    /// A row was drawn inside these sections / folders (outermost first).
+    func notePath(_ row: SidebarSelection, _ path: [String]) {
+        if sidebarPaths[row] != path { sidebarPaths[row] = path }
+    }
+
+    /// The sections and folders a drawn row is inside (empty: none known).
+    func sidebarPath(of row: SidebarSelection) -> [String] { sidebarPaths[row] ?? [] }
+
+    /// Whether the search shows a connection's rows: in This Connection scope only the one on screen.
+    func searchIncludes(_ id: UUID) -> Bool {
+        searchScope == .all || selectedConnection == nil || selectedConnection == id
+    }
+
+    // MARK: tab order
+
+    /// A connected connection's workspace joins the window: its tab selections feed the ⌃Tab order while it is the
+    /// one on screen.
+    func adopt(_ ws: WorkspaceModel, _ id: UUID) {
+        ws.onTabShown = { [weak self, weak ws] tab in
+            guard let self, let ws, self.selectedWorkspace === ws else { return }
+            self.tabMRU.touch(tab)
+        }
+        workspaces[id] = ws
+    }
+
+    /// The connected connections in the sidebar's order.
+    var connectedInOrder: [(id: UUID, ws: WorkspaceModel)] {
+        store.connections.compactMap { c in workspaces[c.id].map { (c.id, $0) } }
+    }
+
+    /// The tabs ⌃Tab, ⇧⌘] / ⇧⌘[ and ⌘1…⌘9 go through, in the order they are shown: the connection's (the vertical
+    /// column groups them by database), or every connection's when the column shows All Connections.
+    func shownTabs() -> [(connection: UUID, tab: WorkspaceTab)] {
+        let s = store.settings
+        func of(_ ws: WorkspaceModel) -> [WorkspaceTab] { s.verticalTabs ? VerticalTabList.groups(ws).flatMap(\.tabs) : ws.tabs }
+        if s.tabsOfAllConnections { return connectedInOrder.flatMap { c in of(c.ws).map { (c.id, $0) } } }
+        guard let id = selectedConnection, let ws = workspaces[id] else { return [] }
+        return of(ws).map { (id, $0) }
+    }
+
+    /// Shows a tab of any connection: its connection comes to the front.
+    func showTab(_ id: UUID) {
+        guard let (cid, ws) = workspaces.first(where: { $0.value.tabs.contains { $0.id == id } }).map({ ($0.key, $0.value) }) else { return }
+        if selectedConnection != cid {
+            selectedConnection = cid
+            sidebarSelection = .connection(cid)
+        }
+        ws.selectedTab = id
+    }
+
+    /// ⌃Tab (+1) / ⌃⇧Tab (-1): one step of a walk by use through the shown tabs. False when there is nowhere to go.
+    @discardableResult func walkTabs(_ delta: Int) -> Bool {
+        tabMRU.keep(Set(workspaces.values.flatMap { $0.tabs.map(\.id) }))
+        guard let id = tabMRU.step(delta, visible: shownTabs().map(\.tab.id), current: selectedWorkspace?.selectedTab) else { return false }
+        showTab(id)
+        return true
+    }
+
+    /// ⌃ released: the tab the walk reached becomes the most recent.
+    func endTabWalk() { tabMRU.commit() }
+
+    /// ⇧⌘] / ⇧⌘[: the next (previous) shown tab, round the end.
+    func selectTab(offset: Int) {
+        let list = shownTabs().map(\.tab.id)
+        guard !list.isEmpty else { return }
+        let i = list.firstIndex { $0 == selectedWorkspace?.selectedTab } ?? 0
+        showTab(list[((i + offset) % list.count + list.count) % list.count])
+    }
+
+    /// ⌘1…⌘9: that shown tab (⌘9: the last).
+    func selectTab(number n: Int) {
+        let list = shownTabs().map(\.tab.id)
+        guard let id = n >= 9 ? list.last : (list.indices.contains(n - 1) ? list[n - 1] : nil) else { return }
+        showTab(id)
+    }
+
+    func config(_ id: UUID) -> ConnectionConfig? { store.connections.first { $0.id == id } }
+
+    // MARK: backup and restore
+
+    /// Why the connection can't be backed up (or restored into) from here, or nil.
+    func backupBlocker(_ id: UUID, restore: Bool) -> String? {
+        guard let ws = workspaces[id] else { return L("Connect first.") }
+        if let r = BackupSupport.reason(ws.kind) { return r }
+        if restore, let r = BackupSupport.restoreRefusal(ws.session.config) { return r }
+        guard ws.state == .ready else { return L("Connect first.") }
+        return nil
+    }
+
+    /// Opens Back Up… (or Restore…) for a connected connection, on `database` or the one on screen.
+    func openBackup(_ id: UUID, restore: Bool, database: String? = nil) {
+        guard let ws = workspaces[id], BackupSupport.supported(ws.kind) else { return }
+        selectedConnection = id
+        let current = database ?? ws.currentDatabase
+        var dbs = ws.databases
+        if !current.isEmpty && !dbs.contains(current) { dbs.insert(current, at: 0) }
+        // The open database's own connection (its sidebar is read again after a restore); else the window's.
+        let space = ws.openSpaces.first { $0.name == current } ?? ws.space
+        let b = BackupController(mode: restore ? .restore : .backup, config: ws.session.config, databases: dbs, database: current,
+                                 toolFolder: store.settings.dumpToolFolder, workspace: space)
+        b.onToolFolderChange = { [weak self] folder in
+            guard let self else { return }
+            self.store.settings.dumpToolFolder = folder
+            _ = self.store.settings.save()
+        }
+        b.toolPaths = store.settings.dumpToolPaths
+        b.onToolPathsChange = { [weak self] paths in
+            guard let self else { return }
+            self.store.settings.dumpToolPaths = paths
+            _ = self.store.settings.save()
+        }
+        sheet = .backup(b)
+    }
+
+    // MARK: groups
+
+    /// Group names in use, sorted.
+    var groups: [String] {
+        Array(Set(store.connections.map(\.group).filter { !$0.isEmpty })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func move(_ id: UUID, toGroup group: String) {
+        guard var c = config(id) else { return }
+        c.group = group.trimmingCharacters(in: .whitespaces)
+        store.upsert(c)
+        resort()
+    }
+
+    func renameGroup(_ old: String, to new: String) {
+        let name = new.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != old else { return }
+        for var c in store.connections where c.group == old { c.group = name; store.upsert(c) }
+        if collapsed.remove("g:" + old) != nil { collapsed.insert("g:" + name) }
+        resort()
+    }
+
+    /// The store keeps the order of loading; a new or moved connection goes to its place by group and name.
+    func resort() {
+        store.sortConnections()
+    }
+
+    // MARK: connections
+
+    func newConnection() {
+        var c = ConnectionConfig()
+        c.kind = .postgres
+        c.port = DBKind.postgres.defaultPort
+        if let id = selectedConnection, let g = config(id)?.group { c.group = g }
+        sheet = .editor(c, isNew: true)
+    }
+
+    func edit(_ id: UUID) {
+        guard let c = config(id) else { return }
+        sheet = .editor(store.withSecret(c), isNew: false)
+    }
+
+    func save(_ c: ConnectionConfig, connect: Bool) {
+        store.upsert(c)
+        // A session that failed (or is still trying) holds the connection as it was: it makes way, so the next
+        // Connect uses what was just saved. A connected one stays as it is (Reconnect applies the edit).
+        if let ws = workspaces[c.id], ws.state != .ready { disconnect(c.id) }
+        resort()
+        selectedConnection = c.id
+        sidebarSelection = .connection(c.id)
+        if connect { self.connect(c.id) }
+    }
+
+    func duplicate(_ id: UUID) {
+        guard var copy = config(id).map({ store.withSecret($0) }) else { return }
+        copy.id = UUID()
+        copy.name = String(format: L("%@ copy"), copy.name)
+        store.upsert(copy)
+        resort()
+        selectedConnection = copy.id
+        sidebarSelection = .connection(copy.id)
+    }
+
+    func askDelete(_ id: UUID) {
+        guard let c = config(id) else { return }
+        let unsaved = workspaces[id]?.pendingChanges.count ?? 0
+        confirmation = Confirmation(
+            title: String(format: L("Delete “%@”?"), c.name),
+            message: L("Its file goes to the Trash and its saved password is removed from this Mac. The database itself is not touched.")
+                + (unsaved > 0 ? "\n" + String(format: L("Its %d unsaved changes are lost."), unsaved) : ""),
+            button: L("Delete")) { [weak self] in
+                guard let self else { return }
+                self.disconnect(id)
+                self.store.remove(c)
+                if self.selectedConnection == id { self.selectedConnection = nil; self.sidebarSelection = nil }
+            }
+    }
+
+    /// Whether connecting needs a password first: the connection names a user but carries no password (imported
+    /// connections arrive like that), or its SSH server is reached with a password that is not saved.
+    func missingPasswords(_ c: ConnectionConfig) -> (db: Bool, ssh: Bool) {
+        let typed = typedPasswords[c.id]
+        let login = !c.kind.isFileBased && c.kind != .bigquery && !(c.kind == .mongo && !c.opt("mongo.uri").isEmpty)
+        let db = login && c.password.isEmpty && !c.user.isEmpty && typed?.db == nil
+        let ssh = c.ssh.enabled && !c.ssh.useKey && c.ssh.password.isEmpty && !c.ssh.user.isEmpty && typed?.ssh == nil
+        return (db, ssh)
+    }
+
+    func connect(_ id: UUID) {
+        selectedConnection = id
+        if let ws = workspaces[id] {
+            // A failed session is never reused: connecting again starts from the connection as saved now.
+            guard case .failed = ws.state else { return }
+            disconnect(id)
+        }
+        guard let saved = config(id) else { return }
+        // A password the key did not open reads as missing: it is asked for, never sent as it is.
+        var c = Secrets.unopenedAsMissing(store.withSecret(saved))
+        if let t = typedPasswords[id] {
+            if let p = t.db, c.password.isEmpty { c.password = p }
+            if let p = t.ssh, c.ssh.password.isEmpty { c.ssh.password = p }
+            if let p = t.passphrase { c.ssh.passphrase = p }
+        }
+        let missing = missingPasswords(c)
+        if missing.db || missing.ssh { sheet = .password(c); return }
+        open(c)
+    }
+
+    /// From the password sheet. `save`: the passwords go into the connection's saved secrets.
+    func connect(_ c: ConnectionConfig, password: String?, sshPassword: String?, passphrase: String? = nil, save: Bool) {
+        var c = c
+        if let p = password { c.password = p }
+        if let p = sshPassword { c.ssh.password = p }
+        if let p = passphrase { c.ssh.passphrase = p }
+        if save {
+            var stored = config(c.id) ?? c
+            if let p = password, !p.isEmpty { stored.password = p }
+            if let p = sshPassword, !p.isEmpty { stored.ssh.password = p }
+            store.upsert(stored)
+        }
+        // Asked once per run, even when left empty (a server that needs no password).
+        let before = typedPasswords[c.id]
+        typedPasswords[c.id] = (password ?? before?.db, sshPassword ?? before?.ssh, passphrase ?? before?.passphrase)
+        // Asked again after ssh refused the login: the failed connection makes way for the new one.
+        if workspaces[c.id] != nil { disconnect(c.id) }
+        open(c)
+    }
+
+    /// ssh refused the login for want of a secret: ask for what was not asked yet in this run (an answer left
+    /// empty counts as asked); otherwise the error stays as it is.
+    func askSSHLogin(_ c: ConnectionConfig, _ n: SSHCredentialNeeded) {
+        let typed = typedPasswords[c.id]
+        var need = n.need
+        if typed?.ssh != nil { need.password = false }
+        if typed?.passphrase != nil { need.passphraseKey = nil }
+        guard need.password || need.passphraseKey != nil, workspaces[c.id] != nil, sheet == nil else { return }
+        sheet = .sshLogin(c, need, account: n.account)
+    }
+
+    private func open(_ c: ConnectionConfig) {
+        // Connected from somewhere else (a menu, a file, the password sheet of another connection): no scrolling.
+        if revealConnection != c.id { revealConnection = nil }
+        let ws = WorkspaceModel(session: DBSession(config: c))
+        ws.screenshotScript = screenshot
+        ws.ask = { [weak self] q in self?.confirmation = q }
+        ws.onSSHLogin = { [weak self] n in self?.askSSHLogin(c, n) }
+        adopt(ws, c.id)
+        selectedConnection = c.id
+        collapsed.remove("c:" + c.id.uuidString)
+        ws.start()
+    }
+
+    func disconnect(_ id: UUID) {
+        guard let ws = workspaces[id] else { return }
+        ws.closeAll()
+        workspaces[id] = nil
+        if case .item(let cid, _)? = sidebarSelection, cid == id { sidebarSelection = .connection(id) }
+    }
+
+    /// Try Again on the failed screen: a new session from the connection as saved now (an edit made since applies),
+    /// with the passwords typed in this run.
+    func retry(_ id: UUID) {
+        disconnect(id)
+        connect(id)
+    }
+
+    /// Whether the connection is connected: the sidebar lists it under Connected only then. While it connects its row
+    /// stays where it is (in its environment, with a spinner), so nothing in the list moves for an attempt that fails.
+    func isConnected(_ id: UUID) -> Bool { workspaces[id]?.state == .ready }
+
+    /// Whether the connection has a session that is connected or connecting (a double-click on it does not connect it
+    /// again); a failed one is not.
+    func isLive(_ id: UUID) -> Bool {
+        guard let ws = workspaces[id] else { return false }
+        if case .failed = ws.state { return false }
+        return true
+    }
+
+    func reconnect(_ id: UUID) {
+        requestDisconnect(id) { [weak self] in self?.connect(id) }
+    }
+
+    /// Disconnect from the window: asks first when the connection has unsaved changes.
+    func requestDisconnect(_ id: UUID, then next: (() -> Void)? = nil) {
+        guard let ws = workspaces[id] else { next?(); return }
+        let n = ws.pendingChanges.count
+        guard n > 0 else { disconnect(id); next?(); return }
+        selectedConnection = id
+        confirmation = Confirmation(title: String(format: L("Discard %d unsaved changes?"), n),
+                                    message: L("Disconnecting closes the tabs, and their changes that are not saved yet are lost."),
+                                    button: L("Discard and Disconnect"),
+                                    secondary: (L("Review Changes…"), { ws.reviewing = true })) { [weak self] in
+            self?.disconnect(id)
+            next?()
+        }
+    }
+
+    /// Unsaved changes in every open connection.
+    var pendingCount: Int { workspaces.values.reduce(0) { $0 + $1.pendingChanges.count } }
+
+    /// Before something that closes every connection (quitting, another data folder): with unsaved changes anywhere,
+    /// asks in a modal alert. True: go ahead (nothing pending, or the person chose to discard).
+    func confirmDiscardEverywhere(_ message: String, button: String) -> Bool {
+        let n = pendingCount
+        guard n > 0 else { return true }
+        let a = NSAlert()
+        a.messageText = String(format: L("Discard %d unsaved changes?"), n)
+        a.informativeText = message
+        a.alertStyle = .warning
+        a.addButton(withTitle: L("Cancel"))
+        let discard = a.addButton(withTitle: button)
+        discard.hasDestructiveAction = true
+        return a.runModal() == .alertSecondButtonReturn
+    }
+
+    // MARK: sidebar
+
+    func select(_ s: SidebarSelection) {
+        selectedConnection = s.connectionID
+        if case .item(let id, let key) = s { openItem(id, key) }
+    }
+
+    // MARK: sidebar clicks
+
+    /// The row the last single click was on (`rowTapped`).
+    @ObservationIgnored private var lastClickedRow: SidebarSelection?
+
+    /// A click on a sidebar row, with the click count its event carries: the first click of a double-click selects the
+    /// row (`rowClicked`) at once; the second, on the same row, runs its primary action (connect, open). Nothing waits
+    /// for the double-click interval, and no gesture of the list decides which it was.
+    func rowTapped(_ value: SidebarSelection, clickCount: Int) {
+        if clickCount == 2, lastClickedRow == value {
+            lastClickedRow = nil
+            primaryAction(value)
+            return
+        }
+        rowClicked(value)
+        lastClickedRow = value
+    }
+
+    /// A click on a sidebar row: it selects the row, and only that. Nothing opens or closes, nothing in the list moves
+    /// and nothing scrolls it (the `sidebar-jump` scene checks the list's rows, height, offset and the row's place).
+    func rowClicked(_ value: SidebarSelection) {
+        let before = (y: sidebarRowY?(value), scroll: sidebarScroll?.get()?.y, height: sidebarDocumentHeight?(), open: collapsed)
+        if sidebarSelection != value { sidebarSelection = value }
+        select(value)
+        // Should the list still move after a click, one line in the system log says how (numbers only, never a name):
+        // the evidence for the next fix.
+        for delay in [0.1, 0.7] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let y = self.sidebarRowY?(value), scroll = self.sidebarScroll?.get()?.y, height = self.sidebarDocumentHeight?()
+                    func moved(_ a: CGFloat?, _ b: CGFloat?) -> Bool { a.map { a in b.map { abs(a - $0) >= 0.5 } ?? true } ?? (b != nil) }
+                    guard moved(before.y, y) || moved(before.scroll, scroll) || moved(before.height, height) || before.open != self.collapsed else { return }
+                    self.sidebarMovesAfterClick += 1
+                    let f = { (v: CGFloat?) in v.map { String(format: "%.1f", $0) } ?? "none" }
+                    let line = "list moved \(Int(delay * 1000)) ms after a click: row y \(f(before.y)) → \(f(y)), offset \(f(before.scroll)) → \(f(scroll)), "
+                        + "height \(f(before.height)) → \(f(height)), closed keys \(before.open.count) → \(self.collapsed.count), connected \(self.workspaces.count)"
+                    SidebarHealth.log.error("\(line, privacy: .public)")
+                    MainStallWatch.count("sidebar: list moved after a click")
+                }
+            }
+        }
+    }
+    /// How often the list moved after a click on a row (see `rowClicked`; reported by Copy Performance Report).
+    @ObservationIgnored private(set) var sidebarMovesAfterClick = 0
+
+
+    /// Double-click or Return on a row.
+    func primaryAction(_ s: SidebarSelection) {
+        switch s {
+        case .connection(let id):
+            if !isLive(id) { revealConnection = id; connect(id) } else { toggle("c:" + id.uuidString) }
+        case .item(let id, let key):
+            openItem(id, key)
+        }
+    }
+
+    /// "fo:" keys are folders that start closed (a connection's databases that aren't open): for them the set holds the
+    /// open ones.
+    func toggle(_ key: String) {
+        toggleCount += 1
+        if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
+    }
+    /// How many times something was opened or closed (the sidebar-click screenshot check).
+    @ObservationIgnored private(set) var toggleCount = 0
+
+    func isOpen(_ key: String) -> Bool { key.hasPrefix("fo:") ? collapsed.contains(key) : !collapsed.contains(key) }
+
+    /// Opens what a sidebar row stands for (see `WorkspaceModel.openItem`). A database row that isn't open opens it;
+    /// the selection then moves to its section.
+    func openItem(_ id: UUID, _ key: String) {
+        if beforeSearch != nil && !key.contains("opendb:") { openedDuringSearch = .item(id, key) }
+        guard let ws = workspaces[id] else { return }
+        let (_, local) = WorkspaceTab.split(key)
+        if local.hasPrefix("opendb:") {
+            if let s = ws.openDatabase(String(local.dropFirst(7))) {
+                collapsed.remove("s:" + s.id.uuidString)
+                DispatchQueue.main.async { self.sidebarSelection = .item(id, s.key("space")) }
+            }
+            return
+        }
+        ws.openItem(key)
+    }
+
+    /// A tab became active: its row (if it has one) is selected in the sidebar.
+    func mirror(_ ws: WorkspaceModel) {
+        guard let id = workspaces.first(where: { $0.value === ws })?.key, selectedConnection == id else { return }
+        guard let tab = ws.activeTab else { return }
+        let row = SidebarSelection.item(id, tab.key)
+        if sidebarSelection != row && ws.rowExists(tab.key) { sidebarSelection = row }
+    }
+
+    // MARK: files and import
+
+    func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.message = L("Open a SQLite database, a CSV file or a folder of CSV files")
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openFile(url)
+    }
+
+    func openFile(_ url: URL) {
+        if let existing = store.connections.first(where: { $0.filePath == url.path }) { connect(existing.id); return }
+        var c = ConnectionConfig()
+        let ext = url.pathExtension.lowercased()
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        c.kind = (isDir.boolValue || ["csv", "tsv", "txt"].contains(ext)) ? .csv : .sqlite
+        c.name = url.lastPathComponent
+        c.filePath = url.path
+        c.host = ""
+        store.upsert(c)
+        resort()
+        connect(c.id)
+    }
+
+    /// Reads TablePlus's own files; nothing of it is changed, and no password comes along.
+    func importTablePlus() {
+        do {
+            let r = try TablePlusImport.read()
+            let m = store.merge(r.connections)
+            resort()
+            var text = String(format: L("Import from TablePlus: %d added, %d updated."), m.added, m.updated)
+            text += " " + L("Passwords are not imported: each connection asks for its password the first time.")
+            if r.overSSH > 0 { text += " " + String(format: L("%d go through SSH; their SSH settings came along, without passwords."), r.overSSH) }
+            if !r.unsupported.isEmpty {
+                text += " " + String(format: L("Skipped (no driver for them): %@."),
+                                     r.unsupported.map { "\($0.value) × \($0.key)" }.sorted().joined(separator: ", "))
+            }
+            banner = text
+        } catch {
+            banner = String(format: L("Could not read the TablePlus connections: %@"), error.localizedDescription)
+        }
+    }
+
+    func openDataFolder() { NSWorkspace.shared.open(store.folder) }
+}

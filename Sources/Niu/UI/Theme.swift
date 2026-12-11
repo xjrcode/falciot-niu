@@ -1,0 +1,200 @@
+import SwiftUI
+import AppKit
+
+enum Theme {
+    static func color(_ tag: EnvTag) -> Color {
+        switch tag {
+        case .local: return Color(red: 0.36, green: 0.62, blue: 0.36)
+        case .development: return Color(red: 0.25, green: 0.52, blue: 0.86)
+        case .testing: return Color(red: 0.55, green: 0.42, blue: 0.80)
+        case .staging: return Color(red: 0.92, green: 0.58, blue: 0.18)
+        case .production: return Color(red: 0.86, green: 0.27, blue: 0.24)
+        }
+    }
+
+    static func color(_ kind: DBKind) -> Color {
+        switch kind {
+        case .postgres: return Color(red: 0.20, green: 0.40, blue: 0.60)
+        case .mysql: return Color(red: 0.00, green: 0.46, blue: 0.56)
+        case .mariadb: return Color(red: 0.62, green: 0.42, blue: 0.27)
+        case .sqlserver: return Color(red: 0.75, green: 0.18, blue: 0.18)
+        case .sqlite: return Color(red: 0.27, green: 0.47, blue: 0.70)
+        case .csv: return Color(red: 0.20, green: 0.58, blue: 0.35)
+        case .bigquery: return Color(red: 0.26, green: 0.52, blue: 0.96)
+        case .redis: return Color(red: 0.84, green: 0.22, blue: 0.17)
+        case .mongo: return Color(red: 0.07, green: 0.55, blue: 0.29)
+        }
+    }
+
+    static func redisTypeColor(_ type: String) -> Color {
+        switch type {
+        case "string": return .blue
+        case "hash": return .purple
+        case "list": return .orange
+        case "set": return .teal
+        case "zset": return .pink
+        case "stream": return .green
+        default: return .gray
+        }
+    }
+
+    static func bullColor(_ s: BullState) -> Color {
+        switch s {
+        case .waiting: return .blue
+        case .active: return .orange
+        case .delayed: return .purple
+        case .prioritized: return .indigo
+        case .waitingChildren: return .teal
+        case .completed: return .green
+        case .failed: return .red
+        case .paused: return .gray
+        }
+    }
+
+    /// Database text in tables and fields (Settings › Appearance › Tables and fields), at its size.
+    static var tableMono: Font { CodeFont.ui(.table) }
+    static var nsTableMono: NSFont { CodeFont.ns(.table) }
+    /// Code (Settings › Appearance › Code), at its size.
+    static var codeMono: Font { CodeFont.ui(.code) }
+    static var nsCodeMono: NSFont { CodeFont.ns(.code) }
+}
+
+/// The rounded square with a two-letter code used for each database kind.
+struct KindBadge: View {
+    let kind: DBKind
+    var size: CGFloat = 30
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.24)
+            .fill(Theme.color(kind).gradient)
+            .frame(width: size, height: size)
+            .overlay(Text(kind.short).font(.system(size: size * 0.4, weight: .bold)).foregroundStyle(.white))
+    }
+}
+
+struct TagPill: View {
+    let tag: EnvTag
+    /// Text size and vertical padding (the sidebar's density makes them smaller).
+    var font: CGFloat = 10
+    var vertical: CGFloat = 1.5
+    /// Increased on a row drawn in the accent colour (a focused list's own selection): the pill then gets an opaque
+    /// backing, so its colour still reads on any accent.
+    @Environment(\.backgroundProminence) private var prominence
+    var body: some View {
+        Text(verbatim: L(tag.title).lowercased())
+            .font(.system(size: font, weight: .semibold))
+            .padding(.horizontal, 6).padding(.vertical, vertical)
+            .background(Theme.color(tag).opacity(0.18), in: Capsule())
+            .background(prominence == .increased ? Color(nsColor: .windowBackgroundColor) : Color.clear, in: Capsule())
+            .foregroundStyle(Theme.color(tag))
+    }
+}
+
+struct ErrorBanner: View {
+    let text: String
+    var onClose: (() -> Void)? = nil
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            Text(verbatim: text).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if let onClose { Button { onClose() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).iconControl(L("Dismiss")) }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Color.red.opacity(0.08))
+    }
+}
+
+struct BarDivider: View {
+    var body: some View { Divider().frame(height: 14) }
+}
+
+func formatBytes(_ n: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+}
+
+/// Shared: a DateFormatter is costly to create, and tables call `formatMillis` for every row they draw.
+/// Formatting with one instance from several threads is safe (macOS 10.9 and later).
+private let millisFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return f
+}()
+
+func formatMillis(_ ms: Int64?) -> String {
+    guard let ms, ms > 0 else { return "—" }
+    return millisFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+}
+
+func prettyJSONIfPossible(_ s: String) -> String {
+    guard let d = s.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]),
+          obj is [Any] || obj is [String: Any],
+          let out = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+          let str = String(data: out, encoding: .utf8) else { return s }
+    return str
+}
+
+/// A two-pane split whose side pane keeps a fixed, draggable width (HSplitView shares space evenly
+/// and ignores ideal widths). `side` is the pane at the leading or trailing edge.
+struct SidePaneSplit<Side: View, Main: View>: View {
+    enum Edge { case leading, trailing }
+    let edge: Edge
+    @State var width: CGFloat
+    var minWidth: CGFloat = 160
+    var maxWidth: CGFloat = 600
+    var showSide = true
+    /// The side pane stays made while hidden (laid out at its width, clipped to nothing, no clicks, hidden from
+    /// VoiceOver), so showing it again makes nothing: the Row panel's fields took 30–40 ms to make again each time.
+    var keepsSide = false
+    /// The width the person dragged the pane to (when the drag ends): an owner that keeps it passes it back as
+    /// `width` when the pane is made again.
+    var onResize: ((CGFloat) -> Void)? = nil
+    @ViewBuilder let side: () -> Side
+    @ViewBuilder let main: () -> Main
+    @State private var dragStart: CGFloat?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if edge == .leading && showSide { side().frame(width: width); handle }
+            main().frame(maxWidth: .infinity, maxHeight: .infinity)
+            if edge == .trailing {
+                if keepsSide {
+                    if showSide { handle }
+                    side().frame(width: width)
+                        .frame(width: showSide ? width : 0, alignment: .leading).clipped()
+                        .allowsHitTesting(showSide).accessibilityHidden(!showSide)
+                } else if showSide {
+                    handle; side().frame(width: width)
+                }
+            }
+        }
+    }
+
+    private var handle: some View {
+        Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            .overlay(Color.clear.frame(width: 7).contentShape(Rectangle())
+                .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                .gesture(DragGesture(minimumDistance: 1).onChanged { g in
+                    let start = dragStart ?? width
+                    dragStart = start
+                    let delta = edge == .leading ? g.translation.width : -g.translation.width
+                    width = min(maxWidth, max(minWidth, start + delta))
+                }.onEnded { _ in dragStart = nil; onResize?(width) }))
+    }
+}
+
+extension Font.Weight {
+    /// The AppKit weight of the same name.
+    var ns: NSFont.Weight {
+        switch self {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+}
