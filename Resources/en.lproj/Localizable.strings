@@ -1,0 +1,18 @@
+/* English is the language of the code: only the keys that differ from their text are listed here. */
+
+"View (menu)" = "View";
+"Compact (density)" = "Compact";
+"Connected (group)" = "Connected";
+
+/* Font weights and styles (Settings › Appearance): "Light" alone is the light appearance. */
+"Ultralight (font weight)" = "Ultralight";
+"Thin (font weight)" = "Thin";
+"Light (font weight)" = "Light";
+"Regular (font weight)" = "Regular";
+"Medium (font weight)" = "Medium";
+"Semibold (font weight)" = "Semibold";
+"Bold (font weight)" = "Bold";
+"Heavy (font weight)" = "Heavy";
+"Black (font weight)" = "Black";
+"Italic (font style)" = "Italic";
+"%@ Italic (font style)" = "%@ Italic";
