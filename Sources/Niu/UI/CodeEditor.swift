@@ -1,0 +1,290 @@
+import SwiftUI
+import AppKit
+
+enum CodeLanguage { case sql, javascript, json, plain }
+
+/// Lets a view ask the editor for its selection or the statement under the cursor. A plain reference held by a
+/// tab model (no view observes it); it only touches the text view, on the main actor.
+@MainActor
+final class EditorHandle {
+    weak var textView: NSTextView?
+
+    var selectedText: String? {
+        guard let tv = textView else { return nil }
+        let r = tv.selectedRange()
+        guard r.length > 0 else { return nil }
+        return (tv.string as NSString).substring(with: r)
+    }
+
+    /// The statement around the cursor: text between blank-line or semicolon boundaries.
+    var currentStatement: String? {
+        guard let tv = textView else { return nil }
+        let parts = SQLSplitter.split(tv.string)
+        guard parts.count > 1 else { return tv.string }
+        return currentStatementRange.map { (tv.string as NSString).substring(with: $0) } ?? parts.last
+    }
+
+    /// Where `currentStatement` is in the text (one statement: the whole text without its outer whitespace).
+    var currentStatementRange: NSRange? {
+        guard let tv = textView else { return nil }
+        let s = tv.string as NSString
+        let cursor = tv.selectedRange().location
+        let parts = SQLSplitter.split(tv.string)
+        guard parts.count > 1 else {
+            let t = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : s.range(of: t)
+        }
+        var searchFrom = 0, last: NSRange?
+        for p in parts {
+            let r = s.range(of: p, options: [], range: NSRange(location: searchFrom, length: s.length - searchFrom))
+            if r.location == NSNotFound { continue }
+            if cursor <= r.location + r.length + 1 { return r }
+            searchFrom = r.location + r.length
+            last = r
+        }
+        return last
+    }
+
+    /// Replaces `range` as one edit: one Undo puts the old text back. The new text is selected.
+    @discardableResult
+    func replace(_ range: NSRange, with text: String) -> Bool {
+        guard let tv = textView, NSMaxRange(range) <= (tv.string as NSString).length else { return false }
+        tv.breakUndoCoalescing()
+        guard tv.shouldChangeText(in: range, replacementString: text) else { return false }
+        // Typing just before is not merged into it, nor typing just after.
+        tv.breakUndoCoalescing()
+        tv.textStorage?.replaceCharacters(in: range, with: text)
+        tv.didChangeText()
+        tv.breakUndoCoalescing()
+        tv.undoManager?.setActionName(L("Format SQL"))
+        tv.setSelectedRange(NSRange(location: range.location, length: (text as NSString).length))
+        return true
+    }
+
+    func insert(_ text: String) {
+        textView?.insertText(text, replacementRange: textView?.selectedRange() ?? NSRange())
+    }
+}
+
+struct CodeEditor: NSViewRepresentable {
+    @Binding var text: String
+    var language: CodeLanguage = .sql
+    var handle: EditorHandle? = nil
+    var editable = true
+    var onRun: (() -> Void)? = nil
+    /// The text view lost the focus (the Row panel's tall fields commit then).
+    var onEndEditing: (() -> Void)? = nil
+    /// The height the text needs (laid out at the view's width, insets included), after each change.
+    var onContentHeight: ((CGFloat) -> Void)? = nil
+    /// SQL completion (see `CompletingTextView`); nil: none.
+    var completion: ((String, Int) -> SQLCompletion.Result?)? = nil
+    /// ⌘I / ⇧⌘I in the editor (true: compact); nil: the keys do nothing here.
+    var onFormat: ((Bool) -> Void)? = nil
+    /// Which font setting the text is in: code (the default), or the tables' for a value edited in the Row panel
+    /// (its summary and its editor must be the same height).
+    var fontRole: FontRole = .code
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = true
+        let tv = CompletingTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        tv.minSize = NSSize(width: 0, height: 0)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
+        tv.drawsBackground = true
+        tv.backgroundColor = .textBackgroundColor
+        tv.textColor = .labelColor
+        tv.insertionPointColor = .labelColor
+        tv.isSelectable = true
+        // ⌘F (Find…) opens the find bar over the text; without it the menu item would do nothing here.
+        tv.usesFindBar = true
+        tv.isIncrementalSearchingEnabled = true
+        scroll.documentView = tv
+        tv.completer = completion
+        tv.onFormat = onFormat
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.font = CodeFont.ns(fontRole)
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isContinuousSpellCheckingEnabled = false
+        tv.textContainerInset = NSSize(width: 6, height: 6)
+        tv.isEditable = editable
+        tv.delegate = context.coordinator
+        tv.string = text
+        context.coordinator.textView = tv
+        handle?.textView = tv
+        context.coordinator.highlight()
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = scroll.documentView as? NSTextView else { return }
+        handle?.textView = tv
+        (tv as? CompletingTextView)?.completer = completion
+        (tv as? CompletingTextView)?.onFormat = onFormat
+        tv.isEditable = editable
+        if tv.string != text {
+            tv.string = text
+            context.coordinator.highlight()
+        }
+        context.coordinator.reportHeight()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: CodeEditor
+        weak var textView: NSTextView?
+        init(_ p: CodeEditor) { parent = p }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = textView else { return }
+            parent.text = tv.string
+            highlight()
+            reportHeight()
+        }
+
+        func textDidEndEditing(_ notification: Notification) { parent.onEndEditing?() }
+
+        private var reported: CGFloat = -1
+        /// `onContentHeight`, on the next turn of the run loop (the text is laid out at its width by then).
+        func reportHeight() {
+            guard parent.onContentHeight != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let tv = self.textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+                    lm.ensureLayout(for: tc)
+                    let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
+                    guard h != self.reported else { return }
+                    self.reported = h
+                    self.parent.onContentHeight?(h)
+                }
+            }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)),
+               NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+                parent.onRun?()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                textView.insertText("  ", replacementRange: textView.selectedRange())
+                return true
+            }
+            return false
+        }
+
+        private static let sqlKeywords: Set<String> = Set("""
+        select from where and or not null is in like ilike between order by group having limit offset insert into values update set delete \
+        create table view index drop alter add column primary key foreign references unique default join left right inner outer full cross on as \
+        distinct union all case when then else end exists returning with begin commit rollback truncate asc desc fetch next rows only top if \
+        database schema use show describe explain grant revoke cast true false
+        """.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init))
+
+        /// Above this many UTF-16 units only the lines around what is on screen are coloured, as the layout manager's
+        /// temporary attributes (again when it scrolls or changes): colouring all of a long text on every change would
+        /// hold up typing, and its runs would make setting the text slow.
+        static let fullHighlightLimit = 100_000
+        private var highlighted: NSRange?
+        private var observingScroll = false
+        private var visiblePending = false
+
+        func highlight() {
+            guard let tv = textView, let storage = tv.textStorage else { return }
+            let full = NSRange(location: 0, length: storage.length)
+            if full.length > Self.fullHighlightLimit {
+                tv.layoutManager?.allowsNonContiguousLayout = true
+                if !observingScroll, let clip = tv.enclosingScrollView?.contentView {
+                    observingScroll = true
+                    clip.postsBoundsChangedNotifications = true
+                    NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+                }
+                highlightVisible()
+                return
+            }
+            if let old = highlighted {
+                tv.layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSIntersectionRange(old, full))
+                highlighted = nil
+            }
+            storage.beginEditing()
+            storage.setAttributes([.font: CodeFont.ns(parent.fontRole), .foregroundColor: NSColor.labelColor], range: full)
+            for sp in spans(tv.string, language: parent.language) {
+                storage.addAttribute(.foregroundColor, value: sp.color, range: sp.range)
+                if sp.bold { storage.addAttribute(.font, value: CodeFont.ns(parent.fontRole, weight: .semibold), range: sp.range) }
+            }
+            storage.endEditing()
+        }
+
+        @objc private func scrolled() {
+            guard !visiblePending else { return }
+            visiblePending = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.visiblePending = false
+                    self?.highlightVisible()
+                }
+            }
+        }
+
+        /// Colours the whole lines around what is shown (a screenful either side), as temporary attributes.
+        func highlightVisible() {
+            guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer, let storage = tv.textStorage,
+                  storage.length > Self.fullHighlightLimit else { return }
+            let text = storage.string as NSString
+            let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: tv.visibleRect, in: tc), actualGlyphRange: nil)
+            let margin = max(shown.length, 4_000)
+            let start = max(0, shown.location - margin), end = min(text.length, NSMaxRange(shown) + margin)
+            let range = text.lineRange(for: NSRange(location: start, length: end - start))
+            if let old = highlighted {
+                lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSIntersectionRange(old, NSRange(location: 0, length: text.length)))
+            }
+            for sp in spans(text.substring(with: range), language: parent.language) {
+                lm.addTemporaryAttribute(.foregroundColor, value: sp.color, forCharacterRange: NSRange(location: range.location + sp.range.location, length: sp.range.length))
+            }
+            highlighted = range
+        }
+
+        /// The coloured ranges of `text` (UTF-16), and which are bold (SQL keywords).
+        func spans(_ text: String, language: CodeLanguage) -> [(range: NSRange, color: NSColor, bold: Bool)] {
+            if language == .json {
+                // The JSON colours, as the JSON view shows documents.
+                return JSONHighlight.spans(text).map { ($0.range, JSONColors.color($0.kind), false) }
+            }
+            guard language != .plain else { return [] }
+            let ns = text as NSString
+            let full = NSRange(location: 0, length: ns.length)
+            var out: [(range: NSRange, color: NSColor, bold: Bool)] = []
+            func paint(_ pattern: String, _ color: NSColor, options: NSRegularExpression.Options = []) {
+                guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return }
+                for m in re.matches(in: text, range: full) { out.append((m.range, color, false)) }
+            }
+            paint(#"\b\d+(\.\d+)?\b"#, .systemOrange)
+            if language == .sql {
+                let re = try! NSRegularExpression(pattern: #"\b[A-Za-z_]+\b"#)
+                for m in re.matches(in: text, range: full) where Self.sqlKeywords.contains(ns.substring(with: m.range).lowercased()) {
+                    out.append((m.range, .systemPink, true))
+                }
+            } else {
+                paint(#"\b(db|true|false|null|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID|Long|Decimal128|Timestamp|BinData|new|Date)\b"#, .systemPink)
+                paint(#"\$[A-Za-z_]+"#, .systemTeal)
+                paint(#"(?m)^\s*[A-Za-z_][A-Za-z0-9_]*(?=\s*:)|[{,]\s*[A-Za-z_][A-Za-z0-9_]*(?=\s*:)"#, .systemPurple)
+            }
+            paint(#"'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.)*""#, .systemGreen)
+            paint(#"--[^\n]*|//[^\n]*|/\*[\s\S]*?\*/"#, .secondaryLabelColor)
+            return out
+        }
+    }
+}
