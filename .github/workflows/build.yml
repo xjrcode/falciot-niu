@@ -1,5 +1,6 @@
 # Builds Niu.app on every push and pull request. A push to main also publishes it as the release of the version
-# written in build-app.sh, with a disk image and a zip to download.
+# written in build-app.sh, with a disk image and a zip to download and, when the update key is set up, the appcast
+# that the app's updater reads (MECHANICS.md, "Updates").
 # The app is not signed with a Developer ID nor notarised: it carries an ad-hoc signature only.
 name: Build
 
@@ -35,17 +36,33 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Update signing
+        # Release mode (UPDATES_RELEASE=1): a push to main in a repository that has the SPARKLE_PRIVATE_KEY secret.
+        # Then build-app.sh refuses to build without the public key, and an appcast signed with the secret is
+        # published. Without the secret (forks, pull requests) the app is built and published as before, with updates
+        # off in it, and no appcast. The secret is only tested for being set here; it is never printed.
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PRIVATE_KEY" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "UPDATES_RELEASE=1" >> "$GITHUB_ENV"
+            echo "Release mode: the appcast will be signed and published."
+          else
+            echo "No update key for this run (no SPARKLE_PRIVATE_KEY secret, or not a push to main): no appcast."
+          fi
+
       - name: Build
         run: ./build-app.sh
 
       - name: Package
         # A zip and a disk image of the same app, each with its SHA-256. The version is the one written in build-app.sh.
+        # The zip is the update Sparkle downloads: made with ditto as in Sparkle's documentation (symlinks kept).
         run: |
           APP="build/$APP_NAME.app"
           codesign --verify --deep --strict "$APP"
           V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
           BASE="$APP_NAME-$V-macos-$(uname -m)"
-          ditto -c -k --keepParent "$APP" "$BASE.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$BASE.zip"
           STAGE=$(mktemp -d)
           ditto "$APP" "$STAGE/$APP_NAME.app"
           ln -s /Applications "$STAGE/Applications"
@@ -55,6 +72,22 @@ jobs:
           shasum -a 256 "$BASE.dmg" | tee "$BASE.dmg.sha256"
           echo "V=$V" >> "$GITHUB_ENV"
           echo "BASE=$BASE" >> "$GITHUB_ENV"
+
+      - name: Appcast
+        # The feed for this release's zip (tools/make-appcast.py): its version, length and EdDSA signature, read from
+        # and computed on the zip itself, and checked against the public key the app carries. The private key reaches
+        # Sparkle's sign_update (from the SwiftPM artifact build-app.sh resolved) on standard input only.
+        if: env.UPDATES_RELEASE == '1'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          SIGN=$(find .build/artifacts -type f -path '*/bin/sign_update' -not -path '*/extract/*' | head -n 1)
+          [ -x "$SIGN" ] || { echo "sign_update not found under .build/artifacts" >&2; exit 1; }
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | python3 -I tools/make-appcast.py --zip "$BASE.zip" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/$BASE.zip" \
+            --link "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$V" \
+            --sign-tool "$SIGN" --key-file - --verify-tool "swift tools/update-key.swift" --out appcast.xml
+          cat appcast.xml
 
       - uses: actions/upload-artifact@v4
         with:
@@ -70,6 +103,9 @@ jobs:
         # Every push to main publishes the release of the version in build-app.sh: the first push of a version creates
         # it (tag v<version>); later pushes replace its files and move the tag to the new commit. A new version in
         # build-app.sh starts a new release and leaves the earlier ones as they are.
+        # appcast.xml is uploaded last, after the zip it describes, so it never names a zip that is not there yet. A
+        # run without the key removes any appcast.xml an earlier run left, which would no longer match the new zip.
+        # The app reads the appcast of the latest release, and only a new version in it is offered.
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,6 +120,8 @@ jobs:
           System Settings › Privacy & Security and choose "Open Anyway", or run:
 
               xattr -dr com.apple.quarantine /Applications/$APP_NAME.app
+
+          **Updates:** if you allow it (Settings › General), $APP_NAME looks here once a day for a new version.
           NOTES
           FILES=("$BASE.dmg" "$BASE.dmg.sha256" "$BASE.zip" "$BASE.zip.sha256")
           if gh release view "$TAG" > /dev/null 2>&1; then
@@ -92,4 +130,9 @@ jobs:
             gh release edit "$TAG" --title "$APP_NAME $V" --notes-file notes.md --latest
           else
             gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "$APP_NAME $V" --notes-file notes.md --latest
+          fi
+          if [ -f appcast.xml ]; then
+            gh release upload "$TAG" appcast.xml --clobber
+          elif gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
+            gh release delete-asset "$TAG" appcast.xml --yes
           fi

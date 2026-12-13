@@ -1223,6 +1223,24 @@
       "group": "browsing",
       "value": 8192,
       "unit": "bytes"
+    },
+    {
+      "name": "update_check_interval",
+      "group": "updates",
+      "value": 86400,
+      "unit": "s"
+    },
+    {
+      "name": "update_sparkle_version",
+      "group": "updates",
+      "value": "2.10.1",
+      "unit": "version"
+    },
+    {
+      "name": "update_compared_version",
+      "group": "updates",
+      "value": "CFBundleVersion, which is VERSION; the build number is NiuBuildNumber",
+      "unit": "text"
     }
   ]
 }

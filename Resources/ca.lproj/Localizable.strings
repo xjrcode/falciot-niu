@@ -322,7 +322,7 @@
 "Data folder" = "Carpeta de dades";
 "Reveal" = "Mostra";
 "Use This Folder" = "Fes servir aquesta carpeta";
-"No telemetry, no accounts and no cloud services: Niu only connects to the databases you open." = "Sense telemetria, sense comptes i sense serveis al núvol: el Niu només es connecta a les bases de dades que obres.";
+"No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version." = "Sense telemetria, sense comptes i sense serveis al núvol: el Niu es connecta a les bases de dades que obres i, si ho permets, a GitHub per cercar una versió nova.";
 "Encryption key" = "Clau de xifratge";
 "Encrypts the saved passwords. To open them on another Mac, set this same key there. If it is lost, the passwords encrypted with it cannot be recovered." = "Xifra les contrasenyes desades. Per obrir-les en un altre Mac, posa-hi aquesta mateixa clau. Si es perd, les contrasenyes xifrades amb ella no es poden recuperar.";
 "Hide" = "Amaga";
@@ -2033,3 +2033,14 @@
 "Filter and sort connections" = "Filtra i ordena les connexions";
 "Filter by type or group, and choose the order" = "Filtra per tipus o grup i tria l'ordre";
 "Filtered: some connections are hidden" = "Filtrat: hi ha connexions amagades";
+
+/* Updates (Updates.swift, Settings › General, the app menu) */
+"Check for Updates…" = "Cerca actualitzacions…";
+"Updates" = "Actualitzacions";
+"Automatically check for updates" = "Cerca actualitzacions automàticament";
+"Once a day Niu asks GitHub, where it is published, whether there is a new version. GitHub sees your IP address and the request carries Niu's version and your language, nothing more. Also Niu › Check for Updates…" = "Un cop al dia el Niu pregunta a GitHub, on es publica, si hi ha una versió nova. GitHub veu la teva adreça IP i la petició porta la versió del Niu i el teu idioma, res més. També a Niu › Cerca actualitzacions…";
+"Automatically download and install" = "Descarrega i instal·la automàticament";
+"A new version is downloaded in the background and installed when you quit Niu." = "La versió nova es descarrega en segon pla i s'instal·la quan surts del Niu.";
+"Updates are off in this copy of Niu: it was built without the key that checks them." = "Les actualitzacions estan desactivades en aquesta còpia del Niu: es va compilar sense la clau que les verifica.";
+"Updates are off in this run (a test, demo or separate profile)." = "Les actualitzacions estan desactivades en aquesta execució (una prova, una demo o un perfil a part).";
+"Updates could not start: %@" = "Les actualitzacions no s'han pogut iniciar: %@";

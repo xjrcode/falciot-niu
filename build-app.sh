@@ -2,12 +2,50 @@
 # Builds the optimised program and wraps it as build/Niu.app (or as $APP when set).
 set -e
 cd "$(dirname "$0")"
-swift build -c release
-# The version shown in About. The release workflow sets VERSION from the tag (v1.2.3) and BUILD from the run number.
+# No Keychain or netrc lookups: every package, Sparkle's binary included, is public (SwiftPM otherwise asks the
+# Keychain for credentials before it downloads a binary artifact).
+swift build -c release --disable-keychain --disable-netrc
+# The version: shown in About, and the one updates compare (MECHANICS.md, "Updates"): change it to publish an update.
+# BUILD, the build number (the release workflow's run number), is shown in About and is never offered as an update.
 VERSION="${VERSION:-0.2}"
 BUILD="${BUILD:-2}"
 # The bundle to write; override it (APP=build/dev/Niu.app) to build beside a copy that is running.
 APP="${APP:-build/Niu.app}"
+# Sparkle compares CFBundleVersion, which is VERSION: numbers only (1.2 or 1.2.3), never text.
+echo "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$' || { echo "build-app.sh: VERSION must be like 1.2 or 1.2.3, not '$VERSION'" >&2; exit 1; }
+echo "$BUILD" | grep -Eq '^[0-9]+$' || { echo "build-app.sh: BUILD must be a number, not '$BUILD'" >&2; exit 1; }
+
+# Updates (Sparkle; MECHANICS.md, "Updates"). Resources/sparkle-public-key.txt holds the public key that checks them;
+# while it holds the placeholder (or anything that is not a key) the copy is built with updates off. UPDATES_RELEASE=1
+# (set by the release workflow when it can sign the appcast) refuses to build without a key, and refuses the test
+# overrides below.
+FEED_URL="https://github.com/xjrcode/falciot-niu/releases/latest/download/appcast.xml"
+KEY_FILE="Resources/sparkle-public-key.txt"
+BUNDLE_ID="local.niu.app"
+UPDATE_TEST_PLIST=""
+# For the end-to-end update test only: UPDATE_TEST=1 with UPDATE_FEED_URL, UPDATE_PUBLIC_KEY_FILE and UPDATE_BUNDLE_ID.
+# Such a copy says so in its Info.plist (NiuUpdateTest), runs its updater with --profile and never relaunches itself.
+if [ -n "${UPDATE_TEST:-}${UPDATE_FEED_URL:-}${UPDATE_PUBLIC_KEY_FILE:-}${UPDATE_BUNDLE_ID:-}" ]; then
+  [ "${UPDATES_RELEASE:-}" != 1 ] || { echo "build-app.sh: a release build takes no UPDATE_TEST or UPDATE_* overrides" >&2; exit 1; }
+  [ "${UPDATE_TEST:-}" = 1 ] || { echo "build-app.sh: UPDATE_FEED_URL, UPDATE_PUBLIC_KEY_FILE and UPDATE_BUNDLE_ID need UPDATE_TEST=1" >&2; exit 1; }
+  FEED_URL="${UPDATE_FEED_URL:-$FEED_URL}"
+  KEY_FILE="${UPDATE_PUBLIC_KEY_FILE:-$KEY_FILE}"
+  BUNDLE_ID="${UPDATE_BUNDLE_ID:-$BUNDLE_ID}"
+  UPDATE_TEST_PLIST="<key>NiuUpdateTest</key><true/>"
+fi
+UPDATE_KEY=$(head -n 1 "$KEY_FILE" 2>/dev/null | tr -d '[:space:]')
+# A key is the base64 of 32 bytes.
+if [ "$(printf '%s' "$UPDATE_KEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = 32 ]; then
+  UPDATE_KEY_PLIST="<key>SUPublicEDKey</key><string>$UPDATE_KEY</string>"
+elif [ "${UPDATES_RELEASE:-}" = 1 ]; then
+  echo "build-app.sh: $KEY_FILE holds no public update key (still the placeholder?). A release that publishes an appcast" >&2
+  echo "  must carry the public key of the SPARKLE_PRIVATE_KEY secret: see MECHANICS.md, \"Updates\", to make the pair." >&2
+  exit 1
+else
+  echo "build-app.sh: no public update key in $KEY_FILE: this copy is built with updates off." >&2
+  UPDATE_KEY_PLIST=""
+fi
+
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -f .build/release/Niu "$APP/Contents/MacOS/Niu"
 # No debug map in the shipped binary: it names every object file by the absolute path of the build. The linker's
@@ -34,6 +72,8 @@ if ! xcrun actool "$(pwd)/Resources/AppIcon.icon" --app-icon AppIcon --compile "
   echo "build-app.sh: actool failed compiling the icon; see .build/icon/actool.log" >&2; exit 1
 fi
 
+# CFBundleVersion is VERSION, not BUILD: Sparkle compares it with the appcast's sparkle:version, so a rebuild of the
+# same version is never offered (MECHANICS.md, "Updates"). The build number is NiuBuildNumber.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -41,11 +81,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>Niu</string>
   <key>CFBundleDisplayName</key><string>Niu</string>
-  <key>CFBundleIdentifier</key><string>local.niu.app</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleExecutable</key><string>Niu</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>NiuBuildNumber</key><string>$BUILD</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -54,8 +95,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>SUFeedURL</key><string>$FEED_URL</string>
+  $UPDATE_KEY_PLIST
+  <key>SUEnableSystemProfiling</key><false/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUShowReleaseNotes</key><false/>
+  $UPDATE_TEST_PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+plutil -lint -s "$APP/Contents/Info.plist"
+
+# Sparkle.framework, from the binary artifact SwiftPM resolved (Package.swift pins its version), copied with ditto so
+# its symlinks stay symlinks. Its XPC services are only needed by sandboxed apps (Sparkle's documentation): left out.
+SPARKLE=$(find .build/artifacts -type d -path '*/Sparkle.xcframework/macos-*/Sparkle.framework' -not -path '*/extract/*' -prune 2>/dev/null | head -n 1)
+[ -n "$SPARKLE" ] || { echo "build-app.sh: Sparkle.framework not found under .build/artifacts (swift build resolves it)" >&2; exit 1; }
+FW="$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$SPARKLE" "$FW"
+# Sparkle's licence asks for its notice in every copy: NOTICE carries it, in the app's Resources.
+cp NOTICE "$APP/Contents/Resources/NOTICE"
+FWV="$FW/Versions/$(readlink "$FW/Versions/Current")"
+rm -rf "$FWV/XPCServices" "$FW/XPCServices"
+# Signed from the inside out as Sparkle's documentation does it, ad hoc like the app (no Developer ID), then the app.
+codesign --force --sign - -o runtime "$FWV/Autoupdate"
+codesign --force --sign - -o runtime "$FWV/Updater.app"
+codesign --force --sign - -o runtime "$FW"
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 case "$APP" in /*) echo "Built $APP" ;; *) echo "Built $(pwd)/$APP" ;; esac
