@@ -9,8 +9,9 @@ import AppKit
 ///
 /// That is the order by tag (`ConnectionSort.tag`, the default). The header's filter menu offers two more: by group
 /// (a section per group in alphabetical order, the connections without one last, each section by name) and by last
-/// connection (one section and no Connected section: the connected ones first, then the most recently connected,
-/// those never connected after them in the store's order). Connected stays on top in the other two.
+/// connection (one section with every connection, the most recently connected first, those never connected after
+/// them in the store's order; a connected one is listed there too, as a plain row, besides its place under
+/// Connected). Connected stays on top in the three.
 enum SidebarGrouping {
     /// Section keys: "connected", an environment tag's raw value, "group:<name>" ("group:" for no group), "recent".
     static func sections(_ all: [ConnectionConfig], sort: ConnectionSort = .tag, lastUsed: (UUID) -> Double? = { _ in nil },
@@ -19,19 +20,6 @@ enum SidebarGrouping {
         var on: [ConnectionConfig] = [], off: [ConnectionConfig] = []
         for c in all where shown(c) { if connected(c.id) { on.append(c) } else { off.append(c) } }
         var out: [(key: String, connections: [ConnectionConfig])] = []
-        if sort == .lastUsed {
-            // One list, no Connected section: a connected one is the latest by definition, so it is simply on top
-            // (and stays near the top after it disconnects, instead of jumping to another section).
-            // Stable: equal times (and the never connected, all "0") keep the store's order.
-            func byTime(_ list: [ConnectionConfig]) -> [ConnectionConfig] {
-                list.enumerated().sorted {
-                    let a = lastUsed($0.element.id) ?? 0, b = lastUsed($1.element.id) ?? 0
-                    return a == b ? $0.offset < $1.offset : a > b
-                }.map(\.element)
-            }
-            let list = byTime(on) + byTime(off)
-            return list.isEmpty ? [] : [("recent", list)]
-        }
         if !on.isEmpty { out.append(("connected", on)) }
         switch sort {
         case .tag:
@@ -44,7 +32,14 @@ enum SidebarGrouping {
                 let list = (byGroup[g] ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 out.append(("group:" + g, list))
             }
-        case .lastUsed: break
+        case .lastUsed:
+            // Every connection, the connected ones too (they are also under Connected): connecting one puts it first
+            // here at once. Stable: equal times (and the never connected, all "0") keep the store's order.
+            let list = all.filter(shown).enumerated().sorted {
+                let a = lastUsed($0.element.id) ?? 0, b = lastUsed($1.element.id) ?? 0
+                return a == b ? $0.offset < $1.offset : a > b
+            }.map(\.element)
+            if !list.isEmpty { out.append(("recent", list)) }
         }
         return out
     }
@@ -170,7 +165,15 @@ struct SidebarView: View {
                 SectionHeaderRow(section: s, open: open, density: density) { main.toggle(s.id) }
                 if open {
                     ForEach(s.ids, id: \.self) { id in
-                        if let c = s.connections[id] { ConnectionBranch(config: c, workspace: workspaces[id], query: query) }
+                        if let c = s.connections[id] {
+                            if s.key == "recent", let ws = workspaces[id], ws.state == .ready {
+                                // Its tree is under Connected: here it is a plain row that keeps its place by time.
+                                ConnectionRow(config: c, workspace: ws, current: main.selectedConnection == id)
+                                    .sidebarAliasRow(SidebarSelection.connection(id))
+                            } else {
+                                ConnectionBranch(config: c, workspace: workspaces[id], query: query)
+                            }
+                        }
                     }
                     .environment(\.sidebarPath, [s.id])
                 }
@@ -1461,6 +1464,34 @@ extension View {
     func sidebarRow(_ value: SidebarSelection) -> some View {
         modifier(SidebarRow(value: value))
     }
+}
+
+/// A second row for something that has its own selectable row elsewhere in the list (a connected connection in the
+/// "last connection" section): it is clicked and has the menu like that one, but it is not the row the selection,
+/// the arrow keys, Reveal or the scroll position go by, so it has no identity, anchor or path of its own.
+private struct SidebarAliasRow: ViewModifier {
+    @Environment(MainModel.self) private var main
+    @Environment(\.sidebarFocus) private var focus
+    @Environment(\.sidebarPath) private var path
+    let value: SidebarSelection
+
+    func body(content: Content) -> some View {
+        content
+            .sidebarIndent(level: path.count)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(TapGesture().onEnded {
+                focus?()
+                main.rowTapped(value, clickCount: NSApp.currentEvent?.clickCount ?? 1)
+            })
+            .contextMenu { SidebarMenu(selection: value) }
+            .accessibilityAddTraits(.isButton)
+            .sidebarDensityRow()
+    }
+}
+
+extension View {
+    func sidebarAliasRow(_ value: SidebarSelection) -> some View { modifier(SidebarAliasRow(value: value)) }
 }
 
 private struct SidebarRow: ViewModifier {

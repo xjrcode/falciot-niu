@@ -48,8 +48,12 @@ enum SelfTestTable {
         check(keys(recent) == ["recent:f-test,g-prod,c-stage,a-prod,b-local,d-local,e-dev,h-local"],
               "sidebar: by last connection, the most recent first (equal times in the store's order), the never connected after them (\(keys(recent)))")
         let recentOn = SidebarGrouping.sections(more, sort: .lastUsed, lastUsed: { times[$0] }, connected: { $0 == more[3].id || $0 == more[2].id }, shown: { _ in true })
-        check(keys(recentOn) == ["recent:c-stage,d-local,f-test,g-prod,a-prod,b-local,e-dev,h-local"],
-              "sidebar: by last connection there is no Connected section: the connected ones lead the one list (\(keys(recentOn)))")
+        check(keys(recentOn) == ["connected:c-stage,d-local", "recent:f-test,g-prod,c-stage,a-prod,b-local,d-local,e-dev,h-local"],
+              "sidebar: by last connection, Connected stays on top and the list still holds every connection by time, the connected ones too (\(keys(recentOn)))")
+        var now = times; now[more[1].id] = 900
+        let after = SidebarGrouping.sections(more, sort: .lastUsed, lastUsed: { now[$0] }, connected: { $0 == more[1].id }, shown: { _ in true })
+        check(keys(after) == ["connected:b-local", "recent:b-local,f-test,g-prod,c-stage,a-prod,d-local,e-dev,h-local"],
+              "sidebar: connecting one puts it first in the last connection list at once (\(keys(after)))")
         var f = ConnectionFilter(kinds: [.mongo], groups: [])
         check(more.filter(f.shows).map(\.name) == ["b-local", "e-dev"] && ConnectionFilter().isEmpty && more.allSatisfy(ConnectionFilter().shows),
               "sidebar filter: by kind; an empty filter shows everything")
