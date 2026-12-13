@@ -24,10 +24,15 @@ struct TabStrip: View {
         HStack(spacing: 4) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(model.tabs) { t in TabChipView(model: model, tab: t, vertical: false).id(t.id) }
+                    // The scroll view takes every click inside it, so the strip's empty space after the tabs is
+                    // marked inside it too, at least as wide as the strip (TitleBarDoubleClick).
+                    ZStack(alignment: .leading) {
+                        TitleBarArea().containerRelativeFrame(.horizontal)
+                        HStack(spacing: 6) {
+                            ForEach(model.tabs) { t in TabChipView(model: model, tab: t, vertical: false).id(t.id) }
+                        }
+                        .padding(.horizontal, 10)
                     }
-                    .padding(.horizontal, 10)
                     .frame(maxHeight: .infinity)
                 }
                 .scrollPosition($position)
