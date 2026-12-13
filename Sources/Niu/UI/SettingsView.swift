@@ -838,6 +838,7 @@ struct MCPSettings: View {
     @Environment(MainModel.self) var main
     var mcp: MCPServer
     @State private var showToken = false
+    @State private var clients = MCPClientsModel(mode: MCPClientsModel.appMode)
 
     private var url: String { "http://127.0.0.1:\(store.settings.mcpPort)/mcp" }
 
@@ -883,6 +884,7 @@ struct MCPSettings: View {
                     }
                 }
             }
+            clientSetup
             if store.settings.mcpEnabled {
                 SettingCard(title: L("Connection")) {
                     SettingRow(title: L("Access token"),
@@ -916,6 +918,16 @@ struct MCPSettings: View {
                 }
             }
         }
+    }
+
+    /// Client setup: this server added to Claude Code, Codex… in one click (MCPClientsSection.swift).
+    private var clientSetup: some View {
+        MCPClientsSection(model: clients,
+                          target: MCPClientTarget(name: "niu", url: url, token: store.settings.mcpToken),
+                          serverOn: store.settings.mcpEnabled,
+                          turnOn: { update { $0.mcpEnabled = true } },
+                          manualJSON: jsonSnippet(token: "••••••"),
+                          copyJSON: { copy(jsonSnippet(token: store.settings.mcpToken)) })
     }
 
     private func snippetRow(_ label: String, _ value: String, copyValue: String? = nil) -> some View {

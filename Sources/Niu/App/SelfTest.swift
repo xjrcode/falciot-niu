@@ -61,6 +61,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=mcpclients: Settings › MCP › Client setup alone (fake clients in a temporary home).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "mcpclients" {
+            SelfTestMCPClients.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sealed: the checks of sealed values alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sealed" {
             SelfTestSealed.run(root, check)
@@ -319,6 +325,7 @@ enum SelfTest {
         SelfTestSSH.config(check)
         SelfTestSSH.live(check)
         SelfTestMCP.run(check)
+        SelfTestMCPClients.run(check)
         SelfTestMongo.run(root, check)
         SelfTestMongoSidebar.run(root, check)
         SelfTestJSONColors.run(check)

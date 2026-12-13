@@ -2043,7 +2043,8 @@ structure, the sidebar and the completion catalog.
 - Off by default (Settings › MCP). When on, it listens on `127.0.0.1` only, port 7398 by default (1024–65535), at
   `http://127.0.0.1:<port>/mcp`. Switching it on makes a token if there is none: 32 random bytes as 64 hex
   characters. New Token replaces it, and clients lose access until they get the new one. Settings shows the address,
-  the token, a `claude mcp add --transport http …` command and the JSON client configuration.
+  the token, a `claude mcp add --transport http …` command and the JSON client configuration, and sets the server up
+  in Claude Code or Codex in one click (Client setup, below).
 - The server announces itself as `niu` (title Niu). Its URL, port and token are in `settings.json`, so a client set up
   before the rename keeps working; the name a client gives the server is the client's own.
 - The listener restarts only when the switch, the port or the token change; a port still held (an instance that is
@@ -2129,6 +2130,61 @@ structure, the sidebar and the completion catalog.
   the client as the database gives them.
 - Verified: the live MCP tests pass against PostgreSQL 18, MySQL 8.4 and MariaDB 11 (MySQL needs
   `log_bin_trust_function_creators=1` only for the test fixture function).
+
+### Client setup (Settings › MCP)
+
+- A card under the server switch with one row per coding agent that Niu can set up in one click (Claude Code, Codex),
+  an "Others…" row whose "Manual Setup…" shows the generic JSON configuration (token as dots; "Copy JSON" copies it
+  with the token), and the footer "Adds Niu to a coding agent installed on this Mac. Restart the agent after adding
+  it." The existing Connection card (address, token, the `claude mcp add` command, JSON) is unchanged. While the
+  server is off the card says so with a Turn On button, and Add / Update are disabled. `MCPClients.swift` (logic),
+  `MCPClientsSection.swift` (rows), `TOMLDocument.swift` (TOML reader that keeps byte offsets).
+- The entry is called `niu` in every client and points at what the server listens on: Streamable HTTP at
+  `http://127.0.0.1:<port>/mcp` with the header `Authorization: Bearer <token>`.
+- Nothing is run unless the person clicks. When the page appears each client is only looked for as an executable
+  file (`claude`, `codex`) in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
+  `~/.volta/bin`, `~/bin`, then the app's own `PATH`; not found → "Not installed" with Check Again. Codex's state is
+  read from its `config.toml` (a file read). Claude Code's state lives in `~/.claude.json`, which Claude Code owns, so
+  the row shows "Check Status" and "Add to Claude Code" until a click runs `claude mcp get niu`. A click (Add, Check
+  Status, Check Again, Update, Remove) also asks the login shell (`$SHELL -l -c 'command -v -- "$1"'`, the name passed
+  as an argument; only sh-like shells) when the folders did not have it. What a click read is kept while the page comes
+  and goes for the same address and token; a new port or token goes back to the file-only look.
+- States: Added (check mark, "Remove from …"), Needs update (the entry has another URL or token, or is switched off
+  in Codex: Update, Remove), Add, Not installed, and a failed check (the tool's message, Check Again). Add on an entry
+  that is already current does nothing; on a stale one it updates it.
+- Claude Code, through its own commands at user scope (every project): add `claude mcp add-json --scope user niu -`
+  with the JSON on standard input (Claude Code 2.1.327 and later), so the token is not on a command line; an older
+  version gets `claude mcp add --transport http --scope user niu <url> --header "Authorization: Bearer <token>"`,
+  where the token is visible in the process list while the command runs. Remove `claude mcp remove niu --scope user`;
+  Update is remove then add. State: `claude mcp get niu` read for `Scope: User…`, `URL:` and the `Authorization`
+  header; an entry of a project's local scope is not Niu's.
+- Codex: `codex mcp add --url` has no way to set a fixed header (only `--bearer-token-env-var`, a variable Codex would
+  have to be started with), so Add / Update write `[mcp_servers.niu]` with `url` and
+  `http_headers = { Authorization = "Bearer …" }` into `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`), the
+  form Codex documents. The file is parsed first and refused, untouched, if it does not parse, is not UTF-8, or writes
+  `mcp_servers` as an inline table or an array of tables. Only Niu's lines change: a single `[mcp_servers.niu]` table is
+  replaced where it stands; otherwise every line that defined it (dotted keys, sub-tables) is taken out and the table
+  added at the end. The result must read back as current. Written to a temporary file in the same folder and renamed
+  over the old one, with the old one's permissions (0600 for a new file), through a symbolic link to its target, and
+  refused if the file changed meanwhile; the first change leaves `config.toml.niu-backup` next to it. Remove runs
+  `codex mcp remove niu`.
+- Every tool runs through `Process` with an argument array (never a shell string built from data), `HOME` set, a
+  `PATH` that starts with the tool's own folder, `NO_COLOR=1`, from the home folder, off the main thread, at most 30 s
+  (5 s for the login shell), output read as it arrives, standard input written from another thread. A failure shows
+  the tool's own standard error (else standard output), at most 600 characters, with the token replaced by dots.
+- Cursor, Gemini CLI, VS Code and Claude Desktop are left to "Others…": their setup is by configuration file, edited
+  in their own app or with their own commands, and is not done for them.
+- Screenshot runs show invented states and run nothing (`NIU_MCP_CLIENTS_DEMO=added,stale,notAdded,notInstalled,
+  unchecked,failed` picks the rows' states in order; default Added, Add); read-only probe runs show the rows and run
+  nothing.
+- Self-test (`SelfTestMCPClients.swift`, also alone with `NIU_SELFTEST_ONLY=mcpclients`): a temporary home and fake
+  `claude` / `codex` / login-shell scripts that record their arguments, standard input and `HOME`; never a real client
+  or the person's files. Covers add, already added, stale and update, remove, not installed, a failing tool, a
+  `config.toml` that does not parse or uses an inline `mcp_servers`, byte-for-byte keeping of the rest of the file,
+  backup, permissions, symbolic link, `CODEX_HOME`, the token never on a command line nor in a message, the time limit,
+  and that the page appearing runs nothing. Checked against the real tools: Claude Code 2.1.345 run once with a
+  temporary `HOME` (`add-json --scope user niu -` from standard input, `get`, `remove` of an entry there and not there;
+  the fake reproduces those outputs); Codex only from its documentation and its `mcp` command's source.
 
 ## Read-only performance probe
 

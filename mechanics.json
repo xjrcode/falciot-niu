@@ -140,6 +140,34 @@
       "unit": "port"
     },
     {
+      "name": "mcp_client_entry_name",
+      "group": "mcp",
+      "value": "niu"
+    },
+    {
+      "name": "mcp_client_tool_timeout",
+      "group": "mcp",
+      "value": 30,
+      "unit": "seconds"
+    },
+    {
+      "name": "mcp_client_login_shell_timeout",
+      "group": "mcp",
+      "value": 5,
+      "unit": "seconds"
+    },
+    {
+      "name": "mcp_client_claude_stdin_min_version",
+      "group": "mcp",
+      "value": "2.1.327"
+    },
+    {
+      "name": "mcp_client_error_max_length",
+      "group": "mcp",
+      "value": 600,
+      "unit": "characters"
+    },
+    {
       "name": "mongo_docs_per_page",
       "group": "mongo",
       "value": 50,
