@@ -188,8 +188,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   launch. While it is on the icon is filled and tinted and the count reads "shown/total". A kind or group that no
   connection has any more stops filtering (`ConnectionFilter.effective`). The search runs within what the filter shows.
   By group: Connected, then a section per group in alphabetical order (by name inside), "No group" last. By last
-  connection: Connected, then one "Last connection" section, the most recently connected first; those never
-  connected follow in the store's order. The time is noted when a session connects (`MainModel.noteConnected`, not
+  connection: one "Last connection" section and no Connected section (a connected one is the latest, so it leads
+  the list and stays near the top after it disconnects): the connected ones, then the most recently connected;
+  those never connected follow in the store's order. The time is noted when a session connects (`MainModel.noteConnected`, not
   on a failed attempt) and kept per Mac in the settings (`connectionLastUsed`), not in the connection's file.
 - Sections (`SidebarGrouping`), by tag: "Connected" first (every connection that is connected, `MainModel.isConnected`; one
   that is connecting stays in its environment with a spinner on its row until connected, so a connect that fails

@@ -9,8 +9,8 @@ import AppKit
 ///
 /// That is the order by tag (`ConnectionSort.tag`, the default). The header's filter menu offers two more: by group
 /// (a section per group in alphabetical order, the connections without one last, each section by name) and by last
-/// connection (one section, the most recently connected first, those never connected after them in the store's
-/// order). Connected stays on top in the three.
+/// connection (one section and no Connected section: the connected ones first, then the most recently connected,
+/// those never connected after them in the store's order). Connected stays on top in the other two.
 enum SidebarGrouping {
     /// Section keys: "connected", an environment tag's raw value, "group:<name>" ("group:" for no group), "recent".
     static func sections(_ all: [ConnectionConfig], sort: ConnectionSort = .tag, lastUsed: (UUID) -> Double? = { _ in nil },
@@ -19,6 +19,19 @@ enum SidebarGrouping {
         var on: [ConnectionConfig] = [], off: [ConnectionConfig] = []
         for c in all where shown(c) { if connected(c.id) { on.append(c) } else { off.append(c) } }
         var out: [(key: String, connections: [ConnectionConfig])] = []
+        if sort == .lastUsed {
+            // One list, no Connected section: a connected one is the latest by definition, so it is simply on top
+            // (and stays near the top after it disconnects, instead of jumping to another section).
+            // Stable: equal times (and the never connected, all "0") keep the store's order.
+            func byTime(_ list: [ConnectionConfig]) -> [ConnectionConfig] {
+                list.enumerated().sorted {
+                    let a = lastUsed($0.element.id) ?? 0, b = lastUsed($1.element.id) ?? 0
+                    return a == b ? $0.offset < $1.offset : a > b
+                }.map(\.element)
+            }
+            let list = byTime(on) + byTime(off)
+            return list.isEmpty ? [] : [("recent", list)]
+        }
         if !on.isEmpty { out.append(("connected", on)) }
         switch sort {
         case .tag:
@@ -31,13 +44,7 @@ enum SidebarGrouping {
                 let list = (byGroup[g] ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 out.append(("group:" + g, list))
             }
-        case .lastUsed:
-            // Stable: equal times (and the never connected, all "0") keep the store's order.
-            let list = off.enumerated().sorted {
-                let a = lastUsed($0.element.id) ?? 0, b = lastUsed($1.element.id) ?? 0
-                return a == b ? $0.offset < $1.offset : a > b
-            }.map(\.element)
-            if !list.isEmpty { out.append(("recent", list)) }
+        case .lastUsed: break
         }
         return out
     }
