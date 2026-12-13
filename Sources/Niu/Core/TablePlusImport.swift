@@ -13,12 +13,8 @@ enum TablePlusImport {
     }
     static var available: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent("Connections.plist").path) }
 
-    struct Result {
-        var connections: [ConnectionConfig] = []
-        /// Driver names this app has no driver for, with how many connections use each.
-        var unsupported: [String: Int] = [:]
-        var overSSH = 0
-    }
+    /// What was read: `unsupported` holds TablePlus's driver names this app has no driver for.
+    typealias Result = ConnectionImport.Result
 
     static let kinds: [String: DBKind] = [
         "PostgreSQL": .postgres, "MySQL": .mysql, "MariaDB": .mariadb, "MicrosoftSQLServer": .sqlserver,

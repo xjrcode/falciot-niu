@@ -126,9 +126,10 @@ struct MainView: View {
                 main.connect(c, password: nil, sshPassword: ssh, passphrase: passphrase, save: save)
             } onCancel: { main.sheet = nil }
         case .importer:
-            ImportSheet { action in
+            ImportSheet { source in
                 main.sheet = nil
-                if action == .tablePlus { DispatchQueue.main.async { main.importTablePlus() } }
+                // After the sheet is gone: DBeaver and Studio 3T open a file panel.
+                if let source { DispatchQueue.main.async { main.importFile(source) } }
             }
         case .newGroup(let id):
             NamePrompt(title: L("New Group"), detail: L("The connection is moved into it."), text: "") { name in

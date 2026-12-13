@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// What the sidebar can select: a connection, or one item (table, collection, queue…) of a connected one.
 /// The item key is the key of the tab it opens (`WorkspaceTab.key`), so a tab and its row find each other.
@@ -381,10 +382,24 @@ final class MainModel {
     /// connections arrive like that), or its SSH server is reached with a password that is not saved.
     func missingPasswords(_ c: ConnectionConfig) -> (db: Bool, ssh: Bool) {
         let typed = typedPasswords[c.id]
-        let login = !c.kind.isFileBased && c.kind != .bigquery && !(c.kind == .mongo && !c.opt("mongo.uri").isEmpty)
+        let login = Self.asksForLogin(c)
         let db = login && c.password.isEmpty && !c.user.isEmpty && typed?.db == nil
         let ssh = c.ssh.enabled && !c.ssh.useKey && c.ssh.password.isEmpty && !c.ssh.user.isEmpty && typed?.ssh == nil
         return (db, ssh)
+    }
+
+    /// Whether the connection signs in with the user and password fields: not a file, not BigQuery, and not a
+    /// MongoDB connection string that names its own user (a string without one, as imports keep them, takes the
+    /// user field and the password asked for). Pure: tested.
+    static func asksForLogin(_ c: ConnectionConfig) -> Bool {
+        if c.kind.isFileBased || c.kind == .bigquery { return false }
+        let uri = c.opt("mongo.uri")
+        if c.kind == .mongo, !uri.isEmpty {
+            // A string that does not parse is left as before: no sheet, the connection's error says what is wrong.
+            guard let parsed = try? MongoURI.parse(uri) else { return false }
+            return parsed.user == nil
+        }
+        return true
     }
 
     func connect(_ id: UUID) {
@@ -642,20 +657,68 @@ final class MainModel {
     /// Reads TablePlus's own files; nothing of it is changed, and no password comes along.
     func importTablePlus() {
         do {
-            let r = try TablePlusImport.read()
-            let m = store.merge(r.connections)
-            resort()
-            var text = String(format: L("Import from TablePlus: %d added, %d updated."), m.added, m.updated)
-            text += " " + L("Passwords are not imported: each connection asks for its password the first time.")
-            if r.overSSH > 0 { text += " " + String(format: L("%d go through SSH; their SSH settings came along, without passwords."), r.overSSH) }
-            if !r.unsupported.isEmpty {
-                text += " " + String(format: L("Skipped (no driver for them): %@."),
-                                     r.unsupported.map { "\($0.value) × \($0.key)" }.sorted().joined(separator: ", "))
-            }
-            banner = text
+            finishImport(.tablePlus, try TablePlusImport.read())
         } catch {
             banner = String(format: L("Could not read the TablePlus connections: %@"), error.localizedDescription)
         }
+    }
+
+    /// DBeaver (its `data-sources.json`) or Studio 3T (a URI file exported from its Connection Manager): the person
+    /// picks the file (the panel opens where the system puts it); that file alone is read, and nothing in it is
+    /// changed.
+    func importFile(_ source: ImportSource) {
+        guard source != .tablePlus else { importTablePlus(); return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        if source == .dbeaver {
+            panel.message = L("Choose DBeaver's data-sources.json (in the .dbeaver folder of a DBeaver project)")
+            panel.allowedContentTypes = [.json]
+        } else {
+            panel.message = L("Choose the file of connection strings exported from Studio 3T's Connection Manager")
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importFile(source, url: url)
+    }
+
+    /// Reads `url` as `source`'s file and adds what it holds (also used by the checks, without the panel).
+    func importFile(_ source: ImportSource, url: URL) {
+        do {
+            let data = try ConnectionImport.readPicked(url)
+            finishImport(source, source == .dbeaver ? try DBeaverImport.read(data) : try Studio3TImport.read(data))
+        } catch {
+            banner = String(format: L("Could not import from %@: %@"), source.title, error.localizedDescription)
+        }
+    }
+
+    /// Merges what an import read (same ids are updated, passwords typed here kept) and says what happened.
+    func finishImport(_ source: ImportSource, _ r: ConnectionImport.Result) {
+        let m = store.merge(r.connections)
+        resort()
+        banner = Self.importReport(source, r, added: m.added, updated: m.updated)
+    }
+
+    /// The banner after an import. Pure: tested.
+    static func importReport(_ source: ImportSource, _ r: ConnectionImport.Result, added: Int, updated: Int) -> String {
+        var text = source == .tablePlus ? String(format: L("Import from TablePlus: %d added, %d updated."), added, updated)
+            : String(format: L("Import from %@: %d added, %d updated."), source.title, added, updated)
+        text += " " + L("Passwords are not imported: each connection asks for its password the first time.")
+        if r.passwordsLeftOut > 0 {
+            text += " " + String(format: L("%d connection strings had a password: it was left out."), r.passwordsLeftOut)
+        }
+        if r.withoutUser > 0 {
+            text += " " + String(format: L("%d came without a user name (DBeaver keeps it with the password): add it in the connection."), r.withoutUser)
+        }
+        if r.overSSH > 0 { text += " " + String(format: L("%d go through SSH; their SSH settings came along, without passwords."), r.overSSH) }
+        if !r.unsupported.isEmpty {
+            text += " " + String(format: L("Skipped (no driver for them): %@."),
+                                 r.unsupported.map { "\($0.value) × \($0.key)" }.sorted().joined(separator: ", "))
+        }
+        if !r.unreadable.isEmpty {
+            text += " " + String(format: L("Not read: %@."), r.unreadable.prefix(20).joined(separator: ", ") + (r.unreadable.count > 20 ? ", …" : ""))
+        }
+        return text
     }
 
     func openDataFolder() { NSWorkspace.shared.open(store.folder) }

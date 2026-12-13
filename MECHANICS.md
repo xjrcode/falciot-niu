@@ -2116,18 +2116,74 @@ structure, the sidebar and the completion catalog.
   probe measured on a real collection (one array of about 24,500 small objects each, mostly integers and short
   strings, about 10 MB of BSON each) and switches views as the probe does, with PASS / FAIL on stretches over 100 ms.
 
-## Import from TablePlus
+## Import connections (TablePlus, DBeaver, Studio 3T)
 
-- File › Import…, the sidebar + menu and Settings › General open the import sheet. It reads
-  `~/Library/Application Support/com.tinyapp.TablePlus/Data/Connections.plist` and `ConnectionGroups.plist` and
-  changes nothing there.
+- File › Import…, the sidebar + menu and Settings › General open the import sheet: one list of sources, a row each
+  with what it reads and its button. TablePlus is read from its own folder on this Mac (Import All, with an Installed
+  capsule when its files are there); DBeaver and Studio 3T from a file the person picks (Choose File…, a standard open
+  panel that starts wherever the system puts it: no path is written in or looked up). Only that file is read, and
+  nothing in it or in the other app is changed. The sheet says that passwords are never imported.
+- Passwords are never imported, from any source: each connection asks for its password the first time. Importing again
+  updates the connections with the same id and keeps the passwords typed here. The result appears in the banner:
+  added, updated, connection strings whose password was left out, connections that came without a user name, how many
+  go through SSH, what was skipped (the other app's name for the kind, with a count) and what could not be read (a line
+  number or a DBeaver id, never the text, which may hold a password).
+- A picked file must be a regular local file of at most 5 MB (`connection_import_file_max`); it is read once, nothing
+  is fetched from the network, and paths named inside it (SSH keys, SQLite files) are copied as text, never opened.
+  A file of the wrong kind gives a message that says what was expected; nothing in a file can crash the import:
+  unknown keys are ignored, missing ones take the defaults, a value of another type counts as missing.
+
+### TablePlus
+
+- Reads `~/Library/Application Support/com.tinyapp.TablePlus/Data/Connections.plist` and `ConnectionGroups.plist`.
 - Mapped: id, name, group, environment tag, kind (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, BigQuery, Redis,
   MongoDB), host (127.0.0.1 when empty), port (the kind's default when empty), user, database, file path, TLS, and
-  the SSH settings (host, port, user, private key) of connections that go through SSH.
-- Passwords are not in those files and are not imported: each connection asks for its password the first time. Other
-  kinds are skipped and counted.
-- Importing again updates the connections with the same id and keeps the passwords typed here. The result appears in
-  the banner: added, updated, how many go through SSH, and what was skipped.
+  the SSH settings (host, port, user, private key) of connections that go through SSH. Passwords are not in those
+  files. Other kinds are skipped and counted.
+
+### DBeaver (`data-sources.json`)
+
+- The workspace file DBeaver keeps in each project's `.dbeaver` folder, in the shape its serializer writes
+  (`DataSourceSerializerModern` in DBeaver's open-source repository): `connections` keyed by DBeaver's connection id,
+  `folders` keyed by full path. `credentials-config.json`, where DBeaver keeps passwords and (in current versions) user
+  names encrypted, is never read; nor is it decrypted. A project saved encrypted is not JSON: refused, with that said.
+- Kind from `provider` and `driver`: postgresql with the plain PostgreSQL driver (`postgres-jdbc`) → PostgreSQL (its
+  Redshift, CockroachDB and other drivers are skipped); mysql → MySQL, or MariaDB when the driver is MariaDB's;
+  sqlserver (microsoft, azure, jtds) and the older mssql → SQL Server; sqlite → SQLite; bigquery → BigQuery; a
+  provider whose id names MongoDB or Redis (DBeaver's paid editions; their ids are not public) → MongoDB / Redis.
+  Anything else is skipped and listed as `provider (driver)`.
+- Mapped: the id (a UUID made from DBeaver's id, so importing again updates), name, `folder` → group (the full path,
+  "Shop/EU"), `configuration.type` dev / test / prod → Development / Testing / Production (the person's own types →
+  Local), host (127.0.0.1 when empty), port (a string or a number; the kind's default when missing or out of range),
+  database, and for a connection saved as a JDBC URL only, host, port and database read from that URL (never its user
+  and password). SQLite: `database` (or the `jdbc:sqlite:` URL) as the file path. BigQuery: `database` as the project
+  (DBeaver hands that field to its driver as the project id).
+- User: `configuration.user` when the file has it (older versions wrote it there); otherwise empty, counted in the
+  banner. A password in the file (older versions) is never read.
+- SSH: an enabled `ssh_tunnel` handler → SSH on, its host and port, key authentication for `PUBLIC_KEY` (with
+  `keyPath`) and `AGENT`; the SSH user only when the file has it. Its password is never read.
+- TLS only where it is unambiguous: an enabled SSL handler (`postgre_ssl`, `mysql_ssl`, `mssql_ssl`…) whose mode is not
+  one that may go without TLS (disable, allow, prefer), or the driver properties `ssl=true`, `encrypt=true`, `sslmode`
+  require / verify-*. The certificate is checked: "Don't check the certificate" is never set by an import.
+
+### Studio 3T (URI file)
+
+- What Studio 3T's Connection Manager exports with Export › To File: MongoDB connection strings, `mongodb://` or
+  `mongodb+srv://`, one per line. Blank lines and lines starting with `#` or `//` are skipped; a name may come before
+  the string (separated by `:`, `=`, `|`, a tab or ` - `), else the string's `3t.connection.name` (its `+` read as a
+  space), else its `appName`, else its first host. A line with no connection string, or one the parser refuses, is
+  reported by number. A JSON or XML file is refused with a message that asks for the URI export (no JSON export of
+  Studio 3T's is publicly described).
+- Each string is read by the app's own parser (`MongoURI.parse`). Stored as the connection's connection string, without
+  the user and password (everything up to the last `@` before the path and options, as the parser reads it), without
+  Studio 3T's own options (`3t.*`, which may carry SSH settings and passwords), without any option whose name holds
+  "password", and without `authMechanismProperties` when it carries a token. The other options keep their spelling.
+  The user goes to the connection's user field.
+- A connection string without a user of its own signs in with the user field and the password asked for: the login
+  sheet appears for such a MongoDB connection as for any other (`MainModel.asksForLogin`); one that names its user
+  still connects with the string alone, as before.
+- The id is a UUID made from the name, the user and the stored string: the same file imported again updates; the same
+  connection twice in one file is one.
 
 ## Security notes and known limits
 
