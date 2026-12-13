@@ -719,6 +719,20 @@ final class JSONFoldController: NSObject {
 
     func documentText(_ i: Int) -> String? { docs.indices.contains(i) ? MongoEJSON.pretty(docs[i]) : nil }
 
+    /// The documents `i…` of the page (Copy _id).
+    func documents(_ list: [Int]) -> [BSONDocument] { list.filter { docs.indices.contains($0) }.map { docs[$0] } }
+
+    /// The documents a selection (display offsets) touches, first to last; nil when it touches none.
+    func documents(inDisplayRange r: NSRange) -> ClosedRange<Int>? {
+        guard r.length > 0, let a = line(atDisplayOffset: r.location), let b = line(atDisplayOffset: NSMaxRange(r) - 1), a <= b else { return nil }
+        // Only the array's own lines ("[" and "]") belong to no document.
+        var first: Int?, last: Int?
+        for l in a...min(b, a + 2) { if let d = document(atLine: l) { first = d; break } }
+        for l in stride(from: b, through: max(a, b - 2), by: -1) { if let d = document(atLine: l) { last = d; break } }
+        guard let first, let last, first <= last else { return nil }
+        return first...last
+    }
+
     /// Document `i` found again later by its _id (see `MongoCollectionModel.locator`).
     func locator(_ i: Int) -> () -> Int? {
         guard docs.indices.contains(i) else { return { nil } }
@@ -788,8 +802,26 @@ final class JSONTextView: NSTextView {
         // Edit Document… and Edit Value… act on the document and path under the click, found again by _id when chosen.
         menuTarget = line.flatMap { l in controller?.document(atLine: l).flatMap { d in controller.map { ($0.locator(d), $0.path(atLine: l)) } } }
         if selectedRange().length > 0 { add("Copy", #selector(copy(_:))) }
+        // Copy _id: the documents of the selection when the click is inside it, else the document clicked.
+        let selection = selectedRange()
+        var idDocs: [Int] = []
+        if selection.length > 0, offset >= selection.location, offset <= NSMaxRange(selection),
+           let range = controller?.documents(inDisplayRange: selection) {
+            idDocs = Array(range)
+        } else if let line, let d = controller?.document(atLine: line) {
+            idDocs = [d]
+        }
+        let withID = (controller?.documents(idDocs) ?? []).filter { $0["_id"] != nil }
+        menuIDs = MongoIDText.lines(withID)
         if let line, controller?.document(atLine: line) != nil {
             add("Copy Document", #selector(copyDocument(_:)))
+        }
+        if menuIDs != nil {
+            let i = NSMenuItem(title: MongoIDText.title(withID.count), action: #selector(copyIDs(_:)), keyEquivalent: "")
+            i.target = self
+            m.addItem(i)
+        }
+        if let line, controller?.document(atLine: line) != nil {
             if controller?.path(atLine: line) != nil { add("Copy Field Path", #selector(copyPath(_:))) }
             if controller?.onEditDocument != nil { add("Edit Document…", #selector(editDocument(_:))) }
             if let p = controller?.path(atLine: line), p != "_id", !p.hasPrefix("_id."), controller?.onEditValue != nil {
@@ -805,6 +837,9 @@ final class JSONTextView: NSTextView {
     }
 
     private var menuLine: Int?
+    /// The text Copy _id copies, worked out when the menu opened.
+    private var menuIDs: String?
+    @objc func copyIDs(_ sender: Any?) { if let t = menuIDs { copyToPasteboard(t) } }
     private var menuTarget: (doc: () -> Int?, path: String?)?
 
     @objc func copyDocument(_ sender: Any?) {

@@ -30,6 +30,30 @@ func copyText(of v: BSON) -> String {
     }
 }
 
+/// Copy _id: each `_id` as a person pastes it into a filter, one per line. Pure: tested.
+enum MongoIDText {
+    /// ObjectId as its 24 hex digits, a string as it is, Int32 and Int64 as plain digits; anything else (Double,
+    /// Decimal128, dates, documents, a string with a line break…) as one line of relaxed Extended JSON.
+    static func text(_ v: BSON) -> String {
+        switch v {
+        case .objectId(let o): return o.hex
+        case .string(let s) where !s.contains(where: \.isNewline): return s
+        case .int32(let i): return String(i)
+        case .int64(let i): return String(i)
+        default: return MongoEJSON.compact(v)
+        }
+    }
+
+    /// The `_id`s of `docs` that have one, one per line; nil when none has.
+    static func lines(_ docs: [BSONDocument]) -> String? {
+        let ids = docs.compactMap { $0["_id"] }
+        return ids.isEmpty ? nil : ids.map(text).joined(separator: "\n")
+    }
+
+    /// The menu item: "Copy _id", or "Copy 3 _ids" for several.
+    static func title(_ count: Int) -> String { count == 1 ? L("Copy _id") : String(format: L("Copy %d _ids"), count) }
+}
+
 // MARK: - Collection tab
 
 enum DocViewMode: String, CaseIterable { case tree = "Tree", json = "JSON", table = "Table" }
@@ -930,6 +954,8 @@ final class MongoCollectionModel: PendingSource {
         items.append(.separator)
         if let v { items.append(GridMenuItem(title: L("Copy Value")) { copyToPasteboard(copyText(of: v)) }) }
         items.append(GridMenuItem(title: L("Copy Field Path")) { copyToPasteboard(MongoDrill.dotted(full)) })
+        // Every row of a drilled level is inside the one document of the breadcrumb.
+        if let id = l.id { items.append(GridMenuItem(title: MongoIDText.title(1)) { copyToPasteboard(MongoIDText.text(id)) }) }
         if l.id != nil {
             items.append(GridMenuItem(title: L("Edit Document…")) { [weak self] in
                 guard let self, let (i, _) = self.document(l) else { return }
@@ -969,6 +995,10 @@ final class MongoCollectionModel: PendingSource {
         items.append(GridMenuItem(title: list.count == 1 ? L("Copy Document") : String(format: L("Copy %d Documents"), list.count)) {
             copyToPasteboard(list.count == 1 ? MongoEJSON.pretty(chosen[0]) : MongoEJSON.array(chosen))
         })
+        if let ids = MongoIDText.lines(chosen) {
+            let n = chosen.filter { $0["_id"] != nil }.count
+            items.append(GridMenuItem(title: MongoIDText.title(n)) { copyToPasteboard(ids) })
+        }
         if list.count == 1, let value { items.append(GridMenuItem(title: L("Copy Value")) { copyToPasteboard(copyText(of: value)) }) }
         if let path { items.append(GridMenuItem(title: L("Copy Field Path")) { copyToPasteboard(path.joined(separator: ".")) }) }
         if list.count == 1 {

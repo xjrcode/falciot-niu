@@ -516,6 +516,8 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         add(L("Copy Document")) { copyToPasteboard(MongoEJSON.pretty(doc)) }
+        // The tree selects one row at a time: the _id of the document the clicked row is in.
+        if let id = doc["_id"] { add(MongoIDText.title(1)) { copyToPasteboard(MongoIDText.text(id)) } }
         if !n.steps.isEmpty {
             let v = n.value, p = n.steps.dotted
             add(L("Copy Value")) { copyToPasteboard(copyText(of: v)) }

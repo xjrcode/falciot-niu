@@ -22,6 +22,8 @@ enum MainSheet: Identifiable {
     case renameGroup(String)
     /// Back Up… or Restore… of a connected connection.
     case backup(BackupController)
+    /// Duplicate… or Paste Collection… of a MongoDB collection.
+    case collectionCopy(CollectionCopyController)
 
     var id: String {
         switch self {
@@ -32,6 +34,7 @@ enum MainSheet: Identifiable {
         case .newGroup(let id): return "group-\(id)"
         case .renameGroup(let g): return "rename-\(g)"
         case .backup(let b): return "backup-\(b.id)"
+        case .collectionCopy(let c): return "collection-copy-\(c.id)"
         }
     }
 }
@@ -79,6 +82,8 @@ final class MainModel {
     @ObservationIgnored var revealScrolls = 0
     var sheet: MainSheet?
     var confirmation: Confirmation?
+    /// The MongoDB collection Copy Collection remembered last (in memory only), for Paste Collection.
+    var copiedCollection: CopiedCollection?
     var banner: String?
     /// The window's split view: `.all` with the sidebar shown, `.detailOnly` hidden (the title bar's toggle and Show or
     /// Hide Sidebar, ⌃⌘S, both set it).
@@ -297,6 +302,51 @@ final class MainModel {
             _ = self.store.settings.save()
         }
         sheet = .backup(b)
+    }
+
+    // MARK: copying MongoDB collections
+
+    /// Copy Collection: remembers the collection for Paste Collection, and puts its name on the clipboard as text.
+    func copyCollection(_ id: UUID, database: String, collection: String) {
+        guard let ws = workspaces[id], ws.kind == .mongo else { return }
+        let c = ws.session.config
+        copiedCollection = CopiedCollection(connectionID: id, connectionName: c.name.isEmpty ? c.kind.title : c.name,
+                                            database: database, collection: collection)
+        copyToPasteboard(collection)
+    }
+
+    /// How Paste Collection shows on a connection's menus.
+    func pasteState(target id: UUID) -> CopiedCollection.PasteState {
+        let source = copiedCollection.flatMap { workspaces[$0.connectionID] }
+        guard let ws = workspaces[id], ws.state == .ready else {
+            // A MongoDB connection that is not connected: shown greyed, so the item is where it is expected.
+            guard let c = config(id) else { return .hidden }
+            let state = CopiedCollection.pasteState(copiedCollection, targetKind: c.kind, sourceConnected: source?.state == .ready)
+            return state == .enabled ? .disabled(String(format: L("connect to %@ first"), c.name.isEmpty ? c.kind.title : c.name)) : state
+        }
+        return CopiedCollection.pasteState(copiedCollection, targetKind: ws.kind, sourceConnected: source?.state == .ready)
+    }
+
+    /// Duplicate… of a collection: the copy goes into the same database.
+    func openDuplicate(_ id: UUID, database: String, collection: String) {
+        guard let ws = workspaces[id], ws.kind == .mongo, ws.state == .ready else { return }
+        let c = ws.session.config
+        let source = CopiedCollection(connectionID: id, connectionName: c.name.isEmpty ? c.kind.title : c.name, database: database, collection: collection)
+        sheet = .collectionCopy(CollectionCopyController(mode: .duplicate, source: source, sourceConfig: c, sourceSession: ws.session,
+                                                         targetConfig: c, targetSession: ws.session, targetWorkspace: ws,
+                                                         databases: [database], database: database))
+    }
+
+    /// Paste Collection… into `database` of connection `id` (the focused database when nil).
+    func openPaste(_ id: UUID, database: String? = nil) {
+        guard pasteState(target: id) == .enabled, let copied = copiedCollection, let ws = workspaces[id],
+              let src = workspaces[copied.connectionID] else { return }
+        let db = database ?? ws.currentDatabase
+        var dbs = ws.databases
+        if !db.isEmpty && !dbs.contains(db) { dbs.insert(db, at: 0) }
+        sheet = .collectionCopy(CollectionCopyController(mode: .paste, source: copied, sourceConfig: src.session.config,
+                                                         sourceSession: src.session, targetConfig: ws.session.config,
+                                                         targetSession: ws.session, targetWorkspace: ws, databases: dbs, database: db))
     }
 
     // MARK: groups

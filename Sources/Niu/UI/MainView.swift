@@ -137,6 +137,8 @@ struct MainView: View {
             }
         case .backup(let b):
             BackupSheet(model: b) { main.sheet = nil }
+        case .collectionCopy(let c):
+            CollectionCopySheet(model: c) { main.sheet = nil }
         case .renameGroup(let old):
             NamePrompt(title: L("Rename Group"), detail: nil, text: old) { name in
                 main.sheet = nil

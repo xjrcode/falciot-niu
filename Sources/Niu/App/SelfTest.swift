@@ -49,6 +49,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=mongocopy: Duplicate…, Copy / Paste Collection and Copy _id alone (live with NIU_MONGO_TEST).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "mongocopy" {
+            SelfTestMongoCopy.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sealed: the checks of sealed values alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sealed" {
             SelfTestSealed.run(root, check)
@@ -326,6 +332,7 @@ enum SelfTest {
         SelfTestConnectFlow.run(check)
         SelfTestMongoSRV.live(check)
         SelfTestBackup.run(root, check)
+        SelfTestMongoCopy.run(check)
         SelfTestTable.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)

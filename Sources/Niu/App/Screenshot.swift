@@ -8,7 +8,8 @@ import AppKit
 /// roles-mysql, roles-mariadb, slots-pg, routine-pg, review-admin (ScreenshotServerAdmin.swift, against the servers of
 /// NIU_MCP_*_URL), mongo-tree, mongo-table, mongo-json, mongo-paste, mongo-export, mongo-import, mongo-report
 /// (ScreenshotMongo.swift, against NIU_MONGO_URL or NIU_TLS_MONGO_URL), backup, backup-restore, backup-confirm,
-/// backup-progress, backup-done (ScreenshotBackup.swift), table-filters, table-values, table-export, table-import,
+/// backup-progress, backup-done (ScreenshotBackup.swift), collection-copy, collection-copy-duplicate,
+/// collection-copy-progress, collection-copy-partial (ScreenshotCollectionCopy.swift), table-filters, table-values, table-export, table-import,
 /// table-keys (ScreenshotTable.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
 /// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), settings-fonts,
 /// settings-font-family, settings-font-face, grid-numbers (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
@@ -289,6 +290,10 @@ enum ScreenshotRunner {
         case _ where securityViews.contains(view):
             securityScene(app: app, view: view)
             frames = view == "failed-tls" || view == "restore-commands" ? 420 : 200
+        case _ where collectionCopyViews.contains(view):
+            connectDemo()
+            whenReady { _ in collectionCopyScene(app: app, view: view) }
+            frames = 300
         case _ where backupViews.contains(view):
             connectDemo()
             whenReady { _ in backupScene(app: app, view: view) }
