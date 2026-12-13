@@ -2510,3 +2510,7 @@ one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip 
 ## Identifier
 
 The bundle identifier is `xjrcode.niu` (it was `local.niu.app` before the first signed release). The app's files do not depend on it: they are in `Application Support/Niu`. The saved preferences do, so on the first ordinary launch under the new identifier `DefaultsMigration` copies the old ones over once (keys already set win; the old ones are left in place; never in a run with a `--flag`). The interface language chosen in Settings is read by the system before the app starts, so it applies from the second launch.
+
+## Signing and notarization
+
+`build-app.sh` signs ad hoc by default. With `SIGN_IDENTITY="Developer ID Application: …"` (an identity in the keychain) the app and the embedded Sparkle code are signed with it, with the hardened runtime and a secure timestamp. With `NOTARY_PROFILE=<name>` as well (a profile saved with `xcrun notarytool store-credentials <name>`), the app is sent to the notary service, the ticket is stapled and `spctl` must accept it. `make test` rebuilds and re-signs the app it is given, so pass the same `SIGN_IDENTITY` to test a signed build. The app needs no entitlements under the hardened runtime.

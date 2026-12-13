@@ -119,9 +119,27 @@ cp NOTICE "$APP/Contents/Resources/NOTICE"
 FWV="$FW/Versions/$(readlink "$FW/Versions/Current")"
 rm -rf "$FWV/XPCServices" "$FW/XPCServices"
 # Signed from the inside out as Sparkle's documentation does it, ad hoc like the app (no Developer ID), then the app.
-codesign --force --sign - -o runtime "$FWV/Autoupdate"
-codesign --force --sign - -o runtime "$FWV/Updater.app"
-codesign --force --sign - -o runtime "$FW"
-codesign --force --sign - "$APP"
+# SIGN_IDENTITY: the name of a "Developer ID Application" identity in the keychain. Without it the app is signed
+# ad hoc, as a local build always was. With it, everything gets the hardened runtime and a secure timestamp, which
+# is what notarization asks for.
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+if [ "$SIGN_IDENTITY" = "-" ]; then APP_SIGN_FLAGS=(); NESTED_FLAGS=(-o runtime)
+else APP_SIGN_FLAGS=(-o runtime --timestamp); NESTED_FLAGS=(-o runtime --timestamp); fi
+codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FWV/Autoupdate"
+codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FWV/Updater.app"
+codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FW"
+codesign --force --sign "$SIGN_IDENTITY" ${APP_SIGN_FLAGS[@]+"${APP_SIGN_FLAGS[@]}"} "$APP"
 codesign --verify --deep --strict "$APP"
+
+# NOTARY_PROFILE: a profile saved with `xcrun notarytool store-credentials <name>`. With it (and a Developer ID
+# identity) the app is sent to Apple's notary service and the ticket is stapled to it, so it opens on any Mac with
+# no warning even offline. This takes a few minutes and needs the network.
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  [ "$SIGN_IDENTITY" != "-" ] || { echo "NOTARY_PROFILE needs SIGN_IDENTITY (a Developer ID identity)." >&2; exit 1; }
+  NOTARY_ZIP="$(mktemp -d)/Niu.zip"
+  ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+  xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP"
+  spctl -a -vv "$APP"
+fi
 case "$APP" in /*) echo "Built $APP" ;; *) echo "Built $(pwd)/$APP" ;; esac
