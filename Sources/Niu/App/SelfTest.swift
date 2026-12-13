@@ -36,6 +36,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=import: importing connections from DBeaver and Studio 3T alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "import" {
+            SelfTestImport.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=tabmemory: the per-tab view memory alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "tabmemory" {
             SelfTestTabMemory.run(root, check)
@@ -321,6 +327,7 @@ enum SelfTest {
         SelfTestMongoStaging.run(check)
         SelfTestMultiDB.run(check)
         SelfTestFonts.run(check)
+        SelfTestImport.run(root, check)
         SelfTestTLS.run(check)
         SelfTestMongoSRV.run(check)
         SelfTestConnectFlow.run(check)

@@ -104,6 +104,12 @@
       "unit": "port"
     },
     {
+      "name": "connection_import_file_max",
+      "group": "connections",
+      "value": 5242880,
+      "unit": "bytes"
+    },
+    {
       "name": "secret_key_length",
       "group": "secrets",
       "value": 25,
