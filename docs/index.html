@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Niu — Navigable Insight Utility for databases, a native macOS database client</title>
+<meta name="description" content="Niu (Navigable Insight Utility for databases) is a native macOS client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis and MongoDB, from the Falciot Niu project. Connections are plain files in a folder, with no account, no cloud and no telemetry.">
+<link rel="icon" href="img/icon.png">
+<script>
+  // Theme: the visitor's saved choice, else the system's. Set before the first paint.
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('niu-theme'); } catch (e) {}
+    var dark = saved ? saved === 'dark' : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<style>
+  /* The accent is the orange of Niu's icon (#FD8819); in light mode a darker shade of it, so links and the button's
+     white text keep 4.5:1. */
+  :root {
+    --bg: #fbfbfd; --bg-alt: #f2f2f6; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
+    --line: #e2e2e7; --accent: #b85a08; --accent-text: #ffffff; --shadow: 0 30px 80px -30px rgba(60, 30, 10, .35);
+  }
+  /* Dark: chosen by hand (data-theme, set by the script in <head>) or, without JavaScript, by the system. */
+  :root[data-theme="dark"] {
+    --bg: #0f0f12; --bg-alt: #17171c; --card: #1c1c22; --text: #f5f5f7; --muted: #a1a1a8;
+    --line: #2c2c34; --accent: #fd8819; --accent-text: #0f0f12; --shadow: 0 30px 80px -30px rgba(0, 0, 0, .8);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      --bg: #0f0f12; --bg-alt: #17171c; --card: #1c1c22; --text: #f5f5f7; --muted: #a1a1a8;
+      --line: #2c2c34; --accent: #fd8819; --accent-text: #0f0f12; --shadow: 0 30px 80px -30px rgba(0, 0, 0, .8);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header.top { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
+  header.top img { width: 36px; height: 36px; }
+  header.top strong { font-size: 19px; }
+  header.top nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+  header.top nav a { color: var(--muted); }
+
+  .hero { text-align: center; padding: 56px 0 24px; }
+  .hero h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.05; letter-spacing: -0.02em; margin: 0 0 18px; }
+  .hero p.lead { font-size: clamp(18px, 2.2vw, 22px); color: var(--muted); max-width: 720px; margin: 0 auto 28px; }
+  .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 22px; border-radius: 999px; font-weight: 600; font-size: 16px; border: 1px solid var(--line); color: var(--text); background: var(--card); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn:hover { text-decoration: none; filter: brightness(1.05); }
+  .meta { margin-top: 16px; font-size: 14px; color: var(--muted); }
+
+  .shot { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--shadow); }
+  .hero-shot { margin: 44px auto 0; max-width: 1060px; }
+
+  section { padding: 72px 0; }
+  section.alt { background: var(--bg-alt); }
+  h2 { font-size: clamp(28px, 3.6vw, 40px); letter-spacing: -0.015em; line-height: 1.15; margin: 0 0 14px; }
+  .sub { color: var(--muted); max-width: 680px; margin: 0 0 36px; }
+  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; align-items: center; }
+  .feature.flip > .text { order: 2; }
+  .feature .sub { margin-bottom: 0; }
+  .feature ul, ul.points { padding-left: 20px; margin: 16px 0 0; color: var(--muted); }
+  .feature li, ul.points li { margin: 6px 0; }
+  .feature li strong, ul.points li strong { color: var(--text); font-weight: 600; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .trio figcaption { text-align: left; }
+  .trio figcaption strong { color: var(--text); font-weight: 600; }
+  ul.points { margin-top: 28px; }
+  figure { margin: 0; }
+  figcaption { font-size: 14px; color: var(--muted); margin-top: 12px; text-align: center; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  code { font: 0.88em ui-monospace, "SF Mono", Menlo, monospace; background: var(--bg-alt); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  /* Screenshots that exist in both appearances follow the page theme. */
+  :root[data-theme="dark"] [data-shot="light"], :root[data-theme="light"] [data-shot="dark"], :root:not([data-theme]) [data-shot="dark"] { display: none; }
+  .theme-btn { font: inherit; font-size: 14px; font-weight: 600; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; margin-left: 22px; }
+  .grid.three { grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); }
+
+  .term { background: #16161c; color: #e8e8ee; border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow); font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; }
+  .term .c { color: #8b8b98; }
+  .term .p { color: #ffa347; }
+  .term pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; }
+  .big { font-size: clamp(19px, 2.2vw, 23px); color: var(--text); max-width: 780px; margin: 0 0 36px; }
+  footer { padding: 40px 0 64px; font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); }
+  footer p { margin: 0 0 10px; max-width: 900px; }
+
+  @media (max-width: 860px) {
+    .feature, .pair, .trio { grid-template-columns: 1fr; gap: 28px; }
+    .feature.flip > .text { order: 0; }
+    header.top nav { display: none; }
+    .theme-btn { margin-left: auto; }
+    section { padding: 52px 0; }
+  }
+  /* Click a screenshot to see it large. */
+  .shot { cursor: zoom-in; }
+  .shot:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  dialog.zoom { border: 0; padding: 0; margin: 0; background: transparent; width: 100vw; height: 100vh; max-width: none; max-height: none; overflow: auto; cursor: zoom-out; }
+  dialog.zoom::backdrop { background: rgba(0, 0, 0, .9); }
+  dialog.zoom .zoom-in { min-width: 100%; min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+  dialog.zoom img { display: block; max-width: 100%; max-height: calc(100vh - 48px); width: auto; height: auto; border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+  dialog.zoom.full .zoom-in { display: block; width: max-content; }
+  dialog.zoom.full img { max-width: none; max-height: none; cursor: zoom-out; }
+  dialog.zoom .zoom-close { position: fixed; top: 14px; right: 16px; width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .16); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; }
+  dialog.zoom .zoom-close:hover { background: rgba(255, 255, 255, .3); }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <img src="img/icon.png" alt="">
+    <strong>Niu</strong>
+    <nav>
+      <a href="#engines">Engines</a>
+      <a href="#data">Data</a>
+      <a href="#sql">SQL</a>
+      <a href="#backup">Backups</a>
+      <a href="#mcp">AI</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#name">Why Niu?</a>
+      <a href="https://github.com/xjrcode/falciot-niu">GitHub</a>
+    </nav>
+    <button type="button" class="theme-btn" id="theme-btn" aria-label="Switch between light and dark">Dark</button>
+  </header>
+
+  <div class="hero">
+    <h1>Niu<br>Navigable Insight Utility for databases</h1>
+    <p class="lead">A native database clientfor macOS, opens PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis and MongoDB in one Mac app. Your connections are plain files in a folder you choose: no account, no cloud, no telemetry.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/xjrcode/falciot-niu/releases">Download</a>
+      <a class="btn" href="https://github.com/xjrcode/falciot-niu">View the source</a>
+    </div>
+    <p class="meta">Open source (Apache 2.0) · Requires macOS 26 or later · English, Spanish and Catalan</p>
+
+    <div class="hero-shot">
+      <img class="shot" data-shot="light" src="img/hero-light.png" width="2200" height="1375"
+           alt="Niu in light mode: a table of customers with three edits waiting to be saved, and the row panel beside the grid">
+      <img class="shot" data-shot="dark" src="img/hero-dark.png" width="2200" height="1375"
+           alt="Niu in dark mode: a table of customers with three edits waiting to be saved, and the row panel beside the grid">
+    </div>
+  </div>
+</div>
+
+<section class="alt" id="engines">
+  <div class="wrap">
+    <h2>Nine kinds of data, one window</h2>
+    <p class="sub">Each engine is spoken to directly by Niu's own drivers, so there is nothing else to install. Open several databases of one server side by side, each with its own tabs.</p>
+    <div class="grid">
+      <div class="card"><h3>PostgreSQL</h3><p>Tables, views, materialized views, functions, sequences, enum types, roles and replication slots.</p></div>
+      <div class="card"><h3>MySQL and MariaDB</h3><p>Tables, views, functions and procedures, triggers, ENUM columns and users with their privileges.</p></div>
+      <div class="card"><h3>SQL Server</h3><p>Tables, views and triggers, with paging, filters and saving done the SQL Server way.</p></div>
+      <div class="card"><h3>SQLite</h3><p>Open a database file directly. Connections are opened in SQLite's defensive mode.</p></div>
+      <div class="card"><h3>CSV</h3><p>A file, or a folder of <code>.csv</code>, <code>.tsv</code> and <code>.txt</code> files, queried with SQL as tables, and written back to the file when you choose.</p></div>
+      <div class="card"><h3>BigQuery</h3><p>Projects and datasets with a service-account key or your Mac's gcloud sign-in. Datasets open side by side.</p></div>
+      <div class="card"><h3>Redis</h3><p>Keys of every type with their TTL, a console, and the Bull and BullMQ queues kept in it.</p></div>
+      <div class="card"><h3>MongoDB</h3><p>Collections as a tree, as JSON or as a table, with a shell, aggregations, indexes and staged edits.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="data">
+  <div class="wrap">
+    <div class="feature">
+      <div class="text">
+        <h2>Browse and edit rows with confidence</h2>
+        <p class="sub">A fast grid with a row panel beside it. Every change waits in Review Changes, with the exact statement, until you save it, and a save runs in one transaction where the engine allows it.</p>
+        <ul>
+          <li><strong>Filters without typing SQL.</strong> Column, operator and value rows, joined with AND or OR, with raw SQL when you need it.</li>
+          <li><strong>Follow foreign keys.</strong> Jump to the referenced row, or see the rows that point at this one.</li>
+          <li><strong>Each tab remembers its place.</strong> Scroll position, column order and the row panel come back when you return to a tab.</li>
+          <li><strong>Export and import.</strong> CSV, JSON and SQL INSERT out; CSV in, with a dry run before anything is written.</li>
+        </ul>
+      </div>
+      <figure>
+        <img class="shot" src="img/filters-light.png" width="2200" height="1375" alt="A table of orders with two filter rows above the grid" loading="lazy">
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="structure">
+  <div class="wrap">
+    <div class="feature flip">
+      <div class="text">
+        <h2>Structure you can change safely</h2>
+        <p class="sub">Columns, indexes and keys, plus the parts that usually send you back to the documentation. Changes are staged like row edits: you see the SQL before it runs.</p>
+        <ul>
+          <li><strong>Triggers, sequences and enum types.</strong> Create, edit and drop triggers from a form, and PostgreSQL's sequences and enum types too.</li>
+          <li><strong>Auto-increment and identity.</strong> See the next value and change it, with a warning when it is too low.</li>
+          <li><strong>View definitions.</strong> Edit a view's query in the SQL editor and save it the way the engine keeps its options.</li>
+          <li><strong>Table information.</strong> Row counts, sizes and activity from the catalog, never counted unless you ask.</li>
+        </ul>
+      </div>
+      <figure>
+        <img class="shot" src="img/structure-light.png" width="2200" height="1375" alt="The Triggers section of a table's structure with a trigger's definition" loading="lazy">
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="sql">
+  <div class="wrap">
+    <h2>An SQL editor that knows your schema</h2>
+    <p class="sub">Tables, columns, aliases, functions and even enum labels are suggested while you type. Format lays a statement out and changes nothing but whitespace and the case of keywords. Everything you run is kept in a searchable history, and the queries you want to keep are saved by name.</p>
+    <div class="pair">
+      <figure>
+        <img class="shot" data-shot="light" src="img/completion-light.png" width="2200" height="1375" alt="The SQL editor suggesting the columns of a table while typing" loading="lazy">
+        <img class="shot" data-shot="dark" src="img/completion-dark.png" width="2200" height="1375" alt="The SQL editor suggesting the columns of a table while typing" loading="lazy">
+        <figcaption>Completion from the database's own catalog.</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/history-light.png" width="2200" height="1375" alt="A query tab with the query history pane open beside the editor" loading="lazy">
+        <figcaption>History and saved queries beside the editor.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="mongo">
+  <div class="wrap">
+    <h2>MongoDB and Redis, natively</h2>
+    <p class="sub">Documents are not squeezed into rows. A collection opens in three ways, switched with one control at the bottom of the tab, and all three share the same colours and the same staged edits: changed values wait to be reviewed before they are saved.</p>
+    <div class="trio">
+      <figure>
+        <img class="shot" src="img/mongo-tree-light.png" width="2200" height="1375" alt="A MongoDB collection of orders as a tree, with nested fields open and each value's type in its own column" loading="lazy">
+        <figcaption><strong>Tree.</strong> Explore a document's shape field by field, with each value's BSON type beside it. Open one branch or everything under it, pin any field as a column, and edit a value in place.</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/mongo-json-light.png" width="2200" height="1375" alt="The same collection as coloured JSON with line numbers and folded documents" loading="lazy">
+        <figcaption><strong>JSON.</strong> Read or copy whole documents as coloured Extended JSON, with line numbers, folding and find. Folded, each document is one line with its <code>_id</code>; copying always writes it out in full.</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/mongo-table-light.png" width="2200" height="1375" alt="The same collection as a table, one row per document, with a nested object flattened into columns" loading="lazy">
+        <figcaption><strong>Table.</strong> Compare many documents side by side. Sort from a header, flatten an object into its own columns, and double-click an object or an array to drill into it as a table of its own, at any depth.</figcaption>
+      </figure>
+    </div>
+    <ul class="points">
+      <li><strong>Filters in shell syntax.</strong> <code>ObjectId('…')</code>, <code>ISODate('…')</code> and unquoted keys are fine.</li>
+      <li><strong>Shell, aggregations and indexes.</strong> Run scripts, build pipelines, create and drop indexes.</li>
+      <li><strong>Import and export.</strong> JSON, NDJSON and CSV, with every type kept in the JSON formats.</li>
+      <li><strong>Redis.</strong> Strings, hashes, lists, sets, sorted sets and streams; a console; Bull and BullMQ queues with retry, promote and clean.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="backup">
+  <div class="wrap">
+    <div class="feature flip">
+      <div class="text">
+        <h2>Backups that check before they write</h2>
+        <p class="sub">Back up and restore PostgreSQL, MySQL, MariaDB, SQLite and MongoDB with Niu's own engine, which works through SSH tunnels and TLS with nothing to install, or with the official tools when they are on your Mac.</p>
+        <ul>
+          <li><strong>Nothing half-written.</strong> A backup is written to a hidden file and only renamed into place when it is complete.</li>
+          <li><strong>Look before restoring.</strong> A database that is not empty is inspected first, and nothing is dropped unless you tick it.</li>
+          <li><strong>Production asks twice.</strong> Restoring into a connection tagged Production needs an explicit confirmation.</li>
+          <li><strong>Careful with foreign files.</strong> A plain SQL file is read before psql runs it, and any command outside a short list of harmless ones stops the restore until you decide.</li>
+        </ul>
+      </div>
+      <figure>
+        <img class="shot" src="img/backup-light.png" width="2200" height="1375" alt="The restore sheet listing what the target database already holds before restoring" loading="lazy">
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="connections">
+  <div class="wrap">
+    <h2>Connections, organised</h2>
+    <p class="sub">Every connection carries an environment tag, from Local to Production, and the sidebar lists them in a section per environment, with the connected ones on top. Groups keep related servers together.</p>
+    <div class="pair">
+      <figure>
+        <img class="shot" src="img/connections-light.png" width="2200" height="1375" alt="The sidebar with connections in sections by environment, each with its coloured tag" loading="lazy">
+        <figcaption>A section per environment, each tag with its colour.</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/editor-light.png" width="2200" height="1375" alt="The connection editor with TLS on and the certificate check" loading="lazy">
+        <figcaption>TLS certificates are checked by default.</figcaption>
+      </figure>
+    </div>
+    <div class="grid" style="margin-top:36px">
+      <div class="card"><h3>SSH tunnels</h3><p>Through your Mac's own <code>ssh</code>, so your ssh config, its aliases and ProxyJump, the agent and <code>known_hosts</code> work as in Terminal.</p></div>
+      <div class="card"><h3>TLS, verified</h3><p>With TLS on, the server's certificate and name are checked, on every engine that speaks TLS and through SSH tunnels too. A self-signed server needs an explicit, per-connection opt-out.</p></div>
+      <div class="card"><h3>Passwords when needed</h3><p>A connection without a saved password asks for it when connecting, and you choose whether to keep it.</p></div>
+      <div class="card"><h3>Bring your connections</h3><p>Import the connections you already have in TablePlus: groups, tags and SSH settings come along; passwords are asked for when you first connect.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="mcp">
+  <div class="wrap">
+    <div class="feature">
+      <div class="text">
+        <h2>Let your AI assistant read your data</h2>
+        <p class="sub">Niu includes a local <a href="https://modelcontextprotocol.io/">Model Context Protocol</a> server. Switch it on and an assistant running on your Mac can list your connections, look at tables and run queries through Niu, and every statement it sends shows up in the query log with an <code>MCP</code> badge.</p>
+        <ul>
+          <li><strong>Read-only unless you say so.</strong> Statements are checked before they run, and on PostgreSQL, MySQL, MariaDB and SQLite the database itself is also told to refuse writes. Connections tagged Production are always read-only.</li>
+          <li><strong>Local and off by default.</strong> It listens on the loopback address only, and every call needs a token that Niu generates.</li>
+          <li><strong>Secrets stay out.</strong> Passwords, connection strings and key files are never part of what it returns.</li>
+        </ul>
+      </div>
+      <figure>
+        <div class="term"><pre><span class="c"># Settings › MCP has a button that copies this line with your token</span>
+<span class="p">$</span> claude mcp add --transport http niu \
+    http://127.0.0.1:7398/mcp \
+    --header "Authorization: Bearer &lt;token&gt;"
+
+<span class="c"># then just ask</span>
+<span class="p">&gt;</span> In Demo shop, which customers spent
+  the most this year?</pre></div>
+        <figcaption>Shown with Claude Code; any MCP client that speaks Streamable HTTP can connect.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="privacy">
+  <div class="wrap">
+    <h2>Private by design</h2>
+    <p class="big">There is no Niu server. The app does not know who you are, does not report what you do and has nothing to sync to. It only connects to the databases you open.</p>
+    <div class="grid three">
+      <div class="card"><h3>No account</h3><p>Nothing to sign up for and nothing to sign in to. Download it and use it.</p></div>
+      <div class="card"><h3>No telemetry</h3><p>No analytics, no crash reporting and no usage tracking of any kind.</p></div>
+      <div class="card"><h3>No cloud</h3><p>Connections are YAML files in a folder you choose; history and saved queries stay in the app's folder on your Mac.</p></div>
+      <div class="card"><h3>Encrypted passwords</h3><p>Saved passwords are encrypted, and each one is bound to the server it was saved for: if someone changes where a connection points, the password is not sent.</p></div>
+      <div class="card"><h3>Made for teams</h3><p>Point the data folder at a git repository or a synced folder. By default passwords are kept out of the connection files, in a folder git is told to ignore.</p></div>
+      <div class="card"><h3>Open source</h3><p>You do not have to take our word for any of this: <a href="https://github.com/xjrcode/falciot-niu">read the code</a>, build it yourself, change it. Licensed under <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0</a>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="appearance">
+  <div class="wrap">
+    <div class="feature flip">
+      <div class="text">
+        <h2>Light, dark, and your fonts</h2>
+        <p class="sub">Niu is built with SwiftUI and AppKit, so it looks and behaves like the rest of your Mac, with a Liquid Glass icon for macOS 26. Follow the system appearance or force one, and put the tabs on top or on the side.</p>
+        <ul>
+          <li><strong>A font for data, another for code.</strong> Pick any installed family, style and size for tables and fields, and separately for the editors.</li>
+          <li><strong>Quiet chrome.</strong> The window stays neutral grey; colour is kept for what means something: environments, errors, unsaved changes.</li>
+          <li><strong>Three languages.</strong> English, Spanish and Catalan, switchable in Settings.</li>
+        </ul>
+      </div>
+      <figure>
+        <img class="shot" src="img/settings-light.png" width="1360" height="1368" alt="Settings with the fonts for tables and fields" loading="lazy">
+      </figure>
+    </div>
+    <div class="pair" style="margin-top:48px">
+      <figure>
+        <img class="shot" src="img/query-light.png" width="2200" height="1375" alt="Niu in light mode showing a query and its results" loading="lazy">
+        <figcaption>Light</figcaption>
+      </figure>
+      <figure>
+        <img class="shot" src="img/query-dark.png" width="2200" height="1375" alt="Niu in dark mode showing a query and its results" loading="lazy">
+        <figcaption>Dark</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="name">
+  <div class="wrap">
+    <h2>Why “Niu”?</h2>
+    <p class="sub">Niu and Vola are both apps of the Falciot family. A <em>falciot</em> is a swift, the bird that lives on the wing. Vola (“it flies”) is the sibling that works up near the clouds, where APIs live; Niu is Catalan for “nest”, where the data rests: the place you come back to.</p>
+    <p class="sub">NIU also reads as <strong>N</strong>avigable <strong>I</strong>nsight <strong>U</strong>tility. Niu is the app; Falciot Niu is the project it belongs to. If you work with APIs too, meet its sibling, <a href="https://github.com/xjrcode/falciot-vola">Vola</a>.</p>
+  </div>
+</section>
+
+<div class="wrap">
+  <footer>
+    <p>Falciot Niu is open source software, released under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>.</p>
+    <p>Falciot Niu is an independent project. It is not affiliated with, endorsed by or sponsored by any of the companies or projects mentioned on this page.</p>
+    <p>PostgreSQL is a trademark of the PostgreSQL Community Association of Canada. MySQL is a trademark of Oracle Corporation. MariaDB is a trademark of MariaDB plc. SQL Server is a trademark of Microsoft Corporation. BigQuery is a trademark of Google LLC. Redis is a trademark of Redis Ltd. MongoDB is a trademark of MongoDB, Inc. <a href="https://tableplus.com/">TablePlus</a> is a trademark of TablePlus Inc. Claude is a trademark of <a href="https://www.anthropic.com/">Anthropic, PBC</a>. Apple, Mac and macOS are trademarks of Apple Inc. GitHub is a trademark of GitHub, Inc. All other names are the property of their respective owners and are used only to describe compatibility.</p>
+    <p>The screenshots use invented demo data: the small “Demo shop” database that Niu's screenshot mode creates, and made-up servers and hosts.</p>
+  </footer>
+</div>
+
+<script>
+  // Manual light / dark switch; the choice is remembered on this device.
+  (function () {
+    var root = document.documentElement, btn = document.getElementById('theme-btn');
+    function label() { btn.textContent = root.dataset.theme === 'dark' ? 'Light' : 'Dark'; }
+    btn.addEventListener('click', function () {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('niu-theme', root.dataset.theme); } catch (e) {}
+      label();
+    });
+    label();
+  })();
+</script>
+<dialog class="zoom" id="zoom" aria-label="Screenshot, enlarged">
+  <button class="zoom-close" type="button" aria-label="Close">&times;</button>
+  <div class="zoom-in"><img alt=""></div>
+</dialog>
+<script>
+  // Screenshots open large on click: first fitted to the window, a second click on the picture shows it at full size
+  // (scrollable), and a click outside it, the close button or Esc closes.
+  (function () {
+    var dlg = document.getElementById('zoom');
+    if (!dlg || !dlg.showModal) return;
+    var big = dlg.querySelector('img');
+    function open(img) {
+      big.src = img.currentSrc || img.src; big.alt = img.alt;
+      dlg.classList.remove('full'); dlg.showModal(); dlg.scrollTop = 0; dlg.scrollLeft = 0;
+    }
+    document.querySelectorAll('img.shot').forEach(function (img) {
+      img.tabIndex = 0; img.setAttribute('role', 'button');
+      img.title = 'Click to enlarge';
+      img.addEventListener('click', function () { open(img); });
+      img.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(img); }
+      });
+    });
+    dlg.addEventListener('click', function (e) {
+      if (e.target === big && !dlg.classList.contains('full') && big.naturalWidth > big.clientWidth + 1) dlg.classList.add('full');
+      else dlg.close();
+    });
+  })();
+</script>
+</body>
+</html>

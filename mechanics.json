@@ -1,0 +1,1216 @@
+{
+  "version": 2,
+  "values": [
+    {
+      "name": "table_page_rows",
+      "group": "browsing",
+      "value": 300,
+      "unit": "rows"
+    },
+    {
+      "name": "table_page_rows_choices",
+      "group": "browsing",
+      "value": [
+        100,
+        300,
+        500,
+        1000,
+        5000
+      ],
+      "unit": "rows"
+    },
+    {
+      "name": "page_custom_rows_max",
+      "group": "browsing",
+      "value": 100000,
+      "unit": "rows"
+    },
+    {
+      "name": "page_offset_max",
+      "group": "browsing",
+      "value": 1000000000,
+      "unit": "rows"
+    },
+    {
+      "name": "filter_operator_count",
+      "group": "browsing",
+      "value": 21,
+      "unit": "operators"
+    },
+    {
+      "name": "fk_reference_count_cap",
+      "group": "browsing",
+      "value": 1000,
+      "unit": "rows"
+    },
+    {
+      "name": "fk_reference_count_delay",
+      "group": "browsing",
+      "value": 250,
+      "unit": "ms"
+    },
+    {
+      "name": "update_group_keys_per_statement",
+      "group": "browsing",
+      "value": 500,
+      "unit": "keys"
+    },
+    {
+      "name": "grid_cell_display_cap",
+      "group": "browsing",
+      "value": 300,
+      "unit": "characters"
+    },
+    {
+      "name": "keepalive_interval",
+      "group": "connections",
+      "value": 30,
+      "unit": "s"
+    },
+    {
+      "name": "port_postgres",
+      "group": "connections",
+      "value": 5432,
+      "unit": "port"
+    },
+    {
+      "name": "port_mysql",
+      "group": "connections",
+      "value": 3306,
+      "unit": "port"
+    },
+    {
+      "name": "port_sqlserver",
+      "group": "connections",
+      "value": 1433,
+      "unit": "port"
+    },
+    {
+      "name": "port_redis",
+      "group": "connections",
+      "value": 6379,
+      "unit": "port"
+    },
+    {
+      "name": "port_mongo",
+      "group": "connections",
+      "value": 27017,
+      "unit": "port"
+    },
+    {
+      "name": "port_ssh",
+      "group": "connections",
+      "value": 22,
+      "unit": "port"
+    },
+    {
+      "name": "secret_key_length",
+      "group": "secrets",
+      "value": 25,
+      "unit": "characters"
+    },
+    {
+      "name": "secret_key_minimum_length",
+      "group": "secrets",
+      "value": 16,
+      "unit": "characters"
+    },
+    {
+      "name": "secret_key_pbkdf2_iterations",
+      "group": "secrets",
+      "value": 600000,
+      "unit": "iterations"
+    },
+    {
+      "name": "file_name_max_length",
+      "group": "storage",
+      "value": 60,
+      "unit": "characters"
+    },
+    {
+      "name": "mcp_port_default",
+      "group": "mcp",
+      "value": 7398,
+      "unit": "port"
+    },
+    {
+      "name": "mongo_docs_per_page",
+      "group": "mongo",
+      "value": 50,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_docs_per_page_choices",
+      "group": "mongo",
+      "value": [
+        20,
+        50,
+        100,
+        200,
+        500,
+        1000,
+        5000
+      ],
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_aggregate_cap",
+      "group": "mongo",
+      "value": 1000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_shell_default_limit",
+      "group": "mongo",
+      "value": 50,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_table_max_columns",
+      "group": "mongo",
+      "value": 500,
+      "unit": "columns"
+    },
+    {
+      "name": "mongo_json_view_collapse_above",
+      "group": "mongo",
+      "value": 100000,
+      "unit": "lines"
+    },
+    {
+      "name": "json_view_exact_scroll_layout_limit",
+      "group": "mongo",
+      "value": 2000000,
+      "unit": "characters"
+    },
+    {
+      "name": "sidebar_health_check_delays",
+      "group": "sidebar",
+      "value": [0.6, 2.0],
+      "unit": "seconds"
+    },
+    {
+      "name": "json_editor_full_highlight_limit",
+      "group": "mongo",
+      "value": 100000,
+      "unit": "characters"
+    },
+    {
+      "name": "json_editor_highlight_margin_min",
+      "group": "mongo",
+      "value": 4000,
+      "unit": "characters"
+    },
+    {
+      "name": "mongo_cursor_batch",
+      "group": "mongo",
+      "value": 1000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_insert_batch_documents",
+      "group": "mongo",
+      "value": 1000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_insert_batch_bytes",
+      "group": "mongo",
+      "value": 8388608,
+      "unit": "bytes"
+    },
+    {
+      "name": "mongo_copy_all_confirm_above",
+      "group": "mongo",
+      "value": 1000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_copy_all_cap",
+      "group": "mongo",
+      "value": 50000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_paste_preview",
+      "group": "mongo",
+      "value": 5,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_paste_id_check",
+      "group": "mongo",
+      "value": 5000,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_import_preview",
+      "group": "mongo",
+      "value": 20,
+      "unit": "documents"
+    },
+    {
+      "name": "mongo_import_read_block",
+      "group": "mongo",
+      "value": 1048576,
+      "unit": "bytes"
+    },
+    {
+      "name": "mongo_import_delimiter_sample",
+      "group": "mongo",
+      "value": 65536,
+      "unit": "bytes"
+    },
+    {
+      "name": "mongo_transfer_failures_listed",
+      "group": "mongo",
+      "value": 50,
+      "unit": "failures"
+    },
+    {
+      "name": "redis_scan_count",
+      "group": "redis",
+      "value": 1000,
+      "unit": "keys"
+    },
+    {
+      "name": "redis_keys_per_load",
+      "group": "redis",
+      "value": 500,
+      "unit": "keys"
+    },
+    {
+      "name": "redis_stream_entries",
+      "group": "redis",
+      "value": 200,
+      "unit": "entries"
+    },
+    {
+      "name": "queue_jobs_per_page",
+      "group": "queues",
+      "value": 50,
+      "unit": "jobs"
+    },
+    {
+      "name": "queue_auto_refresh",
+      "group": "queues",
+      "value": 3,
+      "unit": "s"
+    },
+    {
+      "name": "queue_clean_age_option",
+      "group": "queues",
+      "value": 3600000,
+      "unit": "ms"
+    },
+    {
+      "name": "bigquery_row_cap",
+      "group": "bigquery",
+      "value": 10000,
+      "unit": "rows"
+    },
+    {
+      "name": "query_log_entries",
+      "group": "query_log",
+      "value": 5000,
+      "unit": "entries"
+    },
+    {
+      "name": "query_log_text_limit",
+      "group": "query_log",
+      "value": 10000,
+      "unit": "characters"
+    },
+    {
+      "name": "query_log_panel_height",
+      "group": "query_log",
+      "value": 220,
+      "unit": "pt"
+    },
+    {
+      "name": "query_log_panel_height_range",
+      "group": "query_log",
+      "value": [
+        90,
+        900
+      ],
+      "unit": "pt"
+    },
+    {
+      "name": "redis_log_commands_per_line",
+      "group": "query_log",
+      "value": 200,
+      "unit": "commands"
+    },
+    {
+      "name": "mongo_log_array_items",
+      "group": "query_log",
+      "value": 20,
+      "unit": "items"
+    },
+    {
+      "name": "schema_catalog_column_cap",
+      "group": "completion",
+      "value": 50000,
+      "unit": "columns"
+    },
+    {
+      "name": "completion_max_items",
+      "group": "completion",
+      "value": 80,
+      "unit": "candidates"
+    },
+    {
+      "name": "completion_visible_rows",
+      "group": "completion",
+      "value": 10,
+      "unit": "rows"
+    },
+    {
+      "name": "replication_slot_stale_wal",
+      "group": "replication_slots",
+      "value": 1073741824,
+      "unit": "bytes"
+    },
+    {
+      "name": "pg_scram_iterations",
+      "group": "roles",
+      "value": 4096,
+      "unit": "iterations"
+    },
+    {
+      "name": "pg_scram_salt",
+      "group": "roles",
+      "value": 16,
+      "unit": "bytes"
+    },
+    {
+      "name": "completion_routine_cap",
+      "group": "completion",
+      "value": 5000,
+      "unit": "routines"
+    },
+    {
+      "name": "ssh_config_effective_timeout",
+      "group": "ssh",
+      "value": 5,
+      "unit": "s"
+    },
+    {
+      "name": "ssh_config_include_depth",
+      "group": "ssh",
+      "value": 16,
+      "unit": "levels"
+    },
+    {
+      "name": "ssh_config_lookup_debounce",
+      "group": "ssh",
+      "value": 200,
+      "unit": "ms"
+    },
+    {
+      "name": "pg_object_privileges_cap",
+      "group": "roles",
+      "value": 5000,
+      "unit": "items"
+    },
+    {
+      "name": "mysql_table_privileges_cap",
+      "group": "roles",
+      "value": 5000,
+      "unit": "items"
+    },
+    {
+      "name": "mysql_password_expiry_days_start",
+      "group": "roles",
+      "value": 90,
+      "unit": "days"
+    },
+    {
+      "name": "backup_read_batch_rows",
+      "group": "backup",
+      "value": 1000,
+      "unit": "rows"
+    },
+    {
+      "name": "backup_insert_max_rows",
+      "group": "backup",
+      "value": 500,
+      "unit": "rows"
+    },
+    {
+      "name": "backup_insert_max_bytes",
+      "group": "backup",
+      "value": 1048576,
+      "unit": "bytes"
+    },
+    {
+      "name": "backup_header_read_limit",
+      "group": "backup",
+      "value": 1048576,
+      "unit": "bytes"
+    },
+    {
+      "name": "backup_file_mode",
+      "group": "backup",
+      "value": "0600",
+      "unit": "permissions"
+    },
+    {
+      "name": "backup_progress_refresh",
+      "group": "backup",
+      "value": 0.25,
+      "unit": "s"
+    },
+    {
+      "name": "table_export_stream_batch",
+      "group": "table_transfer",
+      "value": 2000,
+      "unit": "rows"
+    },
+    {
+      "name": "table_export_flush",
+      "group": "table_transfer",
+      "value": 1048576,
+      "unit": "bytes"
+    },
+    {
+      "name": "table_export_sql_batch_default",
+      "group": "table_transfer",
+      "value": 500,
+      "unit": "rows"
+    },
+    {
+      "name": "table_export_sqlserver_batch_cap",
+      "group": "table_transfer",
+      "value": 1000,
+      "unit": "rows"
+    },
+    {
+      "name": "table_export_file_mode",
+      "group": "table_transfer",
+      "value": "0644",
+      "unit": "permissions"
+    },
+    {
+      "name": "table_import_sniff_sample",
+      "group": "table_transfer",
+      "value": 65536,
+      "unit": "bytes"
+    },
+    {
+      "name": "table_import_preview_rows",
+      "group": "table_transfer",
+      "value": 20,
+      "unit": "rows"
+    },
+    {
+      "name": "table_import_insert_batch",
+      "group": "table_transfer",
+      "value": 200,
+      "unit": "rows"
+    },
+    {
+      "name": "table_import_update_batch",
+      "group": "table_transfer",
+      "value": 100,
+      "unit": "statements"
+    },
+    {
+      "name": "table_import_commit_every_default",
+      "group": "table_transfer",
+      "value": 1000,
+      "unit": "rows"
+    },
+    {
+      "name": "table_import_issues_cap",
+      "group": "table_transfer",
+      "value": 100000,
+      "unit": "issues"
+    },
+    {
+      "name": "query_history_cap",
+      "group": "history",
+      "value": 2000,
+      "unit": "entries"
+    },
+    {
+      "name": "query_history_enabled_default",
+      "group": "history",
+      "value": true,
+      "unit": "bool"
+    },
+    {
+      "name": "history_file_mode",
+      "group": "history",
+      "value": "0600",
+      "unit": "mode"
+    },
+    {
+      "name": "history_mask_placeholder",
+      "group": "history",
+      "value": "********",
+      "unit": "text"
+    },
+    {
+      "name": "enum_label_max_bytes_postgres",
+      "group": "structure",
+      "value": 63,
+      "unit": "bytes"
+    },
+    {
+      "name": "postgres_create_or_replace_trigger_min_version",
+      "group": "structure",
+      "value": 140000,
+      "unit": "server_version_num"
+    },
+    {
+      "name": "sidebar_section_order",
+      "group": "window",
+      "value": [
+        "connected",
+        "local",
+        "development",
+        "testing",
+        "staging",
+        "production"
+      ],
+      "unit": "sections"
+    },
+    {
+      "name": "code_font_default_size",
+      "group": "window",
+      "value": 12,
+      "unit": "pt"
+    },
+    {
+      "name": "code_font_size_range",
+      "group": "window",
+      "value": [
+        9,
+        24
+      ],
+      "unit": "pt"
+    },
+    {
+      "name": "grid_cell_font_offset",
+      "group": "window",
+      "value": -0.5,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_row_height_default_font",
+      "group": "window",
+      "value": 21,
+      "unit": "pt"
+    },
+    {
+      "name": "vertical_tab_column_width",
+      "group": "window",
+      "value": 200,
+      "unit": "pt"
+    },
+    {
+      "name": "vertical_tab_column_width_range",
+      "group": "window",
+      "value": [
+        140,
+        480
+      ],
+      "unit": "pt"
+    },
+    {
+      "name": "numbered_tab_shortcuts",
+      "group": "window",
+      "value": 9,
+      "unit": "tabs"
+    },
+    {
+      "name": "chrome_neutral_tint",
+      "group": "window",
+      "value": {
+        "light": "#3A3A3C",
+        "dark": "#636366"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "primary_button_fill",
+      "group": "window",
+      "value": {
+        "light": "#0B5CC7",
+        "dark": "#2D6BD0",
+        "hover_light": "#0A52B3",
+        "hover_dark": "#285FC4",
+        "pressed_light": "#08469A",
+        "pressed_dark": "#1F4F9F"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "secondary_button_fill",
+      "group": "window",
+      "value": {
+        "light": "#E8E8EB",
+        "dark": "#3A3A3D",
+        "hover_light": "#DDDDE1",
+        "hover_dark": "#444448",
+        "pressed_light": "#D0D0D5",
+        "pressed_dark": "#2E2E31",
+        "disabled_light": "#F3F3F5",
+        "disabled_dark": "#2A2A2C"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "selection_band",
+      "group": "window",
+      "value": {
+        "light": "#DCDCDE",
+        "dark": "#46464A"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "segmented_selected_fill",
+      "group": "window",
+      "value": {
+        "light": "#FFFFFF",
+        "dark": "#636366"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "value_colour_min_contrast",
+      "group": "window",
+      "value": 4.5,
+      "unit": "ratio"
+    },
+    {
+      "name": "mongo_tooltip_max_lines",
+      "group": "mongo",
+      "value": 20,
+      "unit": "lines"
+    },
+    {
+      "name": "mongo_tooltip_max_chars",
+      "group": "mongo",
+      "value": 1500,
+      "unit": "characters"
+    },
+    {
+      "name": "mongo_review_panel_visible_lines",
+      "group": "mongo",
+      "value": 6,
+      "unit": "lines"
+    },
+    {
+      "name": "mongo_default_document_view",
+      "group": "mongo",
+      "value": "Tree",
+      "unit": "view"
+    },
+    {
+      "name": "mongo_document_view_choices",
+      "group": "mongo",
+      "value": [
+        "Tree",
+        "JSON",
+        "Table"
+      ],
+      "unit": "views"
+    },
+    {
+      "name": "text_diff_value_limit",
+      "group": "browsing",
+      "value": 160,
+      "unit": "characters"
+    },
+    {
+      "name": "text_diff_context",
+      "group": "browsing",
+      "value": 24,
+      "unit": "characters"
+    },
+    {
+      "name": "text_diff_max_cells",
+      "group": "browsing",
+      "value": 40000,
+      "unit": "cells"
+    },
+    {
+      "name": "review_fields_shown",
+      "group": "browsing",
+      "value": 8,
+      "unit": "fields"
+    },
+    {
+      "name": "table_loading_stall_budget_ms",
+      "group": "browsing",
+      "value": 250,
+      "unit": "ms"
+    },
+    {
+      "name": "grid_fit_column_max_width",
+      "group": "browsing",
+      "value": 760,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_fit_column_value_prefix",
+      "group": "browsing",
+      "value": 160,
+      "unit": "characters"
+    },
+    {
+      "name": "grid_header_font_size",
+      "group": "browsing",
+      "value": 11,
+      "unit": "pt (bold)"
+    },
+    {
+      "name": "grid_kept_width_grids",
+      "group": "browsing",
+      "value": 400,
+      "unit": "grids"
+    },
+    {
+      "name": "sidebar_row_comfortable",
+      "group": "window",
+      "value": "system (32 at Medium, macOS 26)",
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_row_cosy",
+      "group": "window",
+      "value": 24,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_row_compact_min",
+      "group": "window",
+      "value": 20,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_row_compact_inset",
+      "group": "window",
+      "value": 2,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_header_compact_min",
+      "group": "window",
+      "value": 22,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_text_compact",
+      "group": "window",
+      "value": 13,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_badge_comfortable",
+      "group": "window",
+      "value": 18,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_badge_cosy",
+      "group": "window",
+      "value": 16,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_badge_compact",
+      "group": "window",
+      "value": 14,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_tag_text_comfortable",
+      "group": "window",
+      "value": 10,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_tag_text_cosy_compact",
+      "group": "window",
+      "value": 9,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_section_dot_comfortable",
+      "group": "window",
+      "value": 6,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_section_dot_cosy_compact",
+      "group": "window",
+      "value": 5,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_indent_per_level",
+      "group": "window",
+      "value": 10,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_chevron_slot",
+      "group": "window",
+      "value": 10,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_chevron",
+      "group": "window",
+      "value": 9,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_chevron_gap",
+      "group": "window",
+      "value": 3,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_row_leading",
+      "group": "window",
+      "value": 14,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_header_text",
+      "group": "window",
+      "value": 11,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_compact_inactive_text",
+      "group": "window",
+      "value": {"light": "#8D8C8C", "dark": "#747371", "secondary_light": "#A7A6A6", "secondary_dark": "#5A5957"},
+      "unit": "colour, the system sidebar's dimmed labels"
+    },
+    {
+      "name": "sidebar_group_objects_by_type",
+      "group": "sidebar",
+      "value": true,
+      "unit": "default"
+    },
+    {
+      "name": "sidebar_object_colour_table_collection",
+      "group": "sidebar",
+      "value": {"light": "#1C5FC4", "dark": "#6FA8FF"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_view",
+      "group": "sidebar",
+      "value": {"light": "#7A3DB8", "dark": "#C59BFF"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_materialized_view",
+      "group": "sidebar",
+      "value": {"light": "#0A7A72", "dark": "#4CCFC2"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_routine",
+      "group": "sidebar",
+      "value": {"light": "#A35400", "dark": "#FFAE57"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_sequence_enum",
+      "group": "sidebar",
+      "value": {"light": "#2E7A36", "dark": "#78D687"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_queue",
+      "group": "sidebar",
+      "value": {"light": "#B02D6E", "dark": "#FF8CC4"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_keys_saved_queries",
+      "group": "sidebar",
+      "value": {"light": "#8A5F00", "dark": "#F2C14E"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_object_colour_system",
+      "group": "sidebar",
+      "value": {"light": "#6B6B70", "dark": "#A3A3A8"},
+      "unit": "hex, >= 3:1 on sidebar and selection"
+    },
+    {
+      "name": "sidebar_view_symbol",
+      "group": "sidebar",
+      "value": "rectangle.on.rectangle.dashed",
+      "unit": "SF Symbol"
+    },
+    {
+      "name": "sidebar_materialized_view_symbol",
+      "group": "sidebar",
+      "value": "rectangle.on.rectangle",
+      "unit": "SF Symbol"
+    },
+    {
+      "name": "tab_column_divider_grip",
+      "group": "window",
+      "value": 9,
+      "unit": "pt"
+    },
+    {
+      "name": "value_list_filter_width",
+      "group": "browsing",
+      "value": 240,
+      "unit": "pt"
+    },
+    {
+      "name": "choice_chevron_room",
+      "group": "browsing",
+      "value": 14,
+      "unit": "pt"
+    },
+    {
+      "name": "row_panel_tall_field_threshold",
+      "group": "browsing",
+      "value": 120,
+      "unit": "characters"
+    },
+    {
+      "name": "row_panel_tall_field_start_height",
+      "group": "browsing",
+      "value": 150,
+      "unit": "pt"
+    },
+    {
+      "name": "row_panel_tall_field_min_height",
+      "group": "browsing",
+      "value": 46,
+      "unit": "pt"
+    },
+    {
+      "name": "new_query_button_outline_padding",
+      "group": "window",
+      "value": [
+        7,
+        3
+      ],
+      "unit": "pt (horizontal, vertical)"
+    },
+    {
+      "name": "current_connection_dot_size",
+      "group": "window",
+      "value": 9,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_search_scroll_restore_delays",
+      "group": "window",
+      "value": [
+        0.05,
+        0.3
+      ],
+      "unit": "s"
+    },
+    {
+      "name": "enum_error_hint_max_words",
+      "group": "browsing",
+      "value": 200,
+      "unit": "words"
+    },
+    {
+      "name": "format_indent_width",
+      "group": "queries",
+      "value": 2,
+      "unit": "spaces (1–8, or a tab)"
+    },
+    {
+      "name": "view_definition_editable_engines",
+      "group": "structure",
+      "value": [
+        "postgres",
+        "mysql",
+        "mariadb",
+        "sqlserver",
+        "sqlite"
+      ],
+      "unit": "engines"
+    },
+    {
+      "name": "view_definition_head_lines_shown",
+      "group": "structure",
+      "value": 4,
+      "unit": "lines"
+    },
+    {
+      "name": "settings_page_screen_margin",
+      "group": "window",
+      "value": 120,
+      "unit": "pt"
+    },
+    {
+      "name": "settings_page_min_height",
+      "group": "window",
+      "value": 240,
+      "unit": "pt"
+    },
+    {
+      "name": "hidden_sidebar_content_inset",
+      "group": "window",
+      "value": 142,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_scroll_median_step_target",
+      "group": "browsing",
+      "value": 4,
+      "unit": "ms"
+    },
+    {
+      "name": "grid_scroll_frame_budget",
+      "group": "browsing",
+      "value": 16.7,
+      "unit": "ms"
+    },
+    {
+      "name": "json_view_progress_delay",
+      "group": "mongo",
+      "value": 50,
+      "unit": "ms"
+    },
+    {
+      "name": "json_view_progress_at_once_values",
+      "group": "mongo",
+      "value": 200000,
+      "unit": "values"
+    },
+    {
+      "name": "main_thread_stall_threshold",
+      "group": "debug",
+      "value": 100,
+      "unit": "ms"
+    },
+    {
+      "name": "perf_probe_bigquery_jobs_max",
+      "group": "debug",
+      "value": 3,
+      "unit": "jobs"
+    },
+    {
+      "name": "sidebar_cosy_row_inset",
+      "group": "window",
+      "value": 2.5,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_cosy_text_size_medium",
+      "group": "window",
+      "value": 13,
+      "unit": "pt"
+    },
+    {
+      "name": "info_panel_max_width",
+      "group": "browsing",
+      "value": 720,
+      "unit": "pt"
+    },
+    {
+      "name": "info_queue_popover_width",
+      "group": "browsing",
+      "value": 460,
+      "unit": "pt"
+    },
+    {
+      "name": "info_queue_popover_height",
+      "group": "browsing",
+      "value": 520,
+      "unit": "pt"
+    },
+    {
+      "name": "performance_report_stall_threshold",
+      "group": "diagnostics",
+      "value": 50,
+      "unit": "ms"
+    },
+    {
+      "name": "performance_report_window",
+      "group": "diagnostics",
+      "value": 120,
+      "unit": "s"
+    },
+    {
+      "name": "performance_report_stall_limit",
+      "group": "diagnostics",
+      "value": 400,
+      "unit": "stretches"
+    },
+    {
+      "name": "sidebar_indent_per_level_comfortable_cosy",
+      "group": "window",
+      "value": 12.5,
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_chevron_comfortable_cosy",
+      "group": "window",
+      "value": 10,
+      "unit": "pt"
+    },
+    {
+      "name": "stall_sampler_after",
+      "group": "diagnostics",
+      "value": 40,
+      "unit": "ms"
+    },
+    {
+      "name": "stall_sampler_interval",
+      "group": "diagnostics",
+      "value": 10,
+      "unit": "ms"
+    },
+    {
+      "name": "stall_sampler_samples_per_stretch",
+      "group": "diagnostics",
+      "value": 12,
+      "unit": "samples"
+    },
+    {
+      "name": "stall_sampler_depth",
+      "group": "diagnostics",
+      "value": 48,
+      "unit": "frames"
+    },
+    {
+      "name": "performance_report_scroll_window",
+      "group": "diagnostics",
+      "value": 30,
+      "unit": "s"
+    },
+    {
+      "name": "grid_scroller_strip",
+      "group": "browsing",
+      "value": 17,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_cell_narrowest_glyph",
+      "group": "browsing",
+      "value": 0.15,
+      "unit": "em"
+    },
+    {
+      "name": "stall_far_symbol_offset",
+      "group": "browsing",
+      "value": 8192,
+      "unit": "bytes"
+    }
+  ]
+}
