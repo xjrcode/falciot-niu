@@ -314,7 +314,7 @@ private struct SectionHeaderRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: density.iconGap) {
             if section.key == "connected" {
                 Circle().fill(Color.green).frame(width: density.headerDot, height: density.headerDot)
             } else if let t = EnvTag(rawValue: section.key) {
@@ -463,9 +463,15 @@ struct ConnectionRow: View {
     /// Below this, the group caption is left out rather than cut to a letter.
     private static let groupCaptionMinimum: CGFloat = 48
 
+    /// The badge is the row's icon: in the icon slot, like every other row's (`SidebarLabelStyle`).
     private func row(group: String?) -> some View {
+        Label { details(group: group) } icon: { KindBadge(kind: config.kind, size: density.kindBadge) }
+            .accessibilityValue(current ? Text("Current connection") : Text(verbatim: ""))
+            .help(config.kind.title + " · " + config.subtitle + (current ? " · " + L("Current connection") : ""))
+    }
+
+    private func details(group: String?) -> some View {
         HStack(spacing: 7) {
-            KindBadge(kind: config.kind, size: density.kindBadge)
             Text(verbatim: config.name.isEmpty ? config.kind.title : config.name).lineLimit(1).truncationMode(.tail)
                 .fontWeight(current ? .semibold : nil)
             if current {
@@ -483,8 +489,6 @@ struct ConnectionRow: View {
             if let ws = workspace { StatusDot(model: ws) }
             TagPill(tag: config.tag, font: density.tagFont, vertical: density.tagPadding)
         }
-        .accessibilityValue(current ? Text("Current connection") : Text(verbatim: ""))
-        .help(config.kind.title + " · " + config.subtitle + (current ? " · " + L("Current connection") : ""))
     }
 }
 
@@ -529,14 +533,14 @@ private struct WorkspaceItems: View {
         let _ = MainStallWatch.count("sidebar: workspace body")
         switch model.state {
         case .connecting:
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Connecting…").foregroundStyle(.secondary) }.sidebarLeveled()
+            Label { Text("Connecting…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .failed:
             Label { Text("Could not connect").foregroundStyle(.secondary) } icon: {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             .sidebarLeveled()
         case .ready where model.opening && model.openSpaces.isEmpty:
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Loading…").foregroundStyle(.secondary) }.sidebarLeveled()
+            Label { Text("Loading…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .ready:
             if model.hasSeveralDatabases {
                 ForEach(model.openSpaces) { s in SpaceSection(model: model, space: s, connectionID: connectionID, query: query) }
@@ -687,7 +691,7 @@ private struct SpaceItems: View {
             .help(why)
             .sidebarLeveled()
         case .loading, .connecting, .hidden:
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Loading…").foregroundStyle(.secondary) }
+            Label { Text("Loading…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }
                 .onAppear { if !model.opening { space.loadItemsIfNeeded() } }
                 .sidebarLeveled()
         case .empty:
@@ -701,7 +705,7 @@ private struct SpaceItems: View {
         let _ = MainStallWatch.count("sidebar: objects body")
         switch space.state {
         case .connecting:
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Connecting…").foregroundStyle(.secondary) }.sidebarLeveled()
+            Label { Text("Connecting…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .failed(let why):
             Label { Text(verbatim: why).foregroundStyle(.secondary).lineLimit(3) } icon: {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -878,6 +882,7 @@ private struct SpaceItems: View {
 
 /// The first row of a database with several schemas: the schema its tree shows, and a menu to switch.
 private struct SchemaSwitcherRow: View {
+    @Environment(\.sidebarDensity) private var density
     let space: DatabaseSpace
 
     var body: some View {
@@ -889,8 +894,9 @@ private struct SchemaSwitcherRow: View {
             }
         } label: {
             // Colours set explicitly: a menu label in a sidebar row is drawn white otherwise.
-            HStack(spacing: 5) {
-                Image(systemName: "square.stack.3d.up").foregroundStyle(Color.secondary).frame(width: 16)
+            // The icon in the rows' icon slot, so the schema's name starts where the other rows' text does.
+            HStack(spacing: density.iconGap) {
+                SidebarIconSlot { Image(systemName: "square.stack.3d.up").foregroundStyle(Color.secondary) }
                 Text(verbatim: space.currentSchema ?? "").foregroundStyle(Color.primary).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondary)
             }

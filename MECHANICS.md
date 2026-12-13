@@ -122,6 +122,44 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   traffic lights or at the sidebar's right edge). It and Show or Hide Sidebar (⌃⌘S, View menu) both set the split
   view's column visibility, so the menu works whatever has the focus. With the sidebar hidden the tab strip (and the
   vertical tabs' header) starts 142 pt from the window's left edge, past the traffic lights and the toggle.
+- Double-click on the top band (`TitleBarDoubleClick`, TitleBarDoubleClick.swift): the window draws no title bar of
+  its own (the content runs under it), so AppKit's own title-bar double-click only reached the few points where nothing
+  of the content lay over it. A double-click whose two clicks both land on empty top band now does what System
+  Settings › Desktop & Dock › "Double-click a window's title bar to" says (`AppleActionOnDoubleClick`, read at each
+  double-click, never written): Zoom ("Maximize") and Fill zoom (`performZoom`), Minimize minimises, Do Nothing does
+  nothing (the click goes on as before); no value or an unknown one zooms, the system's default. Fill: AppKit's own fill
+  has no public API, and its difference from a zoom could not be measured here (posted events never start AppKit's
+  title-bar double-click, on any window and whatever the setting: AppKit logs "Window move completed without
+  beginning"), so Fill zooms; on the test screen the zoomed frame was the screen's visible frame.
+  - Empty top band: the tab strip's empty space (after the tabs, and the strip's edges around them), the strip's room
+    beside the traffic lights with the sidebar hidden, the vertical layout's band (its title and empty middle; the room
+    beside the traffic lights with the sidebar hidden), the sidebar's top inside the title bar area (beside and under the traffic lights) and
+    the toolbar's empty space. Not band: a tab, a close button, the band's buttons, the sidebar toggle and any other
+    toolbar item or control, the search field and the content below the band. A first click that changes what is under the pointer (a
+    close button closing its tab) leaves the second on whatever moved there, which is not a double-click on band.
+  - How: invisible `TitleBarAreaView`s sit behind the band's content (behind the tab chips inside the strip's scroll
+    view, which takes every click inside it; behind the vertical band; under the sidebar, counting only inside the
+    title bar area). With vertical tabs the tab column's scroll view reaches up under the title bar (and left under the
+    sidebar), in front of the band's left part, and takes the clicks there: one more marker lies in front of it over
+    that part (the room beside the traffic lights and the column's width, kept 160 pt clear of the band's right end
+    and its buttons); the clicks there still go to the scroll view, as before. Their `hitTest` is nil, so an ordinary hit test, single clicks, drags, tooltips and whatever the
+    window does with a drag in its title bar area are unchanged. One local `.leftMouseDown` monitor asks the window
+    once more what is under the point with the markers answering: when a marker is what would get it, nothing in front
+    of it wants the click; a control the click would reach (an AppKit button or field) is never band, whatever marker
+    is in front of it. Over the window's own chrome (the toolbar's empty space) the point counts unless it is a
+    control or a toolbar item's view; where the frame view itself gets the click (the window's top-left resize corner,
+    whose double-click moves those edges to the screen's) it is left to AppKit. A taken double-click is used up (Zoom,
+    Minimize), so nothing else acts on it; with Do Nothing it goes on. A mouse-down with a timestamp already seen is let
+    through untouched: with Do Nothing the double-click came back to the monitor as two more mouse-downs with the same
+    timestamp (posted events) and was counted twice. Not in a sheet, not in full screen.
+  - Checked by the `SelfTestTitleBar` self-test (the setting's values from a private defaults suite; a window never
+    shown with a marker, a button in front of it and a title-bar-only marker: what counts, that an ordinary hit test
+    never finds a marker, and the double-click's rules with events handed to the handler) and by the `title-zoom`
+    screenshot view with posted events, run once per value with the setting injected for that run only
+    (`-AppleActionOnDoubleClick Maximize|Fill|Minimize|None`, argument domain): see its header for the points. Not
+    checked: a real mouse (posted events go through the same monitor but not through the window server), and whether
+    an empty part of the band drags the window, today or after this change (posted events cannot start a window drag;
+    the markers return nil from ordinary hit tests, so whatever happened before still happens).
 - Colour: the chrome is neutral grey whatever accent is chosen in System Settings (`Palette`, Appearance.swift), by
   drawing it ourselves through public API only: no method swapping, nothing put in the defaults (argument domain
   included), no private SwiftUI or AppKit internals. Icons (sidebar, toolbar, tabs, close crosses) are the
@@ -466,7 +504,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   (`SidebarDensity`):
   - Comfortable (default): the sidebar as it always was, the system's sidebar list at the row size of System Settings
     › Appearance › Sidebar icon size (32 pt rows at Medium on macOS 26), 18 pt connection badges, tags 10 pt.
-  - Cosy: the same sidebar list at its small row size (24 pt rows, the list's smaller icons) with Comfortable's text
+  - Cosy: the same sidebar list at its small row size (24 pt rows, smaller icons: 15 pt symbols in an 18 pt slot) with Comfortable's text
     size (13 pt at the system's Medium sidebar size; the list gives its rows the font of their row size, so the size
     is set on each row's content), 2.5 pt above and below the content so the rows stay 24 pt, 16 pt badges,
     tags 9 pt, section dots 5 pt. A sidebar list draws no row shorter than its row size allows, whatever minimum
@@ -485,6 +523,22 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     other rows (32 pt Comfortable, 24 pt Cosy; the system's section headers were 19 pt): a sidebar list draws no row
     shorter than its row size. Grey icons (folders, closed databases) are
     given the grey itself, which the plain list would tint with the accent colour.
+  - Icon slot, at every density (`SidebarDensity.iconSlot`, `SidebarLabelStyle`, set on every row by `SidebarIndent`;
+    the same values as the owner's other app): every row's icon (a connection's badge, a database, folder, object or
+    server row's symbol, a spinner) sits in one slot after the chevron slot, the badge plus 1 pt each side: 20 pt
+    Comfortable, 18 pt Cosy, 16 pt Compact; its text starts 6 pt after the slot (`iconGap`). So on one level every
+    kind of row starts its text on the same x, with or without a chevron, and the chevron-to-icon and icon-to-text
+    distances are the same on every row. Symbols are drawn at 17 / 15 / 13 pt (`iconSize`; Comfortable's is the size
+    the system's sidebar list drew them at, measured), centred in the slot and never rescaled: a narrower symbol
+    (the database cylinder, 14.5 pt wide at 17 pt) or a wider one (Roles' `person.2`, 23 pt, overflowing the slot on
+    both sides) keeps the common centre and text start, so only its own edges are nearer or further. Before, the
+    connection's badge was not in a slot (its name 7 pt after it) while every other row used the system's sidebar label,
+    which centred each symbol in a wider slot of its own: measured at Comfortable, the chevron to icon distance was
+    2 pt on a connection and 5.5 pt on a folder, the icon to text 7.5 pt and 8.5 pt. A section header's dot is not an
+    icon of the outline: its text is 6 pt after it (and in Compact the dot 3 pt after the chevron slot).
+    The `SelfTestSidebarDensity` self-test draws, at each density in the sidebar list, rows with every kind of icon
+    (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons share one
+    centre and their texts one start, 6 pt after the slot.
   The text is the same at every density in every window state; only sizes differ. In an active key window all three
   draw the label colour (measured: #000000 light). In a window that is not active the system's sidebar list
   (Comfortable, Cosy) draws its labels as vibrant text, which it dims; a plain list cannot, and any foreground style
@@ -2043,7 +2097,8 @@ structure, the sidebar and the completion catalog.
 - Off by default (Settings › MCP). When on, it listens on `127.0.0.1` only, port 7398 by default (1024–65535), at
   `http://127.0.0.1:<port>/mcp`. Switching it on makes a token if there is none: 32 random bytes as 64 hex
   characters. New Token replaces it, and clients lose access until they get the new one. Settings shows the address,
-  the token, a `claude mcp add --transport http …` command and the JSON client configuration.
+  the token, a `claude mcp add --transport http …` command and the JSON client configuration, and sets the server up
+  in Claude Code or Codex in one click (Client setup, below).
 - The server announces itself as `niu` (title Niu). Its URL, port and token are in `settings.json`, so a client set up
   before the rename keeps working; the name a client gives the server is the client's own.
 - The listener restarts only when the switch, the port or the token change; a port still held (an instance that is
@@ -2129,6 +2184,61 @@ structure, the sidebar and the completion catalog.
   the client as the database gives them.
 - Verified: the live MCP tests pass against PostgreSQL 18, MySQL 8.4 and MariaDB 11 (MySQL needs
   `log_bin_trust_function_creators=1` only for the test fixture function).
+
+### Client setup (Settings › MCP)
+
+- A card under the server switch with one row per coding agent that Niu can set up in one click (Claude Code, Codex),
+  an "Others…" row whose "Manual Setup…" shows the generic JSON configuration (token as dots; "Copy JSON" copies it
+  with the token), and the footer "Adds Niu to a coding agent installed on this Mac. Restart the agent after adding
+  it." The existing Connection card (address, token, the `claude mcp add` command, JSON) is unchanged. While the
+  server is off the card says so with a Turn On button, and Add / Update are disabled. `MCPClients.swift` (logic),
+  `MCPClientsSection.swift` (rows), `TOMLDocument.swift` (TOML reader that keeps byte offsets).
+- The entry is called `niu` in every client and points at what the server listens on: Streamable HTTP at
+  `http://127.0.0.1:<port>/mcp` with the header `Authorization: Bearer <token>`.
+- Nothing is run unless the person clicks. When the page appears each client is only looked for as an executable
+  file (`claude`, `codex`) in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
+  `~/.volta/bin`, `~/bin`, then the app's own `PATH`; not found → "Not installed" with Check Again. Codex's state is
+  read from its `config.toml` (a file read). Claude Code's state lives in `~/.claude.json`, which Claude Code owns, so
+  the row shows "Check Status" and "Add to Claude Code" until a click runs `claude mcp get niu`. A click (Add, Check
+  Status, Check Again, Update, Remove) also asks the login shell (`$SHELL -l -c 'command -v -- "$1"'`, the name passed
+  as an argument; only sh-like shells) when the folders did not have it. What a click read is kept while the page comes
+  and goes for the same address and token; a new port or token goes back to the file-only look.
+- States: Added (check mark, "Remove from …"), Needs update (the entry has another URL or token, or is switched off
+  in Codex: Update, Remove), Add, Not installed, and a failed check (the tool's message, Check Again). Add on an entry
+  that is already current does nothing; on a stale one it updates it.
+- Claude Code, through its own commands at user scope (every project): add `claude mcp add-json --scope user niu -`
+  with the JSON on standard input (Claude Code 2.1.327 and later), so the token is not on a command line; an older
+  version gets `claude mcp add --transport http --scope user niu <url> --header "Authorization: Bearer <token>"`,
+  where the token is visible in the process list while the command runs. Remove `claude mcp remove niu --scope user`;
+  Update is remove then add. State: `claude mcp get niu` read for `Scope: User…`, `URL:` and the `Authorization`
+  header; an entry of a project's local scope is not Niu's.
+- Codex: `codex mcp add --url` has no way to set a fixed header (only `--bearer-token-env-var`, a variable Codex would
+  have to be started with), so Add / Update write `[mcp_servers.niu]` with `url` and
+  `http_headers = { Authorization = "Bearer …" }` into `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`), the
+  form Codex documents. The file is parsed first and refused, untouched, if it does not parse, is not UTF-8, or writes
+  `mcp_servers` as an inline table or an array of tables. Only Niu's lines change: a single `[mcp_servers.niu]` table is
+  replaced where it stands; otherwise every line that defined it (dotted keys, sub-tables) is taken out and the table
+  added at the end. The result must read back as current. Written to a temporary file in the same folder and renamed
+  over the old one, with the old one's permissions (0600 for a new file), through a symbolic link to its target, and
+  refused if the file changed meanwhile; the first change leaves `config.toml.niu-backup` next to it. Remove runs
+  `codex mcp remove niu`.
+- Every tool runs through `Process` with an argument array (never a shell string built from data), `HOME` set, a
+  `PATH` that starts with the tool's own folder, `NO_COLOR=1`, from the home folder, off the main thread, at most 30 s
+  (5 s for the login shell), output read as it arrives, standard input written from another thread. A failure shows
+  the tool's own standard error (else standard output), at most 600 characters, with the token replaced by dots.
+- Cursor, Gemini CLI, VS Code and Claude Desktop are left to "Others…": their setup is by configuration file, edited
+  in their own app or with their own commands, and is not done for them.
+- Screenshot runs show invented states and run nothing (`NIU_MCP_CLIENTS_DEMO=added,stale,notAdded,notInstalled,
+  unchecked,failed` picks the rows' states in order; default Added, Add); read-only probe runs show the rows and run
+  nothing.
+- Self-test (`SelfTestMCPClients.swift`, also alone with `NIU_SELFTEST_ONLY=mcpclients`): a temporary home and fake
+  `claude` / `codex` / login-shell scripts that record their arguments, standard input and `HOME`; never a real client
+  or the person's files. Covers add, already added, stale and update, remove, not installed, a failing tool, a
+  `config.toml` that does not parse or uses an inline `mcp_servers`, byte-for-byte keeping of the rest of the file,
+  backup, permissions, symbolic link, `CODEX_HOME`, the token never on a command line nor in a message, the time limit,
+  and that the page appearing runs nothing. Checked against the real tools: Claude Code 2.1.345 run once with a
+  temporary `HOME` (`add-json --scope user niu -` from standard input, `get`, `remove` of an entry there and not there;
+  the fake reproduces those outputs); Codex only from its documentation and its `mcp` command's source.
 
 ## Read-only performance probe
 

@@ -140,6 +140,34 @@
       "unit": "port"
     },
     {
+      "name": "mcp_client_entry_name",
+      "group": "mcp",
+      "value": "niu"
+    },
+    {
+      "name": "mcp_client_tool_timeout",
+      "group": "mcp",
+      "value": 30,
+      "unit": "seconds"
+    },
+    {
+      "name": "mcp_client_login_shell_timeout",
+      "group": "mcp",
+      "value": 5,
+      "unit": "seconds"
+    },
+    {
+      "name": "mcp_client_claude_stdin_min_version",
+      "group": "mcp",
+      "value": "2.1.327"
+    },
+    {
+      "name": "mcp_client_error_max_length",
+      "group": "mcp",
+      "value": 600,
+      "unit": "characters"
+    },
+    {
       "name": "mongo_docs_per_page",
       "group": "mongo",
       "value": 50,
@@ -887,6 +915,24 @@
       "group": "window",
       "value": 3,
       "unit": "pt"
+    },
+    {
+      "name": "sidebar_icon_slot",
+      "group": "window",
+      "value": {"comfortable": 20, "cosy": 18, "compact": 16},
+      "unit": "pt, the connection badge plus 1 pt each side; every row's icon centred in it"
+    },
+    {
+      "name": "sidebar_icon_symbol_size",
+      "group": "window",
+      "value": {"comfortable": 17, "cosy": 15, "compact": 13},
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_icon_text_gap",
+      "group": "window",
+      "value": 6,
+      "unit": "pt, from the icon slot to the row's text, every row and density"
     },
     {
       "name": "sidebar_compact_row_leading",

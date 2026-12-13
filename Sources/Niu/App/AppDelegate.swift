@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let keyEnv = ProcessInfo.processInfo.environment["NIU_SCREENSHOT_KEY"]
         // The sidebar-reveal check posts real double-clicks, which a window behind other apps' does not take: it is a
         // key-looking window too (still behind, never activated).
-        let keyLook = isScreenshot && (keyEnv == "1" || keyEnv == "main" || ["sidebar-reveal", "sidebar-click", "tab-divider", "grid-widths", "values-pg-keys", "values-pg-grid", "tabs-mru", "format-keys", "viewdef-sqlite", "corner", "corner-hidden", "corner-vertical", "corner-vertical-hidden", "rowdetail-shrink"].contains(options.screenshotView))
+        let keyLook = isScreenshot && (keyEnv == "1" || keyEnv == "main" || ["sidebar-reveal", "sidebar-click", "title-zoom", "tab-divider", "grid-widths", "values-pg-keys", "values-pg-grid", "tabs-mru", "format-keys", "viewdef-sqlite", "corner", "corner-hidden", "corner-vertical", "corner-vertical-hidden", "rowdetail-shrink"].contains(options.screenshotView))
         KeyLookingWindow.keyToo = keyEnv != "main"
         let w = (keyLook ? KeyLookingWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
