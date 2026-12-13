@@ -12,7 +12,7 @@ struct ImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Import Connections").font(.headline)
-            Text("What is imported is copied to your data folder; the other app and its files are not touched. Passwords are never imported: each connection asks for its password the first time.")
+            Text("What is imported is copied to your data folder; the other app and its files are not touched. Only a Studio 3T file exported with passwords brings them; any other connection asks for its password the first time.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(ImportSource.allCases) { source in
@@ -71,7 +71,7 @@ struct ImportSheet: View {
         case .dbeaver:
             return L("Reads a DBeaver project's data-sources.json that you choose: connections, folders as groups, SSH and SSL settings. Passwords and user names stay in DBeaver's encrypted credentials file, which is not read.")
         case .studio3T:
-            return L("Reads a file of MongoDB connection strings exported from Studio 3T's Connection Manager (Export › To File). A password in a string is left out and never stored.")
+            return L("Reads a file of MongoDB connection strings exported from Studio 3T's Connection Manager (Export › To File). A password written in a string is imported and kept encrypted, like one typed here.")
         }
     }
 

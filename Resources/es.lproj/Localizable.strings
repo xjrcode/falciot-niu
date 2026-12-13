@@ -169,7 +169,7 @@
 "Set Empty" = "Dejar vacío";
 "Delete Row" = "Eliminar fila";
 "Import Connections" = "Importar conexiones";
-"What is imported is copied to your data folder; the other app and its files are not touched. Passwords are never imported: each connection asks for its password the first time." = "Lo importado se copia a tu carpeta de datos; la otra app y sus archivos no se tocan. Las contraseñas nunca se importan: cada conexión pide su contraseña la primera vez.";
+"What is imported is copied to your data folder; the other app and its files are not touched. Only a Studio 3T file exported with passwords brings them; any other connection asks for its password the first time." = "Lo que se importa se copia a tu carpeta de datos; la otra app y sus archivos no se tocan. Solo un archivo de Studio 3T exportado con contraseñas las trae; cualquier otra conexión pide su contraseña la primera vez.";
 "Installed" = "Instalada";
 "Reads the connections and groups saved by TablePlus on this Mac, without changing them. Passwords stay in that app: each connection asks for its password the first time. SSH settings come along." = "Lee las conexiones y los grupos que TablePlus guarda en este Mac, sin cambiarlos. Las contraseñas se quedan en esa app: cada conexión pide su contraseña la primera vez. Los ajustes SSH también se importan.";
 "No TablePlus connections were found on this Mac." = "No se han encontrado conexiones de TablePlus en este Mac.";
@@ -188,12 +188,14 @@
 "Could not read the TablePlus connections: %@" = "No se han podido leer las conexiones de TablePlus: %@";
 /* Import from DBeaver and Studio 3T (ImportSheet.swift, MainModel.swift, Core/*Import.swift) */
 "Reads a DBeaver project's data-sources.json that you choose: connections, folders as groups, SSH and SSL settings. Passwords and user names stay in DBeaver's encrypted credentials file, which is not read." = "Lee el data-sources.json de un proyecto de DBeaver que elijas: conexiones, carpetas como grupos, ajustes SSH y SSL. Las contraseñas y los nombres de usuario se quedan en el archivo cifrado de credenciales de DBeaver, que no se lee.";
-"Reads a file of MongoDB connection strings exported from Studio 3T's Connection Manager (Export › To File). A password in a string is left out and never stored." = "Lee un archivo de cadenas de conexión de MongoDB exportado desde el Connection Manager de Studio 3T (Export › To File). Si una cadena lleva contraseña, se descarta y nunca se guarda.";
+"Reads a file of MongoDB connection strings exported from Studio 3T's Connection Manager (Export › To File). A password written in a string is imported and kept encrypted, like one typed here." = "Lee un archivo de cadenas de conexión de MongoDB exportado desde el Connection Manager de Studio 3T (Export › To File). Una contraseña escrita en una cadena se importa y se guarda cifrada, como una escrita aquí.";
 "Choose DBeaver's data-sources.json (in the .dbeaver folder of a DBeaver project)" = "Elige el data-sources.json de DBeaver (en la carpeta .dbeaver de un proyecto de DBeaver)";
 "Choose the file of connection strings exported from Studio 3T's Connection Manager" = "Elige el archivo de cadenas de conexión exportado desde el Connection Manager de Studio 3T";
 "Import from %@: %d added, %d updated." = "Importación de %@: %d añadidas, %d actualizadas.";
 "Could not import from %@: %@" = "No se ha podido importar de %@: %@";
-"%d connection strings had a password: it was left out." = "%d cadenas de conexión llevaban contraseña: se ha descartado.";
+"%d connection strings had a certificate or SSH password among their options: it was left out." = "%d cadenas de conexión llevaban una contraseña de certificado o de SSH entre sus opciones: se ha descartado.";
+"%d passwords came in the file and are kept encrypted; a connection without one asks for it the first time." = "%d contraseñas venían en el archivo y se guardan cifradas; una conexión sin contraseña la pide la primera vez.";
+"The file had no passwords: each connection asks for its password the first time." = "El archivo no llevaba contraseñas: cada conexión pide su contraseña la primera vez.";
 "%d came without a user name (DBeaver keeps it with the password): add it in the connection." = "%d han llegado sin nombre de usuario (DBeaver lo guarda con la contraseña): añádelo en la conexión.";
 "Not read: %@." = "No leídas: %@.";
 "line %d" = "línea %d";
@@ -313,7 +315,7 @@
 "MCP" = "MCP";
 "Connections" = "Conexiones";
 "Import" = "Importar";
-"Brings in connections from TablePlus, DBeaver or Studio 3T, without their passwords. Also in the File menu." = "Trae conexiones de TablePlus, DBeaver o Studio 3T, sin sus contraseñas. También en el menú Archivo.";
+"Brings in connections from TablePlus, DBeaver or Studio 3T. Also in the File menu." = "Trae conexiones de TablePlus, DBeaver o Studio 3T. También en el menú Archivo.";
 "Data" = "Datos";
 "Keep passwords out of the files" = "Contraseñas fuera de los archivos";
 "On (team work): passwords are kept encrypted in the .secrets folder of the data folder, which git ignores, and the connection files carry none. Off (personal use): each file carries its passwords, encrypted with your key." = "Activado (trabajo en equipo): las contraseñas se guardan cifradas en la carpeta .secrets de la carpeta de datos, que git ignora, y los archivos de conexión no llevan ninguna. Desactivado (uso personal): cada archivo lleva sus contraseñas, cifradas con tu clave.";

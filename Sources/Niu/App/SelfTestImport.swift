@@ -116,19 +116,20 @@ enum SelfTestImport {
     private static func studio3T(_ check: (Bool, String) -> Void) {
         guard let r = try? Studio3TImport.read(Data(studio3TFile.utf8)) else { check(false, "studio 3t: the invented file reads"); return }
         let names = r.connections.map(\.name)
-        check(names == ["Shop replica", "Analytics", "localhost"] && r.unreadable == ["line 5", "line 6"] && r.passwordsLeftOut == 1,
+        check(names == ["Shop replica", "Analytics", "localhost"] && r.unreadable == ["line 5", "line 6"] && r.passwordsLeftOut == 1 && r.passwordsImported == 1,
               "studio 3t: three connections (a repeated line is one), named by 3t.connection.name, the text before the string, or the host; lines that are no connection string reported by number (\(names), \(r.unreadable))")
         let shop = r.connections.first, srv = r.connections.dropFirst().first, local = r.connections.last
         let stored = r.connections.map { $0.options["mongo.uri"] ?? "" }
         check(stored.allSatisfy { !$0.contains("s3cret") && !$0.contains("nope") && !$0.contains("@") && !$0.lowercased().contains("password") && !$0.contains("3t.") }
-              && !r.connections.contains { $0.password != "" || $0.ssh.password != "" },
-              "studio 3t: no password is kept anywhere (user and password out of the string, Studio 3T's own options and password options dropped)")
+              && r.connections.map(\.password) == ["s3cret-invented", "", ""] && !r.connections.contains { $0.ssh.password != "" },
+              "studio 3t: the string's own password goes to the password field and nowhere else (out of the stored string; Studio 3T's own options and password options dropped)")
         check(shop?.options["mongo.uri"] == "mongodb://mongo1.example.com:27018/shop?authSource=admin&replicaSet=rs0" && shop?.user == "reader"
               && shop?.kind == .mongo && shop?.database == "shop" && shop?.host == "mongo1.example.com" && shop?.port == 27018,
               "studio 3t: the string is kept without its credentials, its other options as written; the user goes to the user field")
         let plan = shop.flatMap { try? MongoDriver.plan($0) }
-        check(plan?.user == "reader" && plan?.password == nil && plan?.replicaSet == "rs0" && plan?.authSource == "admin",
-              "studio 3t: the stored connection plans with the user field and the string's options (its password asked for, as for every import)")
+        check(plan?.user == "reader" && plan?.password == "s3cret-invented" && plan?.replicaSet == "rs0" && plan?.authSource == "admin"
+              && (srv.flatMap { try? MongoDriver.plan($0) })?.password == nil,
+              "studio 3t: the stored connection plans with the user and password fields and the string's options; a string without a password has none (it is asked for)")
         check(srv?.options["mongo.uri"] == "mongodb+srv://cluster0.example.com/stats?retryWrites=true&appName=Analytics" && srv?.user == "analyst"
               && srv?.useTLS == true && local?.options["mongo.uri"] == "mongodb://localhost" && local?.user == "",
               "studio 3t: mongodb+srv:// is kept as such (TLS, as the scheme implies); a string without a user stays without one")
@@ -176,11 +177,14 @@ enum SelfTestImport {
     private static func report(_ check: (Bool, String) -> Void) {
         var r = ConnectionImport.Result()
         r.passwordsLeftOut = 2
+        r.passwordsImported = 3
         r.unreadable = ["line 5"]
         r.unsupported = ["oracle (oracle_thin)": 1]
         let text = MainModel.importReport(.studio3T, r, added: 3, updated: 1)
-        check(text.hasPrefix("Import from Studio 3T: 3 added, 1 updated.") && text.contains("2 connection strings had a password: it was left out.")
-              && text.contains("Not read: line 5.") && text.contains("1 × oracle (oracle_thin)") && text.contains("asks for its password")
+        check(text.hasPrefix("Import from Studio 3T: 3 added, 1 updated.") && text.contains("2 connection strings had a certificate or SSH password among their options: it was left out.") && text.contains("3 passwords came in the file and are kept encrypted")
+              && MainModel.importReport(.studio3T, ConnectionImport.Result(), added: 1, updated: 0).contains("The file had no passwords")
+              && MainModel.importReport(.dbeaver, ConnectionImport.Result(), added: 1, updated: 0).contains("Passwords are not imported")
+              && text.contains("Not read: line 5.") && text.contains("1 × oracle (oracle_thin)") && text.contains("asks for it the first time")
               && MainModel.importReport(.tablePlus, ConnectionImport.Result(), added: 1, updated: 0).hasPrefix("Import from TablePlus: 1 added, 0 updated."),
               "import: the banner says what was added and updated, that passwords were not imported or were left out, and what was skipped or not read")
     }

@@ -742,7 +742,8 @@ final class MainModel {
         }
     }
 
-    /// Merges what an import read (same ids are updated, passwords typed here kept) and says what happened.
+    /// Merges what an import read (same ids are updated; a password typed here is kept unless the file brings one)
+    /// and says what happened.
     func finishImport(_ source: ImportSource, _ r: ConnectionImport.Result) {
         let m = store.merge(r.connections)
         resort()
@@ -753,9 +754,15 @@ final class MainModel {
     static func importReport(_ source: ImportSource, _ r: ConnectionImport.Result, added: Int, updated: Int) -> String {
         var text = source == .tablePlus ? String(format: L("Import from TablePlus: %d added, %d updated."), added, updated)
             : String(format: L("Import from %@: %d added, %d updated."), source.title, added, updated)
-        text += " " + L("Passwords are not imported: each connection asks for its password the first time.")
+        if source == .studio3T {
+            text += " " + (r.passwordsImported > 0
+                ? String(format: L("%d passwords came in the file and are kept encrypted; a connection without one asks for it the first time."), r.passwordsImported)
+                : L("The file had no passwords: each connection asks for its password the first time."))
+        } else {
+            text += " " + L("Passwords are not imported: each connection asks for its password the first time.")
+        }
         if r.passwordsLeftOut > 0 {
-            text += " " + String(format: L("%d connection strings had a password: it was left out."), r.passwordsLeftOut)
+            text += " " + String(format: L("%d connection strings had a certificate or SSH password among their options: it was left out."), r.passwordsLeftOut)
         }
         if r.withoutUser > 0 {
             text += " " + String(format: L("%d came without a user name (DBeaver keeps it with the password): add it in the connection."), r.withoutUser)

@@ -3,7 +3,8 @@ import CryptoKit
 
 /// What the import sheet offers (File › Import…, the sidebar's + menu, Settings › General): connections saved by
 /// another client. TablePlus is read from its own folder on this Mac; DBeaver and Studio 3T from a file the person
-/// picks. No source brings passwords: each connection asks for its password the first time.
+/// picks. TablePlus and DBeaver bring no passwords (each connection asks for its password the first time); a
+/// Studio 3T file exported with passwords brings them.
 enum ImportSource: String, CaseIterable, Identifiable, Sendable {
     case tablePlus, dbeaver, studio3T
 
@@ -30,7 +31,9 @@ enum ConnectionImport {
         /// What could not be read as a connection: "line 4" (Studio 3T: never the line's text, which may hold a
         /// password), or a DBeaver connection id whose entry is not an object.
         var unreadable: [String] = []
-        /// Connection strings that carried a password: it was left out.
+        /// Connection strings whose own password was imported (Studio 3T, a file exported with passwords).
+        var passwordsImported = 0
+        /// Connection strings with a password among their options (a certificate's, an SSH server's): left out.
         var passwordsLeftOut = 0
         /// Connections that came without a user name (DBeaver keeps it with the password, which is not read).
         var withoutUser = 0

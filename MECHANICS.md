@@ -2181,10 +2181,13 @@ structure, the sidebar and the completion catalog.
   with what it reads and its button. TablePlus is read from its own folder on this Mac (Import All, with an Installed
   capsule when its files are there); DBeaver and Studio 3T from a file the person picks (Choose File…, a standard open
   panel that starts wherever the system puts it: no path is written in or looked up). Only that file is read, and
-  nothing in it or in the other app is changed. The sheet says that passwords are never imported.
-- Passwords are never imported, from any source: each connection asks for its password the first time. Importing again
-  updates the connections with the same id and keeps the passwords typed here. The result appears in the banner:
-  added, updated, connection strings whose password was left out, connections that came without a user name, how many
+  nothing in it or in the other app is changed. The sheet says which passwords come along.
+- Passwords: TablePlus and DBeaver bring none (each connection asks for its password the first time). A Studio 3T
+  file exported with passwords brings them: the password written in a connection string goes to the connection's
+  password field and is kept encrypted by the store like one typed in the editor (whoever exported the file with
+  passwords chose to). Importing again updates the connections with the same id; a password typed here is kept unless
+  the file brings one (`Secrets.filled`: a value present always wins). The result appears in the banner:
+  added, updated, how many passwords came in the file, connection strings with a password among their options (left out), connections that came without a user name, how many
   go through SSH, what was skipped (the other app's name for the kind, with a count) and what could not be read (a line
   number or a DBeaver id, never the text, which may hold a password).
 - A picked file must be a regular local file of at most 5 MB (`connection_import_file_max`); it is read once, nothing
@@ -2237,7 +2240,8 @@ structure, the sidebar and the completion catalog.
   the user and password (everything up to the last `@` before the path and options, as the parser reads it), without
   Studio 3T's own options (`3t.*`, which may carry SSH settings and passwords), without any option whose name holds
   "password", and without `authMechanismProperties` when it carries a token. The other options keep their spelling.
-  The user goes to the connection's user field.
+  The user goes to the connection's user field and the string's password, when it has one, to the password field
+  (never kept inside the stored string).
 - A connection string without a user of its own signs in with the user field and the password asked for: the login
   sheet appears for such a MongoDB connection as for any other (`MainModel.asksForLogin`); one that names its user
   still connects with the string alone, as before.

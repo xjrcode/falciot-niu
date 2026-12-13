@@ -11,8 +11,10 @@ import Foundation
 /// no JSON export of Studio 3T's is publicly described.
 ///
 /// Strings are read with the app's own parser (`MongoURI.parse`). Kept: the string without its user and password
-/// (the user goes to the connection's user field, so the password is asked for the first time, as for every
-/// import) and without Studio 3T's own `3t.*` options and any option that carries a password or a token.
+/// and without Studio 3T's own `3t.*` options and any option that carries a password or a token. The user goes to
+/// the connection's user field and a password written in the string to its password field, which the store keeps
+/// encrypted like one typed in the editor: whoever exported the file with passwords chose to. A string without a
+/// password asks for it the first time.
 enum Studio3TImport {
     static func read(_ data: Data) throws -> ConnectionImport.Result {
         guard let text = ConnectionImport.text(data), !text.contains("\u{0}") else {
@@ -54,6 +56,7 @@ enum Studio3TImport {
             c.name = label ?? named ?? nonEmpty(uri.options["appname"]) ?? uri.hosts[0].host
             c.options["mongo.uri"] = kept
             c.user = uri.user ?? ""
+            if let p = uri.password, !p.isEmpty { c.password = p }
             c.host = uri.hosts[0].host
             c.port = uri.hosts[0].port
             c.database = uri.database ?? ""
@@ -61,7 +64,8 @@ enum Studio3TImport {
             c.id = ConnectionImport.stableID(.studio3T, c.name + "\u{0}" + c.user + "\u{0}" + kept)
             // The same connection twice in one file is one connection.
             guard seen.insert(c.id).inserted else { continue }
-            if uri.password != nil || uri.options.keys.contains(where: { $0.contains("password") }) { r.passwordsLeftOut += 1 }
+            if !c.password.isEmpty { r.passwordsImported += 1 }
+            if uri.options.keys.contains(where: { $0.contains("password") }) { r.passwordsLeftOut += 1 }
             r.connections.append(c)
         }
         guard found else {
@@ -81,7 +85,7 @@ enum Studio3TImport {
         return s
     }
 
-    /// `uri` without what must not be kept: the user and password (everything up to the last "@" before the path
+    /// `uri` without what is not kept in the string: the user and password (everything up to the last "@" before the path
     /// and options, as `MongoURI.parse` reads it), Studio 3T's own options (`3t.*`), any option whose name holds
     /// "password", and `authMechanismProperties` when it carries a token. The other options keep their spelling.
     static func sanitized(_ uri: String) -> String {

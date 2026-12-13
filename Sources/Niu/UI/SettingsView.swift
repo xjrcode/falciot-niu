@@ -189,7 +189,7 @@ struct GeneralSettings: View {
         SettingsPage {
             SettingCard(title: L("Connections")) {
                 SettingRow(title: L("Import"),
-                           detail: L("Brings in connections from TablePlus, DBeaver or Studio 3T, without their passwords. Also in the File menu.")) {
+                           detail: L("Brings in connections from TablePlus, DBeaver or Studio 3T. Also in the File menu.")) {
                     Button("Import…") {
                         SettingsWindow.current?.close()
                         NSApp.windows.first { $0.identifier?.rawValue == "main" }?.makeKeyAndOrderFront(nil)
