@@ -60,9 +60,12 @@ enum SelfTestSidebarOutline {
         var origins: [CGFloat] = []
         var log: [String] = []
         let t0 = Date()
-        func pump(_ seconds: Double, until done: () -> Bool = { false }) {
+        // `done` is called in the loop's body, not in its condition: there, `&&` wraps it in a closure of its own,
+        // which Swift 6.3 refuses ("sending 'done' risks causing data races").
+        func pump(_ seconds: Double, until done: @MainActor () -> Bool = { false }) {
             let end = Date().addingTimeInterval(seconds)
-            while Date() < end && !done() {
+            while Date() < end {
+                if done() { break }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
                 host.layoutSubtreeIfNeeded()
                 if let y = main.sidebarScroll?.get()?.y, origins.last != y {
@@ -156,9 +159,12 @@ enum SelfTestSidebarOutline {
         w.contentView = host
         w.orderBack(nil)
         defer { w.orderOut(nil); w.close() }
-        func pump(_ seconds: Double, until done: () -> Bool = { false }) {
+        // `done` is called in the loop's body, not in its condition: there, `&&` wraps it in a closure of its own,
+        // which Swift 6.3 refuses ("sending 'done' risks causing data races").
+        func pump(_ seconds: Double, until done: @MainActor () -> Bool = { false }) {
             let end = Date().addingTimeInterval(seconds)
-            while Date() < end && !done() {
+            while Date() < end {
+                if done() { break }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 host.layoutSubtreeIfNeeded()
             }

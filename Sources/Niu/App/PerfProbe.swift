@@ -391,7 +391,7 @@ enum PerfProbe {
         return (missing, checked)
     }
 
-    private static func measureGrid(label: String, _ then: @escaping () -> Void) {
+    private static func measureGrid(label: String, _ then: @escaping @MainActor () -> Void) {
         guard let table = visibleGrid(), let scroll = table.enclosingScrollView else { out("\(label): no grid on screen"); failures += 1; return then() }
         let clip = scroll.contentView
         let doc = table.frame.size, view = clip.bounds.size

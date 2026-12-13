@@ -194,9 +194,11 @@ extension ScreenshotRunner {
             check(ls.count == 3 && (ls.max()! - ls.min()!) <= 14,
                   "the text of a row has the same colour at every density, window \(state) (lightness \(ls.map { String(format: "%.0f", $0) }.joined(separator: " / ")))")
         }
+        // The id alone: Swift 6.3 refuses the whole configuration (a `var`) captured here.
+        let connectionID = c.id
         func batches() -> SidebarSelection? {
-            guard let ws = main.workspaces[c.id], let t = ws.items.first(where: { $0.name == "batches" }) else { return nil }
-            return .item(c.id, ws.space.key("table:\(t.id)"))
+            guard let ws = main.workspaces[connectionID], let t = ws.items.first(where: { $0.name == "batches" }) else { return nil }
+            return .item(connectionID, ws.space.key("table:\(t.id)"))
         }
         // Launched in front (NIU_SIDEBAR_DENSITY_FRONT=1, through LaunchServices, so the window is key): real
         // clicks, through the application's event queue, on Compact's chevrons and section header.
