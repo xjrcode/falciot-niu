@@ -81,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         mcp.apply(settings: store.settings, store: store)
+        // Automatic updates (Updates.swift): never in the runs above, nor in a test or a separate profile.
+        AppUpdater.shared.start()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -203,6 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func showSettings() { SettingsWindow.show() }
+    /// The standard About window, with the build number in brackets after the version (CFBundleVersion holds the
+    /// version itself: see Updates.swift).
+    @objc func showAbout() {
+        let build = Bundle.main.infoDictionary?["NiuBuildNumber"] as? String
+        NSApp.orderFrontStandardAboutPanel(options: build.map { [.version: $0] } ?? [:])
+    }
     @objc func newConnection() { showMain(); main.newConnection() }
     @objc func chooseFile() { showMain(); main.chooseFile() }
     @objc func showImport() { showMain(); main.sheet = .importer }
@@ -338,7 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return i
         }
         _ = add("Niu", [
-            item("About Niu", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("About Niu", #selector(showAbout), mine: true),
+            { let i = item("Check for Updates…", #selector(AppUpdater.checkForUpdates(_:))); i.target = AppUpdater.shared; return i }(),
             .separator(),
             item("Settings…", #selector(showSettings), ",", mine: true),
             .separator(),

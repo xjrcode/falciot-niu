@@ -33,6 +33,7 @@ if CommandLine.arguments.contains("--selftest") { exit(MainActor.assumeIsolated 
 
 MainActor.assumeIsolated {
     let options = LaunchOptions(CommandLine.arguments)
+    DefaultsMigration.run()
     let app = NSApplication.shared
     let delegate = AppDelegate(options: options)
     app.delegate = delegate

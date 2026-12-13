@@ -18,6 +18,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=updates: the updater's checks alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "updates" {
+            SelfTestUpdates.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=strings: the lookups of SwiftUI texts alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "strings" {
             SelfTestLocalization.run(check)
@@ -361,6 +367,7 @@ enum SelfTest {
         SelfTestRowPanel.run(root, check)
         SelfTestTabMemory.run(root, check)
         SelfTestSecurity.run(root, check)
+        SelfTestUpdates.run(check)
 
         print(failures == 0 ? "all passed" : "\(failures) failed")
         return failures

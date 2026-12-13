@@ -6,13 +6,13 @@ import os
 /// list, drawn at its level by Niu, `SidebarIndent`): an open database of a connected connection always has rows
 /// under it when no search is on (Keys and Console, Shell, its objects, or a spinner, an error or "No tables"), so a
 /// database row drawn without its chevron, or open with no rows under it, means the drawn list no longer matches the
-/// model. When that is seen, one line goes to the system log (subsystem `local.niu.app`, category `sidebar`): ids
+/// model. When that is seen, one line goes to the system log (subsystem `xjrcode.niu`, category `sidebar`): ids
 /// and counts only, never a name, host or key. Nothing is redrawn: the list has no state of its own that could be
 /// stuck (no row of it can be opened or closed by the list), so a finding is evidence for a fix, not something to heal.
 /// Checked after every change of what the connected connections hold (`SidebarHealthProbe`), on rows drawn only.
 @MainActor
 enum SidebarHealth {
-    static let log = Logger(subsystem: "local.niu.app", category: "sidebar")
+    static let log = Logger(subsystem: "xjrcode.niu", category: "sidebar")
     /// Reports also printed to stdout (scenes read them).
     static var echo = false
     private(set) static var reports = 0

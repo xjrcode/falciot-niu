@@ -54,7 +54,8 @@ enum PerformanceReport {
     static func build() -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "?"
-        let number = info["CFBundleVersion"] as? String ?? "?"
+        // The build number (CFBundleVersion holds the version itself: Updates.swift).
+        let number = info["NiuBuildNumber"] as? String ?? "?"
         return "\(version) (\(number))"
     }
 

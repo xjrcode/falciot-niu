@@ -229,8 +229,31 @@ struct GeneralSettings: View {
                     }
                 }
             }
-            Text("No telemetry, no accounts and no cloud services: Niu only connects to the databases you open.")
+            UpdateSettingsCard()
+            Text("No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Updates: Sparkle's two settings (`AppUpdater`), or why updates are off in this copy or this run.
+struct UpdateSettingsCard: View {
+    private var updater: AppUpdater { AppUpdater.shared }
+
+    var body: some View {
+        SettingCard(title: L("Updates")) {
+            SettingRow(title: L("Automatically check for updates"),
+                       detail: updater.offExplanation ?? L("Once a day Niu asks GitHub, where it is published, whether there is a new version. GitHub sees your IP address and the request carries Niu's version and your language, nothing more. Also Niu › Check for Updates…")) {
+                Toggle("", isOn: Binding(get: { updater.automaticChecks }, set: { v in updater.setAutomaticChecks(v) }))
+                    .toggleStyle(.switch)
+                    .disabled(updater.off != nil)
+            }
+            SettingRow(title: L("Automatically download and install"),
+                       detail: L("A new version is downloaded in the background and installed when you quit Niu.")) {
+                Toggle("", isOn: Binding(get: { updater.automaticDownloads }, set: { v in updater.setAutomaticDownloads(v) }))
+                    .toggleStyle(.switch)
+                    .disabled(updater.off != nil || !updater.automaticChecks || !updater.allowsAutomaticDownloads)
+            }
         }
     }
 }

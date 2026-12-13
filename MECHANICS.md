@@ -262,8 +262,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   the model. Looked at 0.6 s and 2 s after any change of what the connected connections hold (state, databases open,
   listings, queues, sections open), on the rows drawn only (the list is found through its own rows, not through what
   lies under it: the detail's content can reach under the sidebar). When seen: one line in the system log
-  (subsystem `local.niu.app`, category `sidebar`; ids and counts only, never a name, host or key; read it with
-  `log show --last 1d --predicate 'subsystem == "local.niu.app" AND category == "sidebar"'`). It only logs: the
+  (subsystem `xjrcode.niu`, category `sidebar`; ids and counts only, never a name, host or key; read it with
+  `log show --last 1d --predicate 'subsystem == "xjrcode.niu" AND category == "sidebar"'`). It only logs: the
   self-heal that closed and reopened a branch went with the system outline. Never seen in the tests (two
   connections to the same database, Redis and MongoDB; 94 saved connections, 43 queues, one connection over SSH
   connecting while the other's queues are still being read, a failed connect, the server dropping every connection).
@@ -2372,6 +2372,120 @@ structure, the sidebar and the completion catalog.
 - The id is a UUID made from the name, the user and the stored string: the same file imported again updates; the same
   connection twice in one file is one.
 
+## Updates
+
+Niu updates itself with [Sparkle](https://sparkle-project.org) 2.10.1 (SwiftPM, pinned exactly in `Package.swift`) and
+Sparkle's standard windows. Code: `Sources/Niu/App/Updates.swift`; build: `build-app.sh`; release:
+`.github/workflows/build.yml`, `tools/make-appcast.py`.
+
+### Where it looks, and what it sends
+
+- Feed: `SUFeedURL` = `https://github.com/xjrcode/falciot-niu/releases/latest/download/appcast.xml`. GitHub answers
+  that address with a 302 to `/releases/download/v<version>/appcast.xml` of the release marked latest, which answers
+  with a 302 to a signed, short-lived address on `release-assets.githubusercontent.com`; the zip of an update comes
+  the same way. Checked with `curl -IL` (December 2026): those are the only hosts. While the latest release has no
+  `appcast.xml`, the first address answers 404 and no update is found.
+- Each check is one `GET` of the feed. The request carries `User-Agent: Niu/<version> Sparkle/2.10.1` and the
+  system's `Accept-Language`, nothing else (seen in the end-to-end test below); GitHub also sees the address it comes
+  from. `SUEnableSystemProfiling` is false: no system profile, no query string.
+- When: `SUEnableAutomaticChecks` is left out of Info.plist, so Sparkle asks on the second launch whether to check
+  automatically (its own question; per its documentation nothing is checked before that answer or Niu › Check for
+  Updates…). The choice is the person's; Settings › General › Updates changes it later. Asking rather than checking by default: Niu
+  otherwise only talks to the databases you open, and a silent request to GitHub would change that without telling
+  anyone. Automatic checks run once a day (Sparkle's default interval, 86 400 s).
+- "Automatically download and install" (`SUAutomaticallyUpdate`, off unless turned on there): a new version is
+  downloaded in the background and installed when Niu quits; otherwise Sparkle's window offers it.
+
+### Versions: only a new version is offered
+
+- Sparkle compares the appcast item's `sparkle:version` with the running copy's `CFBundleVersion`
+  (`SUStandardVersionComparator`: numbers part by part, so 1.10 is newer than 1.9) and offers the item only when it
+  is newer.
+- `CFBundleVersion` is therefore the version (`VERSION` in `build-app.sh`, also `CFBundleShortVersionString`), never
+  the build number. The build number (`BUILD`, the workflow's run number) is `NiuBuildNumber`, shown in About as
+  "Version 0.2 (57)". `build-app.sh` accepts only `1.2` or `1.2.3` as `VERSION`, and `tools/make-appcast.py` refuses
+  a zip whose `CFBundleVersion` is not that version.
+- A push to main that keeps the version rebuilds the same release (`v<version>`): its zip is replaced and so is its
+  appcast, whose `sparkle:version` is still the version already installed. Not newer, not offered. Changing `VERSION`
+  makes a new release, which becomes the latest, and its appcast is what every copy reads next.
+- The same release's zip is replaced in place (`gh release upload --clobber`, then `appcast.xml`, uploaded last).
+  For the few seconds between the two uploads the old appcast describes the new zip: a copy of an older version that
+  downloads it then finds the signature does not match, refuses it ("improperly signed") and gets it on a later
+  check. A copy of the same version never downloads anything. No combination installs a file the key did not sign.
+- Self-tests: `UpdatePolicy.isOffered` (same version with a higher build not offered, 0.3 over 0.2, 1.10 over 1.9,
+  older not offered) and the bundle's Info.plist (`--selftest`, "updates:" lines); `tools/test-appcast.py` (in
+  `make test`) runs the appcast script on sample zips.
+
+### Signing the update
+
+- EdDSA (ed25519). The public key is one line in `Resources/sparkle-public-key.txt` (the base64 of 32 bytes), written
+  by `build-app.sh` as `SUPublicEDKey`. The private key is the repository secret `SPARKLE_PRIVATE_KEY`.
+- While the file holds the placeholder (or anything that is not a key) the copy is built with updates off: the updater
+  is not started, Niu › Check for Updates… is disabled and says why (also in Settings), and the build says so. The
+  release workflow sets `UPDATES_RELEASE=1` when the secret exists and this is a push to main; then `build-app.sh`
+  fails while the placeholder is there.
+- Making the pair (no Keychain; Sparkle's own `generate_keys` keeps the key in the login Keychain):
+
+  ```bash
+  swift tools/update-key.swift new ~/niu-update-key.txt   # a new file, mode 0600; prints the public key
+  ```
+
+  Put the printed line in `Resources/sparkle-public-key.txt`, and the file's single line (the base64 of the 32-byte
+  seed, the format Sparkle's `sign_update --ed-key-file` reads) in the `SPARKLE_PRIVATE_KEY` secret. Keep the file
+  somewhere safe: a lost key means copies already installed can never accept another update.
+- The workflow signs the zip with Sparkle's `sign_update` (from the SwiftPM artifact the build resolved), the key on
+  standard input only, and checks the signature against the public key inside the zip's app before publishing
+  (`tools/update-key.swift verify`). Without the secret (forks, pull requests, a repository without it) the app is
+  built and published as before, with no appcast, and an `appcast.xml` an earlier run left on that release is removed.
+- In the app: `SUVerifyUpdateBeforeExtraction` makes Sparkle check the EdDSA signature of the zip before unzipping
+  it. A zip changed after signing, or signed with another key, is refused (end-to-end test below). Niu is signed ad
+  hoc, so Sparkle cannot compare a Developer ID; from its source (`SUUpdateValidator.m`), a valid EdDSA signature is
+  required and the new app's own code signature must be valid.
+- The Sparkle framework is copied by `build-app.sh` from the SwiftPM artifact into `Contents/Frameworks` with
+  `ditto` (symlinks kept), without its XPC services (only sandboxed apps need them, per Sparkle's documentation),
+  and signed ad hoc from the inside out as that documentation shows (`Autoupdate`, `Updater.app`, the framework,
+  then the app; `codesign --verify --deep --strict` must pass). The rpath `@executable_path/../Frameworks` comes from
+  `Package.swift`. Sparkle's English, Spanish and Catalan texts ship with it (`CFBundleLocalizations` lists all three).
+
+### Never in tests
+
+`UpdatePolicy.off` keeps the updater from being created (no Sparkle object, no network) with `--selftest`,
+`--screenshot`, `--ui-demo`, `--perf-probe`, `--ssh-tunnel-check` or `--profile`, and without a key or a feed. The
+self-test checks this and that its own run started nothing.
+
+### Testing an update end to end
+
+Only a build made for it can point anywhere else: `UPDATE_TEST=1` with `UPDATE_FEED_URL`, `UPDATE_PUBLIC_KEY_FILE`
+and `UPDATE_BUNDLE_ID` builds a copy whose Info.plist carries that feed, that key and that bundle id, plus
+`NiuUpdateTest`; such a copy runs its updater with a throwaway `--profile` and never relaunches itself (Sparkle's
+relaunch would drop the arguments and open the real data). `UPDATES_RELEASE=1` refuses these variables. There is no
+argument, environment variable or setting that changes the key, and changing the feed alone gets nothing past the
+signature. (Sparkle itself also reads `SUFeedURL` from the app's defaults; anyone who can write those can also replace
+the app.)
+
+What was run (December 2026, macOS 27.2, on 127.0.0.1 with throwaway keys; the script is not kept here): copies
+0.2 (build 101), 0.3 (build 102) and 0.2 (build 103), appcasts written by `tools/make-appcast.py`, copy 0.2 started
+with `-SUEnableAutomaticChecks YES -SUAutomaticallyUpdate YES`. Seen: the 0.2/103 feed → "no update"; a 0.3 zip with
+one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip signed with another key → refused
+(4005); the real 0.3 → downloaded, "installed on quit"; after quitting, the copy in place was 0.3 (build 102), passed
+`codesign --verify --deep --strict`, and started again reporting 0.3.
+
+### What a person sees (ad-hoc signed, not notarised)
+
+- First install: the downloaded app is quarantined, and Gatekeeper blocks it until "Open Anyway" (or
+  `xattr -dr com.apple.quarantine`), as before.
+- An update: Sparkle downloads the zip itself and removes the quarantine attribute from the new app before moving it
+  into place (`SUPlainInstaller.m`, `releaseItemFromQuarantineAtRootURL`), so the updated app opens without that
+  prompt. Seen in the test: the installed copy had no quarantine attribute (the copy it replaced had none either, so
+  the test does not show the removal). Not tried: opening the updated copy from Finder on a Mac where the first copy
+  was approved with "Open Anyway".
+- Run from where it was downloaded (macOS moves a quarantined app it opens to a random read-only place: translocation)
+  or from the disk image, Niu cannot update: Sparkle says it "can't be updated if it's running from the location it was
+  downloaded to" and asks to move it to Applications (`SPUBasicUpdateDriver.m`). Read in the source, not tried.
+- Updating needs write access to the folder holding Niu; in /Applications an administrator's account normally has it.
+  When the account does not, Sparkle asks for an administrator's password (it submits its installer to the system
+  launchd domain with an authorization; `SUInstallerLauncher.m`). Read in the source, not tried.
+
 ## Security notes and known limits
 
 - PostgreSQL literals: a value with a backslash is written as `E'…'` with the backslashes doubled, so it reads the same
@@ -2390,3 +2504,13 @@ structure, the sidebar and the completion catalog.
     what it is.
   - The app is signed ad hoc, not with a Developer ID, and not notarized: macOS can't tell a rebuilt or modified copy
     from the original, and the key and connections are open to any binary run as this user.
+  - Updates are trusted by their EdDSA signature alone (there is no Developer ID to compare): whoever holds the
+    `SPARKLE_PRIVATE_KEY` secret can publish a version every copy with automatic updates installs ("Updates").
+
+## Identifier
+
+The bundle identifier is `xjrcode.niu` (it was `local.niu.app` before the first signed release). The app's files do not depend on it: they are in `Application Support/Niu`. The saved preferences do, so on the first ordinary launch under the new identifier `DefaultsMigration` copies the old ones over once (keys already set win; the old ones are left in place; never in a run with a `--flag`). The interface language chosen in Settings is read by the system before the app starts, so it applies from the second launch.
+
+## Signing and notarization
+
+`build-app.sh` signs ad hoc by default. With `SIGN_IDENTITY="Developer ID Application: …"` (an identity in the keychain) the app and the embedded Sparkle code are signed with it, with the hardened runtime and a secure timestamp. With `NOTARY_PROFILE=<name>` as well (a profile saved with `xcrun notarytool store-credentials <name>`), the app is sent to the notary service, the ticket is stapled and `spctl` must accept it. `make test` rebuilds and re-signs the app it is given, so pass the same `SIGN_IDENTITY` to test a signed build. The app needs no entitlements under the hardened runtime.
