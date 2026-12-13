@@ -24,6 +24,46 @@ struct FontSetting: Equatable, Sendable {
     var size = CodeFont.defaultSize
     /// Tables and fields only (off by default): a proportional font's digits made fixed-width (`CodeFont.tabularDigits`).
     var tabularDigits = false
+    /// Tables and fields only: how numbers sit in grid cells (`NumberAlignment`, left by default). Not part of the
+    /// font itself: Use Default Font leaves it as it is (`fontOnly`).
+    var numberAlignment = NumberAlignment.left
+
+    /// The setting without the number alignment: what Use Default Font compares and sets back.
+    var fontOnly: FontSetting {
+        var s = self
+        s.numberAlignment = .left
+        return s
+    }
+}
+
+/// How numbers are aligned in the cells of grids (Settings › Appearance › Tables and fields › Number alignment): table
+/// data, query results, the MongoDB Table view and its drilled levels, Redis list indexes and sorted-set scores. Left
+/// is the default: every grid drew its values left-aligned before the setting existed. What is a number is what the
+/// grid's owner already knows: a SQL column whose type `SQLTypeClass` reads as a number (boolean columns excepted), a
+/// MongoDB value of a numeric BSON type (`GridCellKind.number`, the kind the grid colours as a number).
+enum NumberAlignment: String, CaseIterable, Sendable {
+    case left, center, right
+
+    /// The stored value read back; anything else (a file from before the setting, a value it does not know) is left.
+    init(setting: String) { self = NumberAlignment(rawValue: setting) ?? .left }
+
+    var text: NSTextAlignment {
+        switch self {
+        case .left: return .left
+        case .center: return .center
+        case .right: return .right
+        }
+    }
+
+    /// The control's labels, in the app's language. The keys say "(alignment)": "Left" and "Right" alone may mean
+    /// other things elsewhere.
+    var title: String {
+        switch self {
+        case .left: return L("Left (alignment)")
+        case .center: return L("Centre (alignment)")
+        case .right: return L("Right (alignment)")
+        }
+    }
 }
 
 /// A face of a system font, as `FontSetting.face` names it: "medium", "bold-italic"…; "" is regular. Its fonts are
@@ -131,7 +171,8 @@ enum CodeFont {
         let known = isSystem(f) || NSFontManager.shared.availableFontFamilies.contains(f)
         let family = known ? f : ""
         let face = known && hasFace(s.face, family: family) ? s.face : ""
-        return FontSetting(family: family, face: face, size: sizeRange.contains(s.size) ? s.size : defaultSize, tabularDigits: s.tabularDigits)
+        return FontSetting(family: family, face: face, size: sizeRange.contains(s.size) ? s.size : defaultSize, tabularDigits: s.tabularDigits,
+                           numberAlignment: s.numberAlignment)
     }
 
     /// Whether `face` is one of `family`'s faces ("" always is).
@@ -145,7 +186,11 @@ enum CodeFont {
     @MainActor static func apply(table: FontSetting, code: FontSetting) {
         let t = Resolved(normalized(table)), c = Resolved(normalized(code))
         current.set([.table: t, .code: c])
-        let rev = { (s: FontSetting) in "\(s.family)|\(s.face)|\(s.size)" + (s.tabularDigits ? "|tnum" : "") }
+        // The number alignment is in the tables' revision too: open grids are made again with it (left adds nothing,
+        // so revisions from before it read the same).
+        let rev = { (s: FontSetting) in
+            "\(s.family)|\(s.face)|\(s.size)" + (s.tabularDigits ? "|tnum" : "") + (s.numberAlignment == .left ? "" : "|numbers-\(s.numberAlignment.rawValue)")
+        }
         if model.tableRevision != rev(t.setting) { model.tableRevision = rev(t.setting) }
         if model.codeRevision != rev(c.setting) { model.codeRevision = rev(c.setting) }
     }
@@ -184,6 +229,9 @@ enum CodeFont {
 
     /// The font of grid cells (the table font, half a point less).
     static var grid: NSFont { resolved(.table).grid }
+
+    /// How grid cells align numbers (Tables and fields' number alignment, applied with the fonts).
+    static var numberAlignment: NumberAlignment { resolved(.table).setting.numberAlignment }
 
     /// `s` at `size`, `weight` (regular, or semibold for keywords and keys). The regular face ("") is the font as it
     /// was before faces: `font(family:size:weight:)`. A face the family does not have falls back to it.
@@ -331,10 +379,14 @@ enum GridMetrics {
     static var headerFont: NSFont { .boldSystemFont(ofSize: NSFont.smallSystemFontSize) }
 
     /// A column's title as the header draws it: bold, the header's text colour (dynamic, so it follows the
-    /// appearance), cut at the end when the column is narrower.
-    static func headerTitle(_ name: String) -> NSAttributedString {
+    /// appearance), cut at the end when the column is narrower; a number column's title aligned as its numbers.
+    static func headerTitle(_ name: String, alignment: NSTextAlignment = .natural) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
+        p.alignment = alignment
+        // The header cell keeps about 3 pt before a title at its left edge but only 1.5 at its right: a right-aligned
+        // title is held 2 pt further in, so it sits as far from its column's edge as a left-aligned one does.
+        if alignment == .right { p.tailIndent = -2 }
         return NSAttributedString(string: name, attributes: [.font: headerFont, .foregroundColor: NSColor.headerTextColor, .paragraphStyle: p])
     }
 

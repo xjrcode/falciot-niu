@@ -33,6 +33,11 @@ struct GridData {
     var boolColumns: Set<Int> = []
     /// Columns whose cells have a value list (enums, booleans): a small chevron at the cell's right opens it.
     var choiceColumns: Set<Int> = []
+    /// Number columns: their cells (NULL included) and their title are aligned as Settings › Appearance says
+    /// (`NumberAlignment`; boolean columns never are). SQL: the columns whose type is a number
+    /// (`numberColumns(_:dialect:)`); MongoDB: those whose values are all numbers (`numberColumns(kinds:)`), and any
+    /// other number cell (`GridCellKind.number`) is aligned on its own.
+    var numberColumns: Set<Int> = []
     /// Applied once when this version is shown: scroll position and selection to come back to (a drilled MongoDB
     /// level going back up).
     var restore: GridViewState?
@@ -40,6 +45,34 @@ struct GridData {
     var rowNumberOffset = 0
     /// Applied once: a cell to select and scroll to (column nil: the row).
     var reveal: GridReveal?
+}
+
+extension GridData {
+    /// The columns whose type `SQLTypeClass` reads as a number (integer, decimal, float), as the filters, imports and
+    /// exports read them. A column without a type (a SQLite expression) is not one.
+    static func numberColumns(_ columns: [ColumnInfo], dialect: SQLDialect) -> Set<Int> {
+        Set(columns.indices.filter { SQLTypeClass.of(columns[$0].typeName, dialect: dialect).isNumber })
+    }
+
+    /// MongoDB grids: the columns with at least one number and nothing but numbers besides missing fields and nulls,
+    /// by the kinds the grid colours its cells with.
+    static func numberColumns(kinds: [[GridCellKind]]) -> Set<Int> {
+        let width = kinds.map(\.count).max() ?? 0
+        var out = Set<Int>()
+        for c in 0..<width {
+            var number = false, other = false
+            for row in kinds where c < row.count {
+                switch row[c] {
+                case .number: number = true
+                case .missing, .null: break
+                default: other = true
+                }
+                if other { break }
+            }
+            if number && !other { out.insert(c) }
+        }
+        return out
+    }
 }
 
 struct GridReveal: Equatable {
@@ -306,6 +339,7 @@ struct DataGrid: NSViewRepresentable {
             } else {
                 c.data = data
             }
+            c.alignHeaders()
             // A grid made again (or showing another result) goes back to where it was left, once it has rows.
             c.applyMemory()
             if let r = data.reveal, r.id != c.revealed {
@@ -368,6 +402,11 @@ struct DataGrid: NSViewRepresentable {
 
         /// The code font (Settings › Appearance), fixed for the grid's life: a change rebuilds the grid.
         private let font = CodeFont.grid
+        /// How number cells are aligned (Settings › Appearance › Tables and fields), fixed for the grid's life like the
+        /// font: a change rebuilds the grid.
+        let numberAlignment = CodeFont.numberAlignment.text
+        /// The alignment each column's title was last given (`alignHeaders`), by column identifier.
+        private var headerAlignments: [String: NSTextAlignment] = [:]
         private let rowNumFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
 
         func rebuildColumns() {
@@ -382,6 +421,7 @@ struct DataGrid: NSViewRepresentable {
                 table.addTableColumn(rn)
             }
             sortStale = true
+            headerAlignments = [:]
             sizingColumns = true
             defer { sizingColumns = false }
             for (i, info) in parent.data.columns.enumerated() {
@@ -573,6 +613,7 @@ struct DataGrid: NSViewRepresentable {
                 c.text = Self.oneLine(value ?? "")
                 c.font = kind == .null ? italic : font
                 c.color = Self.color(kind)
+                if kind == .number || data.numberColumns.contains(ci) { c.alignment = numberAlignment }
                 // Staged MongoDB edits: the same marks as a table's unsaved rows and cells.
                 c.fill = data.deleted.contains(row) ? ValueColors.deletedFill
                     : data.edited[row]?.contains(ci) == true ? ValueColors.pendingFill : nil
@@ -592,6 +633,7 @@ struct DataGrid: NSViewRepresentable {
             case .text(let v):
                 c.text = data.boolColumns.contains(ci) ? (BoolColumn.display(v) ?? v) : Self.oneLine(v)
             }
+            if isNumberColumn(ci) { c.alignment = numberAlignment }
             // A value cut for display (over 300 characters) is edited in the Row panel: editing the cut text in place
             // would save it cut.
             c.editable = parent.editable && !data.deleted.contains(row) && !Self.isCut(value)
@@ -608,6 +650,26 @@ struct DataGrid: NSViewRepresentable {
                 : data.inserted.contains(row) ? ValueColors.insertedFill
                 : data.edited[row]?.contains(ci) == true ? ValueColors.pendingFill : nil
             return c
+        }
+
+        /// Whether data column `i` is a number column (`GridData.numberColumns`; a boolean column never is).
+        func isNumberColumn(_ i: Int) -> Bool { data.numberColumns.contains(i) && !data.boolColumns.contains(i) }
+
+        /// A number column's title is aligned as its numbers; the others keep the header's natural alignment. Done when
+        /// the data changes (a column can become one: its type read after the rows, another page of documents).
+        func alignHeaders() {
+            guard let table else { return }
+            var changed = false
+            for col in table.tableColumns where col.identifier.rawValue != "#" {
+                guard let i = Int(col.identifier.rawValue.dropFirst()), i < data.columns.count else { continue }
+                let a: NSTextAlignment = isNumberColumn(i) ? numberAlignment : .natural
+                guard headerAlignments[col.identifier.rawValue] != a else { continue }
+                headerAlignments[col.identifier.rawValue] = a
+                col.headerCell.alignment = a
+                col.headerCell.attributedStringValue = GridMetrics.headerTitle(data.columns[i].name, alignment: a)
+                changed = true
+            }
+            if changed { table.headerView?.needsDisplay = true }
         }
 
         // MARK: rows and live cells

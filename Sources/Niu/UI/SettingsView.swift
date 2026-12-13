@@ -416,6 +416,12 @@ struct FontSettingCard: View {
                         .toggleStyle(.switch)
                         .disabled(mono)
                 }
+                SettingRow(title: L("Number alignment"),
+                           detail: L("Where numbers sit in cells and column titles: tables, query results, the MongoDB Table view and Redis lists. A number is a value of a numeric column type, or a numeric value in MongoDB.")) {
+                    SegmentedPicker(selection: Binding(get: { setting.numberAlignment }, set: { v in set { $0.numberAlignment = v } }),
+                                    options: NumberAlignment.allCases.map { ($0, $0.title) })
+                    .fixedSize()
+                }
             }
             preview
                 .padding(.vertical, 10)
@@ -424,8 +430,9 @@ struct FontSettingCard: View {
             // the card's edge.
             HStack {
                 Spacer()
-                Button(L("Use Default Font")) { set { $0 = defaults } }
-                    .disabled(setting == defaults)
+                // The font only: the number alignment is not part of it and stays as chosen.
+                Button(L("Use Default Font")) { set { let a = $0.numberAlignment; $0 = defaults; $0.numberAlignment = a } }
+                    .disabled(setting.fontOnly == defaults.fontOnly)
                     .help(String(format: L("Sets the font, style and size of %@ back to %@."),
                                  role == .table ? L("Tables and fields") : L("Code"), Self.describe(defaults)))
             }
@@ -440,15 +447,16 @@ struct FontSettingCard: View {
     }
 
     /// Samples in the setting itself (not the applied fonts), so they change with the controls at once: for the
-    /// tables two rows of a grid with the total right-aligned (where fixed-width digits show) and a NULL in italics,
-    /// at the grid's size; for code a statement and a document.
+    /// tables two rows of a grid whose number columns (the id and the total) are aligned as the number alignment says,
+    /// and a NULL in italics, at the grid's size; for code a statement and a document.
     @ViewBuilder private var preview: some View {
         Group {
             if role == .table {
+                let numbers = Self.horizontal(setting.numberAlignment)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                     GridRow {
-                        Text(verbatim: "1042"); Text(verbatim: "Ana Ferrer"); Text(verbatim: "2024-05-17")
-                        Text(verbatim: "149.90").gridColumnAlignment(.trailing)
+                        Text(verbatim: "1042").gridColumnAlignment(numbers); Text(verbatim: "Ana Ferrer"); Text(verbatim: "2024-05-17")
+                        Text(verbatim: "149.90").gridColumnAlignment(numbers)
                     }
                     GridRow {
                         Text(verbatim: "1043"); Text(verbatim: "Pau Vidal")
@@ -473,6 +481,15 @@ struct FontSettingCard: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator.opacity(0.6)))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(L("Preview"))
+    }
+
+    /// The preview's column alignment for a number alignment.
+    static func horizontal(_ a: NumberAlignment) -> HorizontalAlignment {
+        switch a {
+        case .left: return .leading
+        case .center: return .center
+        case .right: return .trailing
+        }
     }
 
     private func font(_ delta: CGFloat, italic: Bool = false) -> Font {

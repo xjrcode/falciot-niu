@@ -16,3 +16,8 @@
 "Black (font weight)" = "Black";
 "Italic (font style)" = "Italic";
 "%@ Italic (font style)" = "%@ Italic";
+
+/* Number alignment (Settings › Appearance › Tables and fields): "Left" and "Right" alone may mean other things. */
+"Left (alignment)" = "Left";
+"Centre (alignment)" = "Centre";
+"Right (alignment)" = "Right";

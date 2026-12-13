@@ -293,7 +293,8 @@ struct QueryTabView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    DataGrid(data: GridData(columns: r.columns, rows: r.rows, version: model.gridVersion * 1000 + model.selectedResult),
+                    DataGrid(data: GridData(columns: r.columns, rows: r.rows, version: model.gridVersion * 1000 + model.selectedResult,
+                                            numberColumns: GridData.numberColumns(r.columns, dialect: model.driver.dialect)),
                              callbacks: GridCallbacks(tailMenu: {
                                  [GridMenuItem(title: L("Export Rows…")) {
                                      model.exportSheet = TableExportModel(query: model, result: min(model.selectedResult, model.results.count - 1))

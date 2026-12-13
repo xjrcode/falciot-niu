@@ -1588,6 +1588,11 @@
 "Fixed-width digits" = "Xifres d'amplada fixa";
 "Numbers line up in columns: every digit as wide as the others. Letters keep their widths." = "Els números s'alineen en columnes: totes les xifres tenen la mateixa amplada. Les lletres mantenen la seva.";
 "Numbers line up in columns. This font's digits are fixed-width already." = "Els números s'alineen en columnes. Les xifres d'aquesta font ja tenen amplada fixa.";
+"Number alignment" = "Alineació dels números";
+"Where numbers sit in cells and column titles: tables, query results, the MongoDB Table view and Redis lists. A number is a value of a numeric column type, or a numeric value in MongoDB." = "On se situen els números a les cel·les i els títols de columna: taules, resultats de consultes, la vista Taula de MongoDB i les llistes de Redis. Un número és un valor d'una columna de tipus numèric, o un valor numèric a MongoDB.";
+"Left (alignment)" = "Esquerra";
+"Centre (alignment)" = "Centre";
+"Right (alignment)" = "Dreta";
 "Preview" = "Previsualització";
 "Search fonts" = "Cerca fonts";
 "Show Next Tab" = "Mostra la pestanya següent";

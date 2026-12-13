@@ -863,6 +863,7 @@ final class MongoCollectionModel: PendingSource {
         var g = GridData(columns: drillTable.columns.map { ColumnInfo(name: $0, typeName: "") },
                          rows: drillOrder.map { drillTable.rows[$0] }, version: nextGridVersion())
         g.kinds = drillOrder.map { drillTable.kinds[$0] }
+        g.numberColumns = GridData.numberColumns(kinds: g.kinds)
         if let i = document(l)?.index {
             for (r, o) in drillOrder.enumerated() {
                 if marks.deleted.contains(i) { g.deleted.insert(r); continue }

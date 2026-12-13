@@ -8,12 +8,16 @@ import AppKit
 ///   Settings window and the menu's windows, each with `screencapture -l`, drawn where they sit on screen.
 /// - `grid-numbers`: a query whose amounts mix narrow and wide digits, in the default Tables and fields font, for
 ///   numbers right-aligned digit under digit.
+/// - `grid-number-alignment`: the demo's `orders` table (integer and real columns, text beside them) opened with the
+///   numbers left-aligned, then NIU_NUMBER_ALIGNMENT (right, center or left) set as Settings sets it, while the tab is
+///   open: the picture shows the tab drawn again with it, without reopening it.
 /// The Settings page is scrolled as `settings-fonts` does (NIU_SETTINGS_SCROLL points, else to its end).
 extension ScreenshotRunner {
-    static let fontViews: Set<String> = ["settings-font-family", "settings-font-face", "grid-numbers"]
+    static let fontViews: Set<String> = ["settings-font-family", "settings-font-face", "grid-numbers", "grid-number-alignment"]
 
     /// NIU_FONT_FAMILY=<family> (and NIU_FONT_FACE) set the Tables and fields font; NIU_FONT_TABULAR=1 turns its
-    /// fixed-width digits on. For these scenes and `settings-fonts`.
+    /// fixed-width digits on; NIU_NUMBER_ALIGNMENT=right|center|left its number alignment (not in
+    /// `grid-number-alignment`, which sets it later). For these scenes and `settings-fonts`.
     static func applyFontEnvironment(app: AppDelegate) {
         let env = ProcessInfo.processInfo.environment
         if let family = env["NIU_FONT_FAMILY"] {
@@ -21,11 +25,33 @@ extension ScreenshotRunner {
             app.store.settings.tableFontFace = env["NIU_FONT_FACE"] ?? ""
         }
         if env["NIU_FONT_TABULAR"] == "1" { app.store.settings.tableFontTabularDigits = true }
+        if let a = env["NIU_NUMBER_ALIGNMENT"], ScreenshotRunner.currentView != "grid-number-alignment" { app.store.settings.tableNumberAlignment = a }
         CodeFont.apply(table: app.store.settings.tableFont, code: app.store.settings.codeFont)
     }
 
+    /// The scene being set up (`applyFontEnvironment` leaves the alignment to `grid-number-alignment`).
+    static var currentView = ""
+
     static func fontScene(app: AppDelegate, view: String, path: String) -> (target: @MainActor () -> NSWindow?, frames: Int) {
+        currentView = view
         applyFontEnvironment(app: app)
+        if view == "grid-number-alignment" {
+            let main = app.main
+            if let d = app.store.connections.first(where: { $0.kind == .sqlite }) { main.connect(d.id); main.sidebarSelection = .connection(d.id) }
+            var opened: Date?
+            after({ main.selectedWorkspace.map { $0.state == .ready && !$0.items.isEmpty } ?? false }) {
+                guard let ws = main.selectedWorkspace, let t = ws.items.first(where: { $0.name == "orders" }) else { print("screenshot: no orders table"); return }
+                ws.openTable(t)
+                opened = Date()
+            }
+            // As Settings does it: the settings change, the app applies them, the open tab is drawn again.
+            after({ opened.map { Date().timeIntervalSince($0) > 2 } ?? false }) {
+                let a = ProcessInfo.processInfo.environment["NIU_NUMBER_ALIGNMENT"] ?? "right"
+                app.store.settings.tableNumberAlignment = a
+                print("screenshot: number alignment set to \(a) with the tab open (applied: \(CodeFont.numberAlignment.rawValue) after the change is observed)")
+            }
+            return ({ app.window }, 480)
+        }
         if view == "grid-numbers" {
             let main = app.main
             if let d = app.store.connections.first(where: { $0.kind == .sqlite }) { main.connect(d.id); main.sidebarSelection = .connection(d.id) }

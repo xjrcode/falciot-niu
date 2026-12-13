@@ -101,16 +101,23 @@ struct AppSettings: Codable, Equatable {
     var tableFontFace = "medium"
     /// Tables and fields: a proportional font's digits fixed-width ("Fixed-width digits", off by default).
     var tableFontTabularDigits = false
+    /// Tables and fields: how numbers are aligned in grid cells, "left" (the default, as grids always drew them),
+    /// "center" or "right" (`NumberAlignment`; an unknown value reads as left).
+    var tableNumberAlignment = NumberAlignment.left.rawValue
 
     var codeFont: FontSetting {
         get { FontSetting(family: codeFontFamily, face: codeFontFace, size: codeFontSize) }
         set { codeFontFamily = newValue.family; codeFontFace = newValue.face; codeFontSize = newValue.size }
     }
     var tableFont: FontSetting {
-        get { FontSetting(family: tableFontFamily, face: tableFontFace, size: tableFontSize, tabularDigits: tableFontTabularDigits) }
+        get {
+            FontSetting(family: tableFontFamily, face: tableFontFace, size: tableFontSize, tabularDigits: tableFontTabularDigits,
+                        numberAlignment: NumberAlignment(setting: tableNumberAlignment))
+        }
         set {
             tableFontFamily = newValue.family; tableFontFace = newValue.face; tableFontSize = newValue.size
             tableFontTabularDigits = newValue.tabularDigits
+            tableNumberAlignment = newValue.numberAlignment.rawValue
         }
     }
     func font(_ role: FontRole) -> FontSetting { role == .table ? tableFont : codeFont }
@@ -178,6 +185,7 @@ struct AppSettings: Codable, Equatable {
         tableFontSize = value(.tableFontSize, tableDefault.size)
         tableFontFace = value(.tableFontFace, c.contains(.tableFontFamily) ? "" : tableDefault.face)
         tableFontTabularDigits = value(.tableFontTabularDigits, false)
+        tableNumberAlignment = value(.tableNumberAlignment, NumberAlignment.left.rawValue)
         tabLayout = value(.tabLayout, "horizontal")
         tabColumnWidth = value(.tabColumnWidth, 200.0)
         tabScope = value(.tabScope, "connection")

@@ -383,7 +383,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   both applied at once. Text built by the app, window contents and sheets change immediately; menus are rebuilt;
   what macOS draws itself (standard panels) follows the chosen language from the next launch.
   Tabs: Horizontal or Vertical (see Window). Two fonts for database text, each a card with Font, Style, Size (Tables
-  and fields also Fixed-width digits), a preview and Use Default Font; the app's own text (labels, headers, buttons,
+  and fields also Fixed-width digits and Number alignment), a preview and Use Default Font; the app's own text (labels, headers, buttons,
   the filter bar) keeps the system font. Defaults: Tables and fields the system font (SF Pro, stored as "@system") in
   its Medium face, 12 pt, fixed-width digits off; Code the system monospaced font (SF Mono, ""), regular, 12 pt. A
   stored value is used as it is ("" is SF Mono, chosen); only a missing key takes the default. Every save writes
@@ -407,21 +407,42 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   so 21 pt at the default size), the grid is half a point smaller, starting column widths are measured in it (narrow
   letters take less room), NULL and DEFAULT are its italic, keys its semibold, and the Row panel's summary and editor
   stay the same height. Its digits may be proportional (SF Pro's are) unless Fixed-width digits is on: numbers of
-  the same length then do not line up digit under digit (data columns are left-aligned; only the row numbers are
-  right-aligned, in a font with fixed-width digits of their own). Choosing another family keeps the closest weight
+  the same length then do not line up digit under digit (number columns are left-aligned unless Number alignment
+  says otherwise; the row numbers are always right-aligned, in a font with fixed-width digits of their own). Choosing another family keeps the closest weight
   and italic. Size: 9 to 24 pt (default 12).
   Fixed-width digits (Tables and fields, off by default, `tableFontTabularDigits`): a proportional font's digits
   are made fixed-width (OpenType `tnum` through the font descriptor's feature settings, `CodeFont.tabularDigits`),
   so numbers in a column line up digit under digit; letters keep their widths. Applied where the font is made
   (`CodeFont.font`), so the grid, the Row panel, keys, NULL's italic and other sizes all have it. On a monospaced
   family (SF Mono, or one listed as monospaced) the switch shows on and is disabled: its digits are fixed already.
+  Number alignment (Tables and fields, `tableNumberAlignment`: "left", the default, "center" or "right"; a missing or
+  unknown value reads as left): Left · Centre · Right (Esquerra · Centre · Dreta, Izquierda · Centro · Derecha), a
+  segmented control (`NumberAlignment`). Left is how every grid drew its values before the setting, so nothing moves
+  for anyone who never changes it. It aligns the number cells of every grid whose owner knows its numbers, and the
+  titles of number columns (other titles keep the header's natural alignment; a right-aligned title is held 2 pt in
+  from the column's edge, as far as a left-aligned one sits from its own, `GridMetrics.headerTitle`); everything
+  else stays left:
+  - SQL tables and query results (every SQL engine, BigQuery and CSV): a column whose type `SQLTypeClass` reads as a
+    number (integer, decimal, float: the classification the filters, imports and exports use; the grid itself had
+    none, it drew every SQL value left-aligned in the label colour). Boolean columns shown as TRUE / FALSE are not
+    numbers (MySQL `tinyint(1)` in a table tab). All the column's cells, NULL and DEFAULT included. A column without a
+    type is not one: a SQLite (or CSV) query's expression columns (`SUM(x)`, `1.5 AS y`) have no declared type, so
+    they stay left; PostgreSQL `money` is not a number there either.
+  - MongoDB's Table view, its drilled levels and the shell's table: a value of a numeric BSON type (int32, int64,
+    double, decimal128), the `GridCellKind.number` the grid colours as a number, cell by cell; a column whose values
+    are all numbers (missing fields and nulls aside) is a number column, its nulls and title aligned too.
+  - Redis: a list's indexes and a sorted set's scores.
+  The Structure grids, the CSV import preview, the MongoDB tree and the Row panel are not grids of values by type and
+  keep their alignment. Editing a cell in place keeps the cell's alignment (its field takes the cell's). Applied at once
+  like the fonts (open tabs are drawn again), saved per profile with them; Use Default Font leaves it as it is (it sets
+  the font back, not the alignment).
   Pickers: Style is an AppKit pop-up button (`FacePopUp`; a SwiftUI menu picker kept a narrower width of its own):
   the menu opens on the face in use, ticked, and a face the family lacks shows the regular one ticked. The Font list
   opens scrolled to the family in use, ticked and highlighted. Both controls are 300 pt wide (Catalan's name for SF
   Mono fits whole), start and end on the same lines and show their value in the system font. Use Default Font (its own row, 10 pt above and below like
-  every row, trailing-aligned with the controls above) is disabled while the card already holds its defaults; its
-  tooltip names them. The table preview is two grid rows with the total right-aligned and a NULL in italics, at the
-  grid's size. Each font applies at once: open tabs are drawn again (their data, selection, place and edits
+  every row, trailing-aligned with the controls above) is disabled while the card already holds its default font
+  (the number alignment is not part of it); its tooltip names them. The table preview is two grid rows whose number
+  columns (an id and a total) are aligned as Number alignment says, and a NULL in italics, at the grid's size. Each font applies at once: open tabs are drawn again (their data, selection, place and edits
   stay). Both are made once when applied (`CodeFont.apply(table:code:)`), not in view bodies. A family no longer
   installed falls back to the system font, a face the family lacks to its regular face. Settings files from before
   the two fonts have only the code keys: when the code font there is not the Code default, the tables' font takes
