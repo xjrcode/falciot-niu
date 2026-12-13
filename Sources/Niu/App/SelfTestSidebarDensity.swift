@@ -7,7 +7,11 @@ import SwiftUI
 /// - the rows: a list of 120 rows like the sidebar's (an icon and a name) in an off-screen window, at each density
 ///   the way the sidebar draws it; the table row height of each, and how many rows fit in 1400 pt. Comfortable is the
 ///   system's sidebar row (its height follows System Settings, so it is printed, not fixed), Cosy the small sidebar row,
-///   Compact 20–22 pt; each shorter than the one before.
+///   Compact 20–22 pt; each shorter than the one before;
+/// - the rows' icon slot: at each density, rows of every kind of icon (a connection's badge, a folder, a database's
+///   cylinder, a table, Roles' wider symbol, a spinner), with and without a chevron, drawn by the rows' own label style
+///   in the sidebar list: every icon centred on the same x and every text starting on the same x, `iconGap` after the
+///   slot.
 enum SelfTestSidebarDensity {
     @MainActor
     static func run(_ check: (Bool, String) -> Void) {
@@ -38,6 +42,7 @@ enum SelfTestSidebarDensity {
         check(AppSettings().sidebarGroupObjects && old?.sidebarGroupObjects == true && gBack?.sidebarGroupObjects == false,
               "sidebar: Group objects by type is on by default and in an older settings file, and saved off is read back off")
         objectKinds(check)
+        for d in SidebarDensity.allCases { iconSlots(d, check) }
 
         var heights: [SidebarDensity: CGFloat] = [:]
         var fits: [SidebarDensity: Int] = [:]
@@ -55,6 +60,59 @@ enum SelfTestSidebarDensity {
               && SidebarDensity.cosy.fontSize(systemRowSize: .medium) == 13 && SidebarDensity.cosy.fontSize(systemRowSize: .large) == 15
               && SidebarDensity.compact.fontSize(systemRowSize: .medium) == 13,
               "sidebar density: Cosy's text is Comfortable's size (13 pt at the system's Medium sidebar size), only its rows are shorter; Compact's 13 pt")
+    }
+
+    /// Where each probe row's icon centre and text start are drawn, by row.
+    @MainActor private final class SlotProbe {
+        var icon: [Int: CGFloat] = [:]
+        var text: [Int: CGFloat] = [:]
+    }
+
+    /// The icon slot at density `d` (see the type's comment): one level, six kinds of icon, half the rows with a chevron.
+    @MainActor
+    static func iconSlots(_ d: SidebarDensity, _ check: (Bool, String) -> Void) {
+        let probe = SlotProbe()
+        let icons: [(String, AnyView)] = [
+            ("badge", AnyView(KindBadge(kind: .postgres, size: d.kindBadge))),
+            ("folder", AnyView(Image(systemName: "folder").foregroundStyle(d.secondaryIcon))),
+            ("cylinder", AnyView(Image(systemName: "cylinder").foregroundStyle(Color.paletteIcon))),
+            ("table", AnyView(Image.object(.table))),
+            ("roles", AnyView(Image(systemName: "person.2").foregroundStyle(Color.paletteIcon))),
+            ("spinner", AnyView(ProgressView().controlSize(.mini))),
+        ]
+        let rows = (0..<icons.count * 2).map { i in (i, icons[i / 2].1, i % 2 == 0) }
+        let list = List {
+            ForEach(rows, id: \.0) { row in
+                Label {
+                    Text(verbatim: "row \(row.0)")
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { probe.text[row.0] = $0 }
+                } icon: {
+                    row.1.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).midX }) { probe.icon[row.0] = $0 }
+                }
+                .sidebarIndent(level: 2)
+                .environment(\.sidebarDisclosure, row.2 ? SidebarDisclosureState(open: false, toggle: {}) : nil)
+                .sidebarDensityRow()
+            }
+        }
+        .sidebarDensity(d)
+        let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: list.frame(width: 300, height: 600))
+        w.contentView = host
+        w.orderBack(nil)
+        defer { w.orderOut(nil); w.close() }
+        let end = Date().addingTimeInterval(3)
+        while Date() < end && (probe.text.count < rows.count || probe.icon.count < rows.count) {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            host.layoutSubtreeIfNeeded()
+        }
+        let texts = rows.compactMap { probe.text[$0.0] }, centres = rows.compactMap { probe.icon[$0.0] }
+        let textSpread = (texts.max() ?? 0) - (texts.min() ?? 0), centreSpread = (centres.max() ?? 0) - (centres.min() ?? 0)
+        let gap = (texts.first ?? 0) - (centres.first ?? 0) - d.iconSlot / 2
+        let named = icons.indices.map { k in "\(icons[k].0) \(probe.text[k * 2].map { String(format: "%.1f", $0) } ?? "-")" }
+        print("INFO sidebar icon slot, \(d.rawValue): text starts \(named.joined(separator: ", ")); icon centres spread \(centreSpread) pt")
+        check(texts.count == rows.count && centres.count == rows.count && textSpread < 0.5 && centreSpread < 0.5 && abs(gap - d.iconGap) < 0.5,
+              "sidebar icon slot, \(d.rawValue): on one level every kind of icon (badge, folder, cylinder, table, Roles, spinner), with or without a chevron, is centred on the same x (spread \(centreSpread) pt) and its text starts on the same x (spread \(textSpread) pt), \(d.iconGap) pt after the \(d.iconSlot) pt slot (\(gap))")
     }
 
     /// The height most rows have, and how many rows fit in 1400 pt from the top.

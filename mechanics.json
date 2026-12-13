@@ -889,6 +889,24 @@
       "unit": "pt"
     },
     {
+      "name": "sidebar_icon_slot",
+      "group": "window",
+      "value": {"comfortable": 20, "cosy": 18, "compact": 16},
+      "unit": "pt, the connection badge plus 1 pt each side; every row's icon centred in it"
+    },
+    {
+      "name": "sidebar_icon_symbol_size",
+      "group": "window",
+      "value": {"comfortable": 17, "cosy": 15, "compact": 13},
+      "unit": "pt"
+    },
+    {
+      "name": "sidebar_icon_text_gap",
+      "group": "window",
+      "value": 6,
+      "unit": "pt, from the icon slot to the row's text, every row and density"
+    },
+    {
       "name": "sidebar_compact_row_leading",
       "group": "window",
       "value": 14,
