@@ -226,6 +226,12 @@
       "unit": "bytes"
     },
     {
+      "name": "mongo_collection_copy_read_batch",
+      "group": "mongo",
+      "value": 1000,
+      "unit": "documents"
+    },
+    {
       "name": "mongo_copy_all_confirm_above",
       "group": "mongo",
       "value": 1000,

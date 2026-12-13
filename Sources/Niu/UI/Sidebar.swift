@@ -853,6 +853,7 @@ private struct SidebarMenu: View {
             Button("Disconnect") { main.requestDisconnect(c.id) }
             Button("Reconnect") { main.reconnect(c.id) }
             Button("New Query Tab") { main.selectedConnection = c.id; main.workspaces[c.id]?.openQueryTab() }
+            PasteCollectionItem(main: main, target: c.id, database: nil)
             if BackupSupport.supported(c.kind) {
                 Divider()
                 Button("Back Up…") { main.openBackup(c.id, restore: false) }.disabled(main.backupBlocker(c.id, restore: false) != nil)
@@ -900,6 +901,7 @@ private struct ItemMenu: View {
         } else if local.hasPrefix("opendb:") {
             let db = String(local.dropFirst(7))
             Button("Open Database") { main.openItem(connectionID, key) }
+            PasteCollectionItem(main: main, target: connectionID, database: db)
             backupItems(db)
         } else if local.hasPrefix("table:"), let t = space.items.first(where: { "table:\($0.id)" == local }) {
             Button("Open") { main.openItem(connectionID, key) }
@@ -928,6 +930,15 @@ private struct ItemMenu: View {
             Button("Open in Shell") { model.openMongoShell("db.getCollection('\(t.name)').find({})", in: space) }
             Button("Copy Name") { copyToPasteboard(t.name) }
             Divider()
+            // Views and system collections have nothing of their own to copy: the items say why instead.
+            if let why = Self.copyRefusal(t) {
+                Button(String(format: L("Duplicate… (%@)"), why)) {}.disabled(true)
+                Button(String(format: L("Copy Collection (%@)"), why)) {}.disabled(true)
+            } else {
+                Button("Duplicate…") { main.openDuplicate(connectionID, database: space.name, collection: t.name) }
+                Button("Copy Collection") { main.copyCollection(connectionID, database: space.name, collection: t.name) }
+            }
+            Divider()
             Button("Export…") { model.transferCollection(t.name, export: true, in: space) }
             Button("Import…") { model.transferCollection(t.name, export: false, in: space) }
             Divider()
@@ -954,10 +965,20 @@ private struct ItemMenu: View {
         }
     }
 
+    /// Why a collection row offers no Duplicate… or Copy Collection (a short reason for the menu), nil when it does.
+    static func copyRefusal(_ t: TableRef) -> String? {
+        switch t.kind {
+        case .view: return L("views can't be copied")
+        case .system: return L("system collections can't be copied")
+        default: return nil
+        }
+    }
+
     /// A database section: work in it, back it up, close it.
     @ViewBuilder private func spaceItems(_ s: DatabaseSpace) -> some View {
         Button("New Query Tab") { model.openQueryTab(in: s) }
         Button("Reload") { model.refreshObjects(in: s) }
+        PasteCollectionItem(main: main, target: connectionID, database: s.name)
         backupItems(s.name)
         if model.hasSeveralDatabases {
             Divider()
@@ -985,6 +1006,28 @@ private struct ItemMenu: View {
     }
 
     private var connectionID: UUID { main.workspaces.first { $0.value === model }?.key ?? UUID() }
+}
+
+/// Paste Collection… on a MongoDB connection, database section or database row: greyed with the reason while nothing
+/// was copied or the copied collection's connection is not connected; absent for other engines.
+private struct PasteCollectionItem: View {
+    let main: MainModel
+    let target: UUID
+    /// nil: the connection's focused database.
+    let database: String?
+
+    var body: some View {
+        switch main.pasteState(target: target) {
+        case .hidden:
+            EmptyView()
+        case .disabled(let why):
+            Button(String(format: L("Paste Collection (%@)"), why)) {}.disabled(true)
+        case .enabled:
+            Button(String(format: L("Paste Collection “%@”…"), main.copiedCollection?.collection ?? "")) {
+                main.openPaste(target, database: database)
+            }
+        }
+    }
 }
 
 // MARK: - Header and footer

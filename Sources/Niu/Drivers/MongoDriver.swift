@@ -186,6 +186,10 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     }
     var forwardErrors: ForwardErrors?
     let tap = QueryTap()
+    /// Set on a driver that must only read (the source of a collection copy, `MongoCollectionCopy`): every command
+    /// that is not on `ReadOnlyRun.mongoCommands` (or an aggregate with `$out` / `$merge`) is refused before it is
+    /// sent. Set and read on the session queue only.
+    var refusesWrites = false
 
     init(config: ConnectionConfig, proxyPort: Int? = nil) {
         self.config = config
@@ -570,10 +574,14 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     /// Every command after the sign-in comes through here, and is logged (the handshake and the SCRAM exchange are not).
     func runCommand(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false) throws -> BSONDocument {
-        if ReadOnlyRun.active {
+        if ReadOnlyRun.active || refusesWrites {
             let name = cmd.elements.first?.key ?? ""
             let text = name == "aggregate" ? Self.logText(cmd) : ""
-            try ReadOnlyRun.check(mongo: name, pipelineWrites: text.contains("$out") || text.contains("$merge"))
+            let writes = text.contains("$out") || text.contains("$merge")
+            try ReadOnlyRun.check(mongo: name, pipelineWrites: writes)
+            if refusesWrites, let word = ReadOnlyRun.refusal(mongo: name, pipelineWrites: writes) {
+                throw DBError(String(format: L("Refused: %@ would write, and this connection is only read here."), word))
+            }
         }
         return try tap.record(Self.logText(cmd), database: db, summary: Self.summary) {
             if socket == nil { try connect() }
@@ -690,6 +698,13 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return try drain(r, db: db, coll: "$cmd.listCollections", limit: 0)
     }
 
+    /// One collection's or view's entry of listCollections (type, options, `info.uuid`), nil when there is none.
+    func collectionInfo(db: String, name: String) throws -> BSONDocument? {
+        let r = try runCommand(BSONDocument([("listCollections", .int32(1)),
+                                             ("filter", .document(BSONDocument([("name", .string(name))])))]), db: db)
+        return try drain(r, db: db, coll: "$cmd.listCollections", limit: 0).first
+    }
+
     func find(db: String, coll: String, filter: BSONDocument, projection: BSONDocument?, sort: BSONDocument?,
               skip: Int, limit: Int) throws -> [BSONDocument] {
         let cmd = Self.findCommand(coll: coll, filter: filter, projection: projection, sort: sort, skip: skip, limit: limit)
@@ -779,10 +794,11 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     /// The first batch of a find with no limit, and the cursor for the rest (nil when that was all).
     func openFind(db: String, coll: String, filter: BSONDocument, projection: BSONDocument?, sort: BSONDocument?,
-                  batchSize: Int) throws -> (docs: [BSONDocument], cursor: Cursor?) {
+                  hint: BSONDocument? = nil, batchSize: Int) throws -> (docs: [BSONDocument], cursor: Cursor?) {
         var cmd = BSONDocument([("find", .string(coll)), ("filter", .document(filter))])
         if let p = projection, !p.isEmpty { cmd["projection"] = .document(p) }
         if let s = sort, !s.isEmpty { cmd["sort"] = .document(s) }
+        if let h = hint, !h.isEmpty { cmd["hint"] = .document(h) }
         cmd["batchSize"] = .int32(Int32(batchSize))
         return try Self.batch(try runCommand(cmd, db: db), db: db, coll: coll)
     }

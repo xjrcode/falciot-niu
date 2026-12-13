@@ -1571,7 +1571,7 @@ structure, the sidebar and the completion catalog.
   that line (a line off on 45 M characters; 54 lines off in an off-screen test of 1.1 M characters, the same with the
   code before this change); the self-test prints it as INFO.
 - ⌘F opens the find bar (it finds in what is shown, not inside collapsed parts). ⌘C copies the selection with collapsed
-  parts written out in full. The context menu has Copy Document (of the line clicked), Copy Field Path, Edit
+  parts written out in full. The context menu has Copy Document (of the line clicked), Copy _id, Copy Field Path, Edit
   Document…, Edit Value… (the value on the line clicked; staged), Copy All, Paste Documents…, Collapse All, Expand All.
   Lines always wrap. Staging an edit keeps the folds and the scroll position.
 - The JSON editors (the Row panel's JSON fields, Bull job data) use the same colours, and colour the Extended JSON
@@ -1625,6 +1625,65 @@ structure, the sidebar and the completion catalog.
 - Inserts are unordered, in batches of up to 1000 documents or 8 MB of source text; a failing document does not stop
   the others. The result says "Inserted N of M documents" and lists the first 50 failures (document number and `_id`,
   or file line, with the server's message).
+
+- Copy _id (Copia l'_id; with several documents Copy N _ids, Copia els N _id) copies `_id`s one per line: an
+  ObjectId as its 24 hex digits, a string as it is, Int32 and Int64 as plain digits, anything else (Double, Decimal128,
+  dates, documents, a string with a line break) as one line of relaxed Extended JSON. Tree: the document of the row
+  clicked (the tree selects one row). JSON view: the documents the selection touches when the click is inside it,
+  else the document of the line clicked. Table view: the selected rows; inside a drilled level, the `_id` of the
+  document drilled into. Documents without `_id` are left out; with none, no item. Not in the shell's results table
+  (it has no row menu) nor on the array lines of the JSON view.
+
+### Duplicate and copy collections
+
+- Duplicate… (a collection's menu in the sidebar) copies a collection into a new one in the same database. Copy
+  Collection (same menu) remembers the collection (connection, database, name; in memory, for this run of the app) and
+  puts its name on the clipboard as plain text, so ⌘V elsewhere pastes the name. Paste Collection “name”… (a MongoDB
+  connection's menu, a database section's menu, a database row not open) copies it into a database of that
+  connection, the same or another one. Paste is greyed, with the reason, while nothing was copied or the copied
+  collection's connection is not connected, and absent on other engines. Views and `system.*` collections show the
+  two items greyed with the reason.
+- The sheet shows, before anything is written: From (connection with its tag, database, collection, about N
+  documents, size, indexes besides `_id`, capped or time-series) and To (connection with its tag, database: an
+  existing one or a new name, and the new name). Duplicate starts on the first free `name_copy`, `name_copy_2`…; Paste
+  on the source's name, with Use “name_copy” when it is taken. The name is checked as typed: not empty, no spaces at
+  the ends, no `$`, no null character, no leading dot, not `system.`, database and name together at most 255 bytes,
+  and not a name already in the target (collection or view). A new database name: no spaces or `/\. "$*<>:|?`, under
+  64 bytes, not admin, local or config. Copy the indexes is on by default.
+- A copy always makes a new collection: there is no replace, merge or drop option. The name is looked up again just
+  before, and `create` itself fails on a name in use, so a collection made meanwhile by someone else is not touched.
+- Into a connection tagged Production the sheet shows the red box and a tick (“I want to create … in … of …, tagged
+  Production.”), as restore and CSV import do; Paste stays off until it is ticked, and another database or name takes
+  the tick away. Nothing is refused for being Production. Niu has no per-connection read-only setting; a connection
+  file Niu can't save (written by a newer Niu) still connects as usual.
+- The source is only read. The copy opens its own session on each connection (through the window's SSH tunnel), and
+  the source's driver refuses, before sending, every command that is not on the read-only list (insert, update,
+  delete, create, drop, createIndexes, collMod, an aggregate with `$out` or `$merge`…): “Refused: … would write, and
+  this connection is only read here.” The window's tabs on both connections stay usable while it runs.
+- What is copied: every document as BSON, as read (every type, every `_id`, field order); the collection's validator,
+  validation level and action, collation, capped size and max, time-series options and `expireAfterSeconds`, and a
+  clustered index; with the option on, every index but `_id_` with its options (unique, partial, sparse, TTL, text,
+  2dsphere, hidden, collation…), made after the documents. Not copied (the report names the options left out):
+  storage engine settings, index option defaults, change stream pre- and post-images, users and roles, search and
+  vector search indexes, sharding. With a validator, documents are inserted with `bypassDocumentValidation` so ones
+  the validator would refuse (written before it, or under `moderate`) are copied too; that takes the
+  bypassDocumentValidation privilege on the target. It is not a snapshot: a document changed during the copy is copied as it is when read.
+- Views (no documents of their own), `system.*` collections and collections with Queryable Encryption
+  (`encryptedFields`) are refused with the reason, before anything is written. Capped collections are copied capped, in
+  natural (insertion) order; time-series collections as time-series (the server rebuilds its buckets); both, and
+  clustered collections, are read in natural order; others along the `_id` index (`hint: {_id: 1}`), so each document
+  is read once even while others change.
+- Running: one cursor on the source (`find`, then `getMore`, 1000 documents per batch; the server also ends a batch at
+  16 MB); while a batch is written the next one is read, so at most two batches are held. Ordered inserts of at most
+  1000 documents or 8 MB; a document the server refuses stops the copy. Progress: documents copied of the estimate,
+  bytes, the phase. The query logs of both connections get one entry each (“Niu copy: …”), not one per batch.
+- Cancel stops between batches and kills the source cursor; an error stops the same way. The report then says whether
+  the target collection was created and how many documents it holds, and offers Keep It or Drop name. Drop removes only
+  the collection this copy created: its UUID, read right after `create`, must still match, else nothing is dropped and
+  the report says why. Before the collection is created (a taken name, a view, a lost connection) nothing is written
+  and the report says so.
+- The report lists documents, size, indexes made (and any the server refused, by name and reason; the copy still
+  finishes), options copied and left out, time, and that the source was only read. Copy Report copies it.
 
 ### Export and import
 
