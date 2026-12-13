@@ -262,8 +262,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   the model. Looked at 0.6 s and 2 s after any change of what the connected connections hold (state, databases open,
   listings, queues, sections open), on the rows drawn only (the list is found through its own rows, not through what
   lies under it: the detail's content can reach under the sidebar). When seen: one line in the system log
-  (subsystem `local.niu.app`, category `sidebar`; ids and counts only, never a name, host or key; read it with
-  `log show --last 1d --predicate 'subsystem == "local.niu.app" AND category == "sidebar"'`). It only logs: the
+  (subsystem `xjrcode.niu`, category `sidebar`; ids and counts only, never a name, host or key; read it with
+  `log show --last 1d --predicate 'subsystem == "xjrcode.niu" AND category == "sidebar"'`). It only logs: the
   self-heal that closed and reopened a branch went with the system outline. Never seen in the tests (two
   connections to the same database, Redis and MongoDB; 94 saved connections, 43 queues, one connection over SSH
   connecting while the other's queues are still being read, a failed connect, the server dropping every connection).
@@ -2506,3 +2506,7 @@ one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip 
     from the original, and the key and connections are open to any binary run as this user.
   - Updates are trusted by their EdDSA signature alone (there is no Developer ID to compare): whoever holds the
     `SPARKLE_PRIVATE_KEY` secret can publish a version every copy with automatic updates installs ("Updates").
+
+## Identifier
+
+The bundle identifier is `xjrcode.niu` (it was `local.niu.app` before the first signed release). The app's files do not depend on it: they are in `Application Support/Niu`. The saved preferences do, so on the first ordinary launch under the new identifier `DefaultsMigration` copies the old ones over once (keys already set win; the old ones are left in place; never in a run with a `--flag`). The interface language chosen in Settings is read by the system before the app starts, so it applies from the second launch.

@@ -21,7 +21,7 @@ echo "$BUILD" | grep -Eq '^[0-9]+$' || { echo "build-app.sh: BUILD must be a num
 # overrides below.
 FEED_URL="https://github.com/xjrcode/falciot-niu/releases/latest/download/appcast.xml"
 KEY_FILE="Resources/sparkle-public-key.txt"
-BUNDLE_ID="local.niu.app"
+BUNDLE_ID="xjrcode.niu"
 UPDATE_TEST_PLIST=""
 # For the end-to-end update test only: UPDATE_TEST=1 with UPDATE_FEED_URL, UPDATE_PUBLIC_KEY_FILE and UPDATE_BUNDLE_ID.
 # Such a copy says so in its Info.plist (NiuUpdateTest), runs its updater with --profile and never relaunches itself.
