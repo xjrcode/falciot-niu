@@ -1,7 +1,8 @@
 # Builds Niu.app on every push and pull request. A push to main also publishes it as the release of the version
 # written in build-app.sh, with a disk image and a zip to download and, when the update key is set up, the appcast
 # that the app's updater reads (MECHANICS.md, "Updates").
-# The app is not signed with a Developer ID nor notarised: it carries an ad-hoc signature only.
+# With the signing secrets set (see "Code signing" below) the app and the disk image are signed with a Developer ID
+# and notarised; without them the app carries an ad-hoc signature only, as in a fork or a pull request.
 name: Build
 
 on:
@@ -21,7 +22,7 @@ jobs:
   build:
     # macOS 26 and its Xcode are needed: the app links against the macOS 26 SDK and actool compiles the .icon file.
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write   # to publish the release and move its tag
     env:
@@ -51,7 +52,52 @@ jobs:
             echo "No update key for this run (no SPARKLE_PRIVATE_KEY secret, or not a push to main): no appcast."
           fi
 
+      - name: Code signing
+        # Only on a push to main in a repository that has the secrets. DEVELOPER_ID_P12 is the base64 of a .p12 with
+        # a "Developer ID Application" certificate and its key (DEVELOPER_ID_P12_PASSWORD, if it has one). It goes
+        # into a keychain made for this run and deleted at the end. With NOTARY_APPLE_ID, NOTARY_PASSWORD (an
+        # app-specific password) and NOTARY_TEAM_ID as well, the app and the disk image are notarised and stapled.
+        # No secret is printed.
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: |
+          if [ -z "$DEVELOPER_ID_P12" ] || [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "No signing certificate for this run: ad-hoc signature, no notarisation."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
+          P12="$RUNNER_TEMP/developer-id.p12"
+          (umask 077; printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$P12")
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -n 1)
+          [ -n "$IDENTITY" ] || { echo "The .p12 holds no valid Developer ID Application identity." >&2; exit 1; }
+          echo "Signing as: $IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_APPLE_ID" ] && [ -n "$NOTARY_PASSWORD" ] && [ -n "$NOTARY_TEAM_ID" ]; then
+            xcrun notarytool store-credentials ci-notary --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" \
+              --password "$NOTARY_PASSWORD" --keychain "$KEYCHAIN" > /dev/null
+            echo "NOTARY_PROFILE=ci-notary" >> "$GITHUB_ENV"
+            echo "NOTARY_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+            echo "The app and the disk image will be notarised."
+          else
+            echo "No notarisation secrets: signed, not notarised."
+          fi
+
       - name: Build
+        # SIGN_IDENTITY, NOTARY_PROFILE and NOTARY_KEYCHAIN, when the step above set them, make build-app.sh sign with
+        # the Developer ID, notarise the app and staple the ticket to it.
         run: ./build-app.sh
 
       - name: Package
@@ -68,6 +114,14 @@ jobs:
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$BASE.dmg"
           hdiutil verify "$BASE.dmg"
+          if [ -n "${SIGN_IDENTITY:-}" ]; then
+            codesign --force --sign "$SIGN_IDENTITY" --timestamp "$BASE.dmg"
+          fi
+          if [ -n "${NOTARY_PROFILE:-}" ]; then
+            xcrun notarytool submit "$BASE.dmg" --keychain-profile "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" --wait
+            xcrun stapler staple "$BASE.dmg"
+            spctl -a -vv -t open --context context:primary-signature "$BASE.dmg"
+          fi
           shasum -a 256 "$BASE.zip" | tee "$BASE.zip.sha256"
           shasum -a 256 "$BASE.dmg" | tee "$BASE.dmg.sha256"
           echo "V=$V" >> "$GITHUB_ENV"
@@ -136,3 +190,8 @@ jobs:
           elif gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
             gh release delete-asset "$TAG" appcast.xml --yes
           fi
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi

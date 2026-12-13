@@ -138,7 +138,8 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
   [ "$SIGN_IDENTITY" != "-" ] || { echo "NOTARY_PROFILE needs SIGN_IDENTITY (a Developer ID identity)." >&2; exit 1; }
   NOTARY_ZIP="$(mktemp -d)/Niu.zip"
   ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
-  xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  # NOTARY_KEYCHAIN: the keychain file that holds the profile, when it is not the login keychain (the workflow).
+  xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
   xcrun stapler staple "$APP"
   spctl -a -vv "$APP"
 fi
