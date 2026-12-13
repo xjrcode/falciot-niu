@@ -51,22 +51,26 @@ enum ConnectionSort: String, CaseIterable, Sendable {
     init(setting: String) { self = ConnectionSort(rawValue: setting) ?? .tag }
 }
 
-/// Which connections the sidebar lists (the header's filter menu): of some kinds, of some groups ("" is "no group").
+/// Which connections the sidebar lists (the header's filter menu): of some kinds, of some groups ("" is "no group"),
+/// with some environment tags.
 /// Empty sets filter nothing. Kept for the session only, so a filter never hides connections at the next launch.
 struct ConnectionFilter: Equatable, Sendable {
     var kinds: Set<DBKind> = []
     var groups: Set<String> = []
+    var tags: Set<EnvTag> = []
 
-    var isEmpty: Bool { kinds.isEmpty && groups.isEmpty }
+    var isEmpty: Bool { kinds.isEmpty && groups.isEmpty && tags.isEmpty }
 
     /// Without the kinds and groups no connection has any more (the last one of a kind deleted, a group renamed):
     /// a filter on something that is gone would hide everything with nothing in the menu to untick.
     func effective(in all: [ConnectionConfig]) -> ConnectionFilter {
-        ConnectionFilter(kinds: kinds.intersection(all.map(\.kind)), groups: groups.intersection(all.map(\.group)))
+        ConnectionFilter(kinds: kinds.intersection(all.map(\.kind)), groups: groups.intersection(all.map(\.group)),
+                         tags: tags.intersection(all.map(\.tag)))
     }
 
     func shows(_ c: ConnectionConfig) -> Bool {
         (kinds.isEmpty || kinds.contains(c.kind)) && (groups.isEmpty || groups.contains(c.group))
+            && (tags.isEmpty || tags.contains(c.tag))
     }
 }
 
@@ -1108,6 +1112,7 @@ private struct ConnectionFilterMenu: View {
 
     var body: some View {
         let kinds = DBKind.allCases.filter { k in store.connections.contains { $0.kind == k } }
+        let tags = EnvTag.allCases.filter { t in store.connections.contains { $0.tag == t } }
         let all = Set(store.connections.map(\.group))
         let groups = all.filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         Menu {
@@ -1124,6 +1129,17 @@ private struct ConnectionFilterMenu: View {
                         Toggle(k.title, isOn: Binding(get: { filter.kinds.contains(k) }, set: { on in
                             var f = filter
                             if on { f.kinds.insert(k) } else { f.kinds.remove(k) }
+                            main.connectionFilter = f
+                        }))
+                    }
+                }
+            }
+            if tags.count > 1 {
+                Section("Tag") {
+                    ForEach(tags, id: \.self) { t in
+                        Toggle(L(t.title), isOn: Binding(get: { filter.tags.contains(t) }, set: { on in
+                            var f = filter
+                            if on { f.tags.insert(t) } else { f.tags.remove(t) }
                             main.connectionFilter = f
                         }))
                     }

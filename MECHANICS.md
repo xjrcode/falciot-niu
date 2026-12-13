@@ -182,9 +182,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Import…), the connections in sections, and at the bottom the database and schema of the selected connection.
 - The header's filter button (beside +, `ConnectionFilterMenu`): a menu with the order (Sort by: Tag, the default;
   Group; Last connection; `sidebarConnectionSort` in the settings), the kinds to list (Type: one tick per kind some
-  connection has, shown when there are two or more) and the groups to list (Group: one tick per group, plus "No
-  group" when some connection has none), and Show All. Ticks add up within Type and within Group; a connection must
-  match both. The filter lasts for the session only (`MainModel.connectionFilter`): nothing is hidden at the next
+  connection has, shown when there are two or more) the environment tags to list (Tag: one tick per tag in use, shown when there are two or more) and the
+  groups to list (Group: one tick per group, plus "No group" when some connection has none), and Show All. Ticks add
+  up within Type, within Tag and within Group; a connection must match the three. The filter lasts for the session only (`MainModel.connectionFilter`): nothing is hidden at the next
   launch. While it is on the icon is filled and tinted and the count reads "shown/total". A kind or group that no
   connection has any more stops filtering (`ConnectionFilter.effective`). The search runs within what the filter shows.
   By group: Connected, then a section per group in alphabetical order (by name inside), "No group" last. By last

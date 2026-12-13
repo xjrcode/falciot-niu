@@ -61,7 +61,11 @@ enum SelfTestTable {
         check(more.filter(f.shows).map(\.name) == ["a-prod", "b-local", "c-stage", "d-local", "e-dev", "f-test", "g-prod"]
               && more.filter(ConnectionFilter(kinds: [.mongo], groups: ["Shop"]).shows).isEmpty,
               "sidebar filter: several kinds or groups add up; kind and group must both match (\"\" is no group)")
-        let gone = ConnectionFilter(kinds: [.redis, .mongo], groups: ["Old name"]).effective(in: more)
+        check(more.filter(ConnectionFilter(tags: [.production, .staging]).shows).map(\.name) == ["a-prod", "c-stage", "g-prod"]
+              && more.filter(ConnectionFilter(groups: ["Shop"], tags: [.production]).shows).map(\.name) == ["a-prod"]
+              && !ConnectionFilter(tags: [.local]).isEmpty,
+              "sidebar filter: by environment tag, alone and together with a group")
+        let gone = ConnectionFilter(kinds: [.redis, .mongo], groups: ["Old name"], tags: [.testing]).effective(in: more.filter { $0.tag != .testing })
         check(gone == ConnectionFilter(kinds: [.mongo], groups: []) && ConnectionSort(setting: "nonsense") == .tag && ConnectionSort(setting: "lastUsed") == .lastUsed,
               "sidebar filter: kinds and groups that no connection has any more stop filtering; an unknown order reads as by tag")
         var s = AppSettings(); s.sidebarConnectionSort = "group"; s.connectionLastUsed = ["x": 12]
