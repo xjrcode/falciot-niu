@@ -466,7 +466,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   (`SidebarDensity`):
   - Comfortable (default): the sidebar as it always was, the system's sidebar list at the row size of System Settings
     › Appearance › Sidebar icon size (32 pt rows at Medium on macOS 26), 18 pt connection badges, tags 10 pt.
-  - Cosy: the same sidebar list at its small row size (24 pt rows, the list's smaller icons) with Comfortable's text
+  - Cosy: the same sidebar list at its small row size (24 pt rows, smaller icons: 15 pt symbols in an 18 pt slot) with Comfortable's text
     size (13 pt at the system's Medium sidebar size; the list gives its rows the font of their row size, so the size
     is set on each row's content), 2.5 pt above and below the content so the rows stay 24 pt, 16 pt badges,
     tags 9 pt, section dots 5 pt. A sidebar list draws no row shorter than its row size allows, whatever minimum
@@ -485,6 +485,22 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     other rows (32 pt Comfortable, 24 pt Cosy; the system's section headers were 19 pt): a sidebar list draws no row
     shorter than its row size. Grey icons (folders, closed databases) are
     given the grey itself, which the plain list would tint with the accent colour.
+  - Icon slot, at every density (`SidebarDensity.iconSlot`, `SidebarLabelStyle`, set on every row by `SidebarIndent`;
+    the same values as the owner's other app): every row's icon (a connection's badge, a database, folder, object or
+    server row's symbol, a spinner) sits in one slot after the chevron slot, the badge plus 1 pt each side: 20 pt
+    Comfortable, 18 pt Cosy, 16 pt Compact; its text starts 6 pt after the slot (`iconGap`). So on one level every
+    kind of row starts its text on the same x, with or without a chevron, and the chevron-to-icon and icon-to-text
+    distances are the same on every row. Symbols are drawn at 17 / 15 / 13 pt (`iconSize`; Comfortable's is the size
+    the system's sidebar list drew them at, measured), centred in the slot and never rescaled: a narrower symbol
+    (the database cylinder, 14.5 pt wide at 17 pt) or a wider one (Roles' `person.2`, 23 pt, overflowing the slot on
+    both sides) keeps the common centre and text start, so only its own edges are nearer or further. Before, the
+    connection's badge was not in a slot (its name 7 pt after it) while every other row used the system's sidebar label,
+    which centred each symbol in a wider slot of its own: measured at Comfortable, the chevron to icon distance was
+    2 pt on a connection and 5.5 pt on a folder, the icon to text 7.5 pt and 8.5 pt. A section header's dot is not an
+    icon of the outline: its text is 6 pt after it (and in Compact the dot 3 pt after the chevron slot).
+    The `SelfTestSidebarDensity` self-test draws, at each density in the sidebar list, rows with every kind of icon
+    (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons share one
+    centre and their texts one start, 6 pt after the slot.
   The text is the same at every density in every window state; only sizes differ. In an active key window all three
   draw the label colour (measured: #000000 light). In a window that is not active the system's sidebar list
   (Comfortable, Cosy) draws its labels as vibrant text, which it dims; a plain list cannot, and any foreground style
