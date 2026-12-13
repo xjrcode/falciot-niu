@@ -11,7 +11,8 @@ import AppKit
 /// backup-progress, backup-done (ScreenshotBackup.swift), collection-copy, collection-copy-duplicate,
 /// collection-copy-progress, collection-copy-partial (ScreenshotCollectionCopy.swift), table-filters, table-values, table-export, table-import,
 /// table-keys (ScreenshotTable.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
-/// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), settings-fonts,
+/// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), sidebar-icons
+/// (ScreenshotSidebarIcons.swift), settings-fonts,
 /// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
 /// struct-enum-add, struct-review, history, saved-queries, save-query, table-bar, table-narrow (ScreenshotStructure.swift), and the development aids mongo:host:port[/db],
 /// redis:host:port, redis-keys:host:port.
@@ -327,6 +328,9 @@ enum ScreenshotRunner {
             frames = 2400
         case "buttons":
             let w = buttonsWindow()
+            target = { w }
+        case "sidebar-icons":
+            let w = sidebarIconsWindow()
             target = { w }
         case "sidebar-density":
             sidebarDensityScene(app: app, path: path)

@@ -10,8 +10,10 @@ import SwiftUI
 ///   Compact 20–22 pt; each shorter than the one before;
 /// - the rows' icon slot: at each density, rows of every kind of icon (a connection's badge, a folder, a database's
 ///   cylinder, a table, Roles' wider symbol, a spinner), with and without a chevron, drawn by the rows' own label style
-///   in the sidebar list: every icon centred on the same x and every text starting on the same x, `iconGap` after the
-///   slot.
+///   in the sidebar list: every icon ending on the same x and every text starting on the same x, `iconGap` after it;
+/// - the symbols' ink (`SidebarSymbol`): every object kind's symbol is in the table; every symbol of the table drawn
+///   as a row draws it (`SidebarSymbolIcon`) at each density, rasterised: its ink `iconWidth` wide (or, a tall one,
+///   `iconHeight` tall and no wider), its right edge on the slot's trailing edge, within 0.5 pt; the badge likewise.
 enum SelfTestSidebarDensity {
     @MainActor
     static func run(_ check: (Bool, String) -> Void) {
@@ -42,7 +44,7 @@ enum SelfTestSidebarDensity {
         check(AppSettings().sidebarGroupObjects && old?.sidebarGroupObjects == true && gBack?.sidebarGroupObjects == false,
               "sidebar: Group objects by type is on by default and in an older settings file, and saved off is read back off")
         objectKinds(check)
-        for d in SidebarDensity.allCases { iconSlots(d, check) }
+        for d in SidebarDensity.allCases { iconSlots(d, check); symbolInk(d, check) }
 
         var heights: [SidebarDensity: CGFloat] = [:]
         var fits: [SidebarDensity: Int] = [:]
@@ -62,7 +64,7 @@ enum SelfTestSidebarDensity {
               "sidebar density: Cosy's text is Comfortable's size (13 pt at the system's Medium sidebar size), only its rows are shorter; Compact's 13 pt")
     }
 
-    /// Where each probe row's icon centre and text start are drawn, by row.
+    /// Where each probe row's icon ends and text starts, by row.
     @MainActor private final class SlotProbe {
         var icon: [Int: CGFloat] = [:]
         var text: [Int: CGFloat] = [:]
@@ -73,11 +75,11 @@ enum SelfTestSidebarDensity {
     static func iconSlots(_ d: SidebarDensity, _ check: (Bool, String) -> Void) {
         let probe = SlotProbe()
         let icons: [(String, AnyView)] = [
-            ("badge", AnyView(KindBadge(kind: .postgres, size: d.kindBadge))),
-            ("folder", AnyView(Image(systemName: "folder").foregroundStyle(d.secondaryIcon))),
-            ("cylinder", AnyView(Image(systemName: "cylinder").foregroundStyle(Color.paletteIcon))),
+            ("badge", AnyView(KindBadge(kind: .postgres, size: d.iconWidth))),
+            ("folder", AnyView(SidebarSymbolIcon(.folder).foregroundStyle(d.secondaryIcon))),
+            ("cylinder", AnyView(SidebarSymbolIcon(.database).foregroundStyle(Color.paletteIcon))),
             ("table", AnyView(Image.object(.table))),
-            ("roles", AnyView(Image(systemName: "person.2").foregroundStyle(Color.paletteIcon))),
+            ("roles", AnyView(SidebarSymbolIcon(.people).foregroundStyle(Color.paletteIcon))),
             ("spinner", AnyView(ProgressView().controlSize(.mini))),
         ]
         let rows = (0..<icons.count * 2).map { i in (i, icons[i / 2].1, i % 2 == 0) }
@@ -87,7 +89,7 @@ enum SelfTestSidebarDensity {
                     Text(verbatim: "row \(row.0)")
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { probe.text[row.0] = $0 }
                 } icon: {
-                    row.1.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).midX }) { probe.icon[row.0] = $0 }
+                    row.1.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxX }) { probe.icon[row.0] = $0 }
                 }
                 .sidebarIndent(level: 2)
                 .environment(\.sidebarDisclosure, row.2 ? SidebarDisclosureState(open: false, toggle: {}) : nil)
@@ -106,13 +108,64 @@ enum SelfTestSidebarDensity {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
             host.layoutSubtreeIfNeeded()
         }
-        let texts = rows.compactMap { probe.text[$0.0] }, centres = rows.compactMap { probe.icon[$0.0] }
-        let textSpread = (texts.max() ?? 0) - (texts.min() ?? 0), centreSpread = (centres.max() ?? 0) - (centres.min() ?? 0)
-        let gap = (texts.first ?? 0) - (centres.first ?? 0) - d.iconSlot / 2
+        let texts = rows.compactMap { probe.text[$0.0] }, ends = rows.compactMap { probe.icon[$0.0] }
+        let textSpread = (texts.max() ?? 0) - (texts.min() ?? 0), endSpread = (ends.max() ?? 0) - (ends.min() ?? 0)
+        let gap = (texts.first ?? 0) - (ends.first ?? 0)
         let named = icons.indices.map { k in "\(icons[k].0) \(probe.text[k * 2].map { String(format: "%.1f", $0) } ?? "-")" }
-        print("INFO sidebar icon slot, \(d.rawValue): text starts \(named.joined(separator: ", ")); icon centres spread \(centreSpread) pt")
-        check(texts.count == rows.count && centres.count == rows.count && textSpread < 0.5 && centreSpread < 0.5 && abs(gap - d.iconGap) < 0.5,
-              "sidebar icon slot, \(d.rawValue): on one level every kind of icon (badge, folder, cylinder, table, Roles, spinner), with or without a chevron, is centred on the same x (spread \(centreSpread) pt) and its text starts on the same x (spread \(textSpread) pt), \(d.iconGap) pt after the \(d.iconSlot) pt slot (\(gap))")
+        print("INFO sidebar icon slot, \(d.rawValue): text starts \(named.joined(separator: ", ")); icon ends spread \(endSpread) pt")
+        check(texts.count == rows.count && ends.count == rows.count && textSpread < 0.5 && endSpread < 0.5 && abs(gap - d.iconGap) < 0.5,
+              "sidebar icon slot, \(d.rawValue): on one level every kind of icon (badge, folder, cylinder, table, Roles, spinner), with or without a chevron, ends on the same x (spread \(endSpread) pt) and its text starts on the same x (spread \(textSpread) pt), \(d.iconGap) pt after it (\(gap))")
+    }
+
+    /// The ink box of `view` drawn at 4x, in points from its own top left: left, right, top, bottom.
+    @MainActor
+    static func inkBox<V: View>(_ view: V) -> (size: CGSize, ink: CGRect)? {
+        let r = ImageRenderer(content: view)
+        r.scale = 4
+        guard let cg = r.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+              cg.bitsPerPixel == 32 else { return nil }
+        // The alpha byte of each pixel (premultiplied RGBA or ARGB, by the image's own layout).
+        let alphaFirst = [CGImageAlphaInfo.premultipliedFirst, .first, .noneSkipFirst].contains(cg.alphaInfo)
+        let little = cg.bitmapInfo.contains(.byteOrder32Little)
+        let offset = (alphaFirst != little) ? 0 : 3
+        var l = cg.width, rr = -1, t = cg.height, b = -1
+        for y in 0..<cg.height {
+            for x in 0..<cg.width where bytes[y * cg.bytesPerRow + x * 4 + offset] > 127 {
+                l = min(l, x); rr = max(rr, x); t = min(t, y); b = max(b, y)
+            }
+        }
+        guard rr >= l else { return nil }
+        let size = CGSize(width: CGFloat(cg.width) / 4, height: CGFloat(cg.height) / 4)
+        return (size, CGRect(x: CGFloat(l) / 4, y: CGFloat(t) / 4, width: CGFloat(rr + 1 - l) / 4, height: CGFloat(b + 1 - t) / 4))
+    }
+
+    /// Every symbol of `SidebarSymbol` (and the badge) as a row draws it at density `d`: the ink's width or height, and
+    /// its right edge on the slot's trailing edge (see the type's comment).
+    @MainActor
+    static func symbolInk(_ d: SidebarDensity, _ check: (Bool, String) -> Void) {
+        if d == .comfortable {
+            let missing = SidebarObjectKind.allCases.filter { SidebarSymbol(rawValue: $0.symbol) == nil }
+            check(missing.isEmpty, "sidebar symbols: every object kind's symbol is in the table of the sidebar's symbols (missing: \(missing.map(\.rawValue)))")
+        }
+        let pad: CGFloat = 6
+        var bad: [String] = [], rows: [String] = []
+        for symbol in SidebarSymbol.allCases {
+            let view = SidebarSymbolIcon(symbol).foregroundStyle(Color.black).padding(pad).environment(\.sidebarDensity, d)
+            guard let (size, ink) = inkBox(view) else { bad.append("\(symbol.rawValue) not drawn"); continue }
+            let tall = d.iconWidth / symbol.ink.width > d.iconHeight / symbol.ink.height
+            let right = ink.maxX - (size.width - pad)
+            let sizeOK = tall ? abs(ink.height - d.iconHeight) <= 0.5 && ink.width <= d.iconWidth + 0.5 : abs(ink.width - d.iconWidth) <= 0.5
+            let fmt = { (v: CGFloat) in String(format: "%.2f", v) }
+            rows.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height))\(tall ? " (height)" : "") right \(fmt(right))")
+            if !sizeOK || abs(right) > 0.5 { bad.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height)), right edge \(fmt(right))") }
+        }
+        if let (size, ink) = inkBox(KindBadge(kind: .postgres, size: d.iconWidth).padding(pad)) {
+            if abs(ink.width - d.iconWidth) > 0.5 || abs(ink.maxX - (size.width - pad)) > 0.5 { bad.append("badge \(ink.width) wide") }
+        } else {
+            bad.append("badge not drawn")
+        }
+        print("INFO sidebar symbols, \(d.rawValue) (ink w x h, right edge from the slot's): \(rows.joined(separator: "; "))")
+        check(bad.isEmpty, "sidebar symbols, \(d.rawValue): every symbol's ink is \(d.iconWidth) pt wide (or, a tall one, \(d.iconHeight) pt tall and no wider) and ends on the slot's trailing edge, within 0.5 pt, and the badge is \(d.iconWidth) pt (off: \(bad))")
     }
 
     /// The height most rows have, and how many rows fit in 1400 pt from the top.

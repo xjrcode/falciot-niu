@@ -853,19 +853,19 @@
     {
       "name": "sidebar_badge_comfortable",
       "group": "window",
-      "value": 18,
+      "value": 19,
       "unit": "pt"
     },
     {
       "name": "sidebar_badge_cosy",
       "group": "window",
-      "value": 16,
+      "value": 17,
       "unit": "pt"
     },
     {
       "name": "sidebar_badge_compact",
       "group": "window",
-      "value": 14,
+      "value": 15,
       "unit": "pt"
     },
     {
@@ -917,22 +917,22 @@
       "unit": "pt"
     },
     {
-      "name": "sidebar_icon_slot",
+      "name": "sidebar_icon_ink_width",
       "group": "window",
-      "value": {"comfortable": 20, "cosy": 18, "compact": 16},
-      "unit": "pt, the connection badge plus 1 pt each side; every row's icon centred in it"
+      "value": {"comfortable": 19, "cosy": 17, "compact": 15},
+      "unit": "pt, every row icon's ink (the badge's side; each symbol drawn at the size that makes it this wide, SidebarSymbol), its right edge on the icon slot's trailing edge"
     },
     {
-      "name": "sidebar_icon_symbol_size",
+      "name": "sidebar_icon_ink_max_height",
       "group": "window",
       "value": {"comfortable": 17, "cosy": 15, "compact": 13},
-      "unit": "pt"
+      "unit": "pt, a tall symbol stops at this height and stays narrower"
     },
     {
       "name": "sidebar_icon_text_gap",
       "group": "window",
-      "value": 6,
-      "unit": "pt, from the icon slot to the row's text, every row and density"
+      "value": 7,
+      "unit": "pt, from the icon's ink to the row's text frame, every row and density"
     },
     {
       "name": "sidebar_compact_row_leading",

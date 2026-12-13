@@ -5,7 +5,7 @@ import AppKit
 /// value is here, and in MECHANICS.md / mechanics.json.
 /// - Comfortable (the default): the look the sidebar always had, the system's sidebar list at the row size of System
 ///   Settings › Appearance › Sidebar icon size (32 pt rows at Medium on macOS 26).
-/// - Cosy: the same sidebar list at its small row size (24 pt rows and smaller icons, `iconSize`), with the
+/// - Cosy: the same sidebar list at its small row size (24 pt rows and smaller icons, `iconWidth`), with the
 ///   text at Comfortable's size. A sidebar list does not draw rows shorter than that whatever it is asked (minimum
 ///   row height, row insets).
 /// - Compact: a plain list (no separators, the sidebar's background showing through) whose rows are as short as their
@@ -62,14 +62,6 @@ enum SidebarDensity: String, CaseIterable, Sendable {
         }
     }
     static let compactFontSize: CGFloat = 13
-    /// The connection's kind badge.
-    var kindBadge: CGFloat {
-        switch self {
-        case .comfortable: return 18
-        case .cosy: return 16
-        case .compact: return 14
-        }
-    }
     /// The environment tag pill: text size and vertical padding.
     var tagFont: CGFloat { self == .comfortable ? 10 : 9 }
     var tagPadding: CGFloat { self == .comfortable ? 1.5 : 0.5 }
@@ -94,20 +86,30 @@ enum SidebarDensity: String, CaseIterable, Sendable {
     /// The chevron's size, and the space between the chevron slot and the row's icon.
     var chevronSize: CGFloat { plain ? 9 : 10 }
     var chevronGap: CGFloat { plain ? 3 : 1.5 }
-    /// Every row's icon (a connection's badge, an object's or folder's symbol, a spinner) sits in a slot this wide,
-    /// centred, after the chevron slot, and its text starts `iconGap` after the slot: the same distances on every kind
-    /// of row, and the text of a level lines up whatever the icon's own width (`SidebarLabelStyle`). The slot is the
-    /// badge plus 1 pt each side; the symbols are drawn at `iconSize`, about as wide as the badge (Comfortable: the
-    /// size the system's sidebar list drew them at, measured).
-    var iconSlot: CGFloat { kindBadge + 2 }
-    var iconSize: CGFloat {
+    /// Every row's icon (a connection's badge, an object's or folder's symbol, a spinner) is drawn in a slot this
+    /// wide after the chevron slot, and the row's text starts `iconGap` after the slot: on one level every row's text
+    /// starts on the same x. What is equal from row to row is the ink, not the slot: the badge is `iconWidth` square,
+    /// and each symbol is drawn at the size that makes its ink `iconWidth` wide, or `iconHeight` tall when that comes
+    /// first, its ink's right edge on the slot's trailing edge (`SidebarSymbol`, `SidebarSymbolIcon`). So the space
+    /// from an icon's ink to its text is `iconGap` on every row, and from the chevron to the icon the same on every row
+    /// but those whose symbol stops at `iconHeight` (narrower: the extra space is on the chevron's side). The width is
+    /// about the table symbol's at the size the system's sidebar list drew it (17 pt, 19.5 pt wide, measured); the
+    /// height that size.
+    var iconWidth: CGFloat {
+        switch self {
+        case .comfortable: return 19
+        case .cosy: return 17
+        case .compact: return 15
+        }
+    }
+    var iconHeight: CGFloat {
         switch self {
         case .comfortable: return 17
         case .cosy: return 15
         case .compact: return 13
         }
     }
-    var iconGap: CGFloat { 6 }
+    var iconGap: CGFloat { 7 }
     /// The level drawn flush with the row's leading inset: Compact its headers (with their chevron), the others the
     /// connections (their headers have no chevron there).
     var firstLevel: Int { plain ? 0 : 1 }
@@ -295,9 +297,10 @@ struct SidebarIndent: ViewModifier {
     }
 }
 
-/// A sidebar row's icon and text (every `Label` of a row, set by `SidebarIndent`): the icon centred in the density's
-/// `iconSlot` at `iconSize`, the text `iconGap` after it. The system's sidebar label put each symbol in a wider slot
-/// of its own and the connection's badge was not in one, so the space around the icons differed from row to row.
+/// A sidebar row's icon and text (every `Label` of a row, set by `SidebarIndent`): the icon in the density's
+/// `iconWidth` slot, against its trailing edge, the text `iconGap` after it. The system's sidebar label put each symbol
+/// in a wider slot of its own and the connection's badge was not in one, so the space around the icons differed from
+/// row to row.
 struct SidebarLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         SidebarLabelRow(icon: configuration.icon, title: configuration.title)
@@ -317,15 +320,16 @@ private struct SidebarLabelRow<Icon: View, Title: View>: View {
     }
 }
 
-/// The icon slot of a sidebar row (`SidebarDensity.iconSlot`), for a row that is not a `Label` (a menu's label).
+/// The icon slot of a sidebar row (`SidebarDensity.iconWidth`), for a row that is not a `Label` (a menu's label). The
+/// icon is set against the slot's trailing edge: a `SidebarSymbolIcon` or the badge fills it, a spinner ends there.
 struct SidebarIconSlot<Icon: View>: View {
     @Environment(\.sidebarDensity) private var density
     @ViewBuilder var icon: () -> Icon
 
     var body: some View {
         icon()
-            .font(.system(size: density.iconSize))
-            .frame(width: density.iconSlot)
+            .font(.system(size: density.iconHeight))
+            .frame(width: density.iconWidth, alignment: .trailing)
     }
 }
 

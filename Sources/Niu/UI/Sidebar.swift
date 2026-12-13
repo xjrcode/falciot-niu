@@ -465,7 +465,7 @@ struct ConnectionRow: View {
 
     /// The badge is the row's icon: in the icon slot, like every other row's (`SidebarLabelStyle`).
     private func row(group: String?) -> some View {
-        Label { details(group: group) } icon: { KindBadge(kind: config.kind, size: density.kindBadge) }
+        Label { details(group: group) } icon: { KindBadge(kind: config.kind, size: density.iconWidth) }
             .accessibilityValue(current ? Text("Current connection") : Text(verbatim: ""))
             .help(config.kind.title + " · " + config.subtitle + (current ? " · " + L("Current connection") : ""))
     }
@@ -536,7 +536,7 @@ private struct WorkspaceItems: View {
             Label { Text("Connecting…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .failed:
             Label { Text("Could not connect").foregroundStyle(.secondary) } icon: {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                SidebarSymbolIcon(.warning).foregroundStyle(.orange)
             }
             .sidebarLeveled()
         case .ready where model.opening && model.openSpaces.isEmpty:
@@ -562,7 +562,7 @@ private struct WorkspaceItems: View {
             SidebarDisclosure(open: isOpen, toggle: { main.toggle(key) }) {
                 ForEach(rest, id: \.self) { db in
                     Label { Text(verbatim: databaseLabel(db)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) } icon: {
-                        Image(systemName: "cylinder").foregroundStyle(density.secondaryIcon)
+                        SidebarSymbolIcon(.database).foregroundStyle(density.secondaryIcon)
                     }
                     .help(String(format: L("Open %@ beside the databases already open"), db))
                     .sidebarRow(SidebarSelection.item(connectionID, "opendb:" + db))
@@ -571,7 +571,7 @@ private struct WorkspaceItems: View {
             } label: {
                 HStack {
                     Label { Text(verbatim: model.kind == .bigquery ? L("Datasets") : L("Databases")) } icon: {
-                        Image(systemName: "cylinder.split.1x2").foregroundStyle(density.secondaryIcon)
+                        SidebarSymbolIcon(.databases).foregroundStyle(density.secondaryIcon)
                     }
                     Spacer()
                     Text(verbatim: "\(rest.count)").font(.caption).foregroundStyle(.sidebarTertiary)
@@ -594,12 +594,12 @@ private struct WorkspaceItems: View {
             let rolesTitle = model.kind == .postgres ? L("Roles") : L("Users")
             let slotsTitle = L("Replication Slots"), savedTitle = L("Saved Queries")
             if model.features.roles && (query.isEmpty || rolesTitle.lowercased().contains(query)) {
-                Label { Text(verbatim: rolesTitle) } icon: { Image(systemName: "person.2").foregroundStyle(Color.paletteIcon) }
+                Label { Text(verbatim: rolesTitle) } icon: { SidebarSymbolIcon(.people).foregroundStyle(Color.paletteIcon) }
                     .sidebarRow(SidebarSelection.item(connectionID, "server:roles"))
             }
             if model.features.replicationSlots && (query.isEmpty || slotsTitle.lowercased().contains(query)) {
                 Label { Text(verbatim: slotsTitle) } icon: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(Color.paletteIcon)
+                    SidebarSymbolIcon(.slots).foregroundStyle(Color.paletteIcon)
                 }
                 .sidebarRow(SidebarSelection.item(connectionID, "server:slots"))
             }
@@ -638,7 +638,7 @@ private struct SpaceSection: View {
         } label: {
             HStack(spacing: 6) {
                 Label { Text(verbatim: space.name).fontWeight(focused ? .semibold : .regular).lineLimit(1).truncationMode(.tail) } icon: {
-                    Image(systemName: focused ? "cylinder.fill" : "cylinder").foregroundStyle(Color.paletteIcon)
+                    SidebarSymbolIcon(focused ? .openDatabase : .database).foregroundStyle(Color.paletteIcon)
                 }
                 if let s = space.currentSchema, space.schemas.count > 1, space.kind != .bigquery {
                     Text(verbatim: "· " + s).foregroundStyle(.secondary).lineLimit(1)
@@ -683,7 +683,7 @@ private struct SpaceItems: View {
         case .failed(let why):
             HStack(spacing: 6) {
                 Label { Text(verbatim: why).foregroundStyle(.secondary).lineLimit(3) } icon: {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    SidebarSymbolIcon(.warning).foregroundStyle(.orange)
                 }
                 Spacer(minLength: 4)
                 Button("Retry") { Task { await space.loadItems() } }.controlSize(.small)
@@ -708,7 +708,7 @@ private struct SpaceItems: View {
             Label { Text("Connecting…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .failed(let why):
             Label { Text(verbatim: why).foregroundStyle(.secondary).lineLimit(3) } icon: {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                SidebarSymbolIcon(.warning).foregroundStyle(.orange)
             }
             .sidebarLeveled()
         case .ready:
@@ -799,7 +799,7 @@ private struct SpaceItems: View {
     @ViewBuilder private var mongo: some View {
         let colls = filtered(space.items.filter { $0.kind != .system })
         let system = filtered(space.items.filter { $0.kind == .system })
-        Label { Text("Shell") } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Color.paletteIcon) }
+        Label { Text("Shell") } icon: { SidebarSymbolIcon(.code).foregroundStyle(Color.paletteIcon) }
             .sidebarRow(tag("action:shell"))
         if space.itemsError != nil || space.items.isEmpty { listState(empty: L("No collections")) }
         if grouped {
@@ -819,7 +819,7 @@ private struct SpaceItems: View {
 
     @ViewBuilder private var redis: some View {
         Label { Text("Keys") } icon: { Image.object(.keys) }.sidebarRow(tag("redis:keys"))
-        Label { Text("Console") } icon: { Image(systemName: "terminal").foregroundStyle(Color.paletteIcon) }.sidebarRow(tag("redis:console"))
+        Label { Text("Console") } icon: { SidebarSymbolIcon(.terminal).foregroundStyle(Color.paletteIcon) }.sidebarRow(tag("redis:console"))
         // The queues being found, or why they could not be (with Retry); none found shows nothing.
         switch SidebarSpaceStatus.of(space, in: model) {
         case .failed, .loading, .connecting, .hidden: listState(empty: "")
@@ -862,7 +862,7 @@ private struct SpaceItems: View {
             inner.environment(\.sidebarPath, path + [key])
         } label: {
             let row = HStack {
-                Label { Text(verbatim: title) } icon: { Image(systemName: "folder").foregroundStyle(density.secondaryIcon) }
+                Label { Text(verbatim: title) } icon: { SidebarSymbolIcon(.folder).foregroundStyle(density.secondaryIcon) }
                 Spacer()
                 Text(verbatim: "\(count)").font(.caption).foregroundStyle(.sidebarTertiary)
             }
@@ -896,7 +896,7 @@ private struct SchemaSwitcherRow: View {
             // Colours set explicitly: a menu label in a sidebar row is drawn white otherwise.
             // The icon in the rows' icon slot, so the schema's name starts where the other rows' text does.
             HStack(spacing: density.iconGap) {
-                SidebarIconSlot { Image(systemName: "square.stack.3d.up").foregroundStyle(Color.secondary) }
+                SidebarIconSlot { SidebarSymbolIcon(.schemas).foregroundStyle(Color.secondary) }
                 Text(verbatim: space.currentSchema ?? "").foregroundStyle(Color.primary).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondary)
             }

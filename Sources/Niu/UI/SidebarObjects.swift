@@ -13,23 +13,25 @@ enum SidebarObjectKind: String, CaseIterable, Sendable {
     case function, procedure, aggregate, windowFunction
     case sequences, enumTypes, queue, pausedQueue, keys, savedQueries
 
-    var symbol: String {
+    /// The symbol's name (in tabs, privileges and the sidebar).
+    var symbol: String { sidebarSymbol.rawValue }
+
+    /// The symbol, in the sidebar's table of symbols (`SidebarSymbol`, with the ink each draws).
+    var sidebarSymbol: SidebarSymbol {
         switch self {
-        case .table: return "tablecells"
-        case .view: return Self.viewSymbol
-        case .materializedView: return Self.materializedViewSymbol
-        case .system: return "tablecells"
-        case .collection: return "doc.text"
-        case .function: return "function"
-        case .procedure: return "gearshape"
-        case .aggregate: return "sum"
-        case .windowFunction: return "function"
-        case .sequences: return "number"
-        case .enumTypes: return "list.bullet"
-        case .queue: return "tray.full"
-        case .pausedQueue: return "pause.circle"
-        case .keys: return "key"
-        case .savedQueries: return "bookmark"
+        case .table, .system: return .table
+        case .view: return .view
+        case .materializedView: return .materializedView
+        case .collection: return .document
+        case .function, .windowFunction: return .function
+        case .procedure: return .gear
+        case .aggregate: return .sum
+        case .sequences: return .number
+        case .enumTypes: return .list
+        case .queue: return .tray
+        case .pausedQueue: return .paused
+        case .keys: return .key
+        case .savedQueries: return .bookmark
         }
     }
 
@@ -37,8 +39,8 @@ enum SidebarObjectKind: String, CaseIterable, Sendable {
     /// shape is unlike the table's grid at 14 pt. A materialized view: the same with both outlines solid, as its rows
     /// are stored. (Chosen over a table with a badge, whose badge is a speck at 14 pt and widens the icon, and
     /// stacked rectangles, which read as layers.)
-    static let viewSymbol = "rectangle.on.rectangle.dashed"
-    static let materializedViewSymbol = "rectangle.on.rectangle"
+    static let viewSymbol = SidebarSymbol.view.rawValue
+    static let materializedViewSymbol = SidebarSymbol.materializedView.rawValue
 
     /// The colour, light and dark (0xRRGGBB).
     var hex: (light: UInt32, dark: UInt32) {
@@ -83,9 +85,9 @@ enum SidebarObjectKind: String, CaseIterable, Sendable {
 }
 
 extension Image {
-    /// The symbol of an object kind in its colour.
-    static func object(_ kind: SidebarObjectKind) -> some View {
-        Image(systemName: kind.symbol).foregroundStyle(kind.color)
+    /// The symbol of an object kind in its colour, as a sidebar row's icon (`SidebarSymbolIcon`).
+    @MainActor static func object(_ kind: SidebarObjectKind) -> some View {
+        SidebarSymbolIcon(kind.sidebarSymbol).foregroundStyle(kind.color)
     }
 }
 
