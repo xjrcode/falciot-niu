@@ -353,12 +353,16 @@ extension ScreenshotRunner {
         }
         if let c = w.contentView { walkAnchors(c) }
         // One control = the anchors on one line, side by side.
-        let groups = Dictionary(grouping: anchors) { Int($0.convert($0.bounds, to: nil).midY.rounded()) }.values
-            .map { $0.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX } }
-            .filter { $0.count > 1 }
+        // Spelled out with its types: as one chain, an older compiler (Swift 6.3) gave up type-checking it.
+        func frame(_ a: SegmentAnchorView) -> NSRect { a.convert(a.bounds, to: nil) }
+        let byLine: [Int: [SegmentAnchorView]] = Dictionary(grouping: anchors) { (a: SegmentAnchorView) -> Int in Int(frame(a).midY.rounded()) }
+        var groups: [[SegmentAnchorView]] = []
+        for line in byLine.values where line.count > 1 {
+            groups.append(line.sorted { (a: SegmentAnchorView, b: SegmentAnchorView) -> Bool in frame(a).minX < frame(b).minX })
+        }
         print("click-probe: \(groups.count) segmented controls (by anchor)")
         for (n, g) in groups.enumerated() {
-            guard let was = g.first(where: \.selected), let other = g.first(where: { !$0.selected }) else { continue }
+            guard let was = g.first(where: { $0.selected }), let other = g.first(where: { !$0.selected }) else { continue }
             func centre(_ a: NSView) -> NSPoint { let f = a.convert(a.bounds, to: nil); return NSPoint(x: f.midX, y: f.midY) }
             steps.append { next in
                 postClick(at: centre(other), in: w)

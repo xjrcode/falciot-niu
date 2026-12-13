@@ -639,8 +639,12 @@ extension ScreenshotRunner {
                 }
             }
             func near(_ a: UInt32, _ b: UInt32) -> Bool {
-                let d = [16, 8, 0].map { abs(Int((a >> UInt32($0)) & 0xff) - Int((b >> UInt32($0)) & 0xff)) }
-                return d.allSatisfy { $0 <= 2 }
+                // A plain loop: as one expression an older compiler (Swift 6.3) gave up type-checking it.
+                for shift: UInt32 in [16, 8, 0] {
+                    let x = Int((a >> shift) & 0xff), y = Int((b >> shift) & 0xff)
+                    if abs(x - y) > 2 { return false }
+                }
+                return true
             }
             // The two band colours are the two most common ones; a row showing neither is under something translucent
             // (the scroll edge effect under the column titles blurs the row at the top edge): left out, and counted.
