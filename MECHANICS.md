@@ -122,6 +122,44 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   traffic lights or at the sidebar's right edge). It and Show or Hide Sidebar (⌃⌘S, View menu) both set the split
   view's column visibility, so the menu works whatever has the focus. With the sidebar hidden the tab strip (and the
   vertical tabs' header) starts 142 pt from the window's left edge, past the traffic lights and the toggle.
+- Double-click on the top band (`TitleBarDoubleClick`, TitleBarDoubleClick.swift): the window draws no title bar of
+  its own (the content runs under it), so AppKit's own title-bar double-click only reached the few points where nothing
+  of the content lay over it. A double-click whose two clicks both land on empty top band now does what System
+  Settings › Desktop & Dock › "Double-click a window's title bar to" says (`AppleActionOnDoubleClick`, read at each
+  double-click, never written): Zoom ("Maximize") and Fill zoom (`performZoom`), Minimize minimises, Do Nothing does
+  nothing (the click goes on as before); no value or an unknown one zooms, the system's default. Fill: AppKit's own fill
+  has no public API, and its difference from a zoom could not be measured here (posted events never start AppKit's
+  title-bar double-click, on any window and whatever the setting: AppKit logs "Window move completed without
+  beginning"), so Fill zooms; on the test screen the zoomed frame was the screen's visible frame.
+  - Empty top band: the tab strip's empty space (after the tabs, and the strip's edges around them), the strip's room
+    beside the traffic lights with the sidebar hidden, the vertical layout's band (its title and empty middle; the room
+    beside the traffic lights with the sidebar hidden), the sidebar's top inside the title bar area (beside and under the traffic lights) and
+    the toolbar's empty space. Not band: a tab, a close button, the band's buttons, the sidebar toggle and any other
+    toolbar item or control, the search field and the content below the band. A first click that changes what is under the pointer (a
+    close button closing its tab) leaves the second on whatever moved there, which is not a double-click on band.
+  - How: invisible `TitleBarAreaView`s sit behind the band's content (behind the tab chips inside the strip's scroll
+    view, which takes every click inside it; behind the vertical band; under the sidebar, counting only inside the
+    title bar area). With vertical tabs the tab column's scroll view reaches up under the title bar (and left under the
+    sidebar), in front of the band's left part, and takes the clicks there: one more marker lies in front of it over
+    that part (the room beside the traffic lights and the column's width, kept 160 pt clear of the band's right end
+    and its buttons); the clicks there still go to the scroll view, as before. Their `hitTest` is nil, so an ordinary hit test, single clicks, drags, tooltips and whatever the
+    window does with a drag in its title bar area are unchanged. One local `.leftMouseDown` monitor asks the window
+    once more what is under the point with the markers answering: when a marker is what would get it, nothing in front
+    of it wants the click; a control the click would reach (an AppKit button or field) is never band, whatever marker
+    is in front of it. Over the window's own chrome (the toolbar's empty space) the point counts unless it is a
+    control or a toolbar item's view; where the frame view itself gets the click (the window's top-left resize corner,
+    whose double-click moves those edges to the screen's) it is left to AppKit. A taken double-click is used up (Zoom,
+    Minimize), so nothing else acts on it; with Do Nothing it goes on. A mouse-down with a timestamp already seen is let
+    through untouched: with Do Nothing the double-click came back to the monitor as two more mouse-downs with the same
+    timestamp (posted events) and was counted twice. Not in a sheet, not in full screen.
+  - Checked by the `SelfTestTitleBar` self-test (the setting's values from a private defaults suite; a window never
+    shown with a marker, a button in front of it and a title-bar-only marker: what counts, that an ordinary hit test
+    never finds a marker, and the double-click's rules with events handed to the handler) and by the `title-zoom`
+    screenshot view with posted events, run once per value with the setting injected for that run only
+    (`-AppleActionOnDoubleClick Maximize|Fill|Minimize|None`, argument domain): see its header for the points. Not
+    checked: a real mouse (posted events go through the same monitor but not through the window server), and whether
+    an empty part of the band drags the window, today or after this change (posted events cannot start a window drag;
+    the markers return nil from ordinary hit tests, so whatever happened before still happens).
 - Colour: the chrome is neutral grey whatever accent is chosen in System Settings (`Palette`, Appearance.swift), by
   drawing it ourselves through public API only: no method swapping, nothing put in the defaults (argument domain
   included), no private SwiftUI or AppKit internals. Icons (sidebar, toolbar, tabs, close crosses) are the

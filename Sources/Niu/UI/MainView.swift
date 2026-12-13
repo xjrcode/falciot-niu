@@ -23,10 +23,16 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $bound.columnVisibility) {
             SidebarView()
                 .buttonStyle(SecondaryButtonStyle())
+                // The column's part of the title bar (beside the traffic lights and the sidebar toggle) is top band.
+                .background { TitleBarArea(titleBarOnly: true).ignoresSafeArea() }
                 .navigationSplitViewColumnWidth(min: 230, ideal: 280, max: 440)
         } detail: {
             detail(inset: detailInset)
                 .buttonStyle(SecondaryButtonStyle())
+                // The band at the top of the content (the tab strip's row, in both tab layouts, or the top of an
+                // empty content area): a double-click on its empty parts does the title bar's (TitleBarDoubleClick).
+                // Before `ignoresSafeArea`, so it goes up with the content: after it, it sat under the title bar area.
+                .background(alignment: .top) { TitleBarArea().frame(height: WorkspaceView.bandHeight) }
                 .ignoresSafeArea(.container, edges: .top)
                 .onGeometryChange(for: CGFloat.self) { g in
                     // With the sidebar hidden the traffic lights and the toggle sit over the content.

@@ -351,6 +351,9 @@ enum ScreenshotRunner {
         case "sidebar-click":
             sidebarClickScene(app: app, path: path)
             frames = 1500
+        case "title-zoom":
+            titleZoomScene(app: app, path: path)
+            frames = 10_000_000   // ends on its own (finishNow)
         case "sidebar-jump":
             sidebarJumpScene(app: app, path: path)
             frames = 10_000_000   // ends on its own (finishNow)

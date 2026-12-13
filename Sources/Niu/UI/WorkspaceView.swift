@@ -8,6 +8,8 @@ struct WorkspaceView: View {
     @Environment(ConnectionStore.self) var store
     @Bindable var model: WorkspaceModel
     var leadingInset: CGFloat = 0
+    /// The top band: the tab strip, or with vertical tabs the row of the title and the buttons.
+    static let bandHeight: CGFloat = 46
 
     var body: some View {
         let _ = MainStallWatch.count("window: workspace body")
@@ -22,10 +24,10 @@ struct WorkspaceView: View {
                     TabStripButtons(model: model)
                 }
                 .padding(.leading, leadingInset)
-                .frame(height: 46)
+                .frame(height: Self.bandHeight)
                 Divider()
                 HStack(spacing: 0) {
-                    if !model.tabs.isEmpty || (store.settings.tabsOfAllConnections && main.workspaces.values.contains { !$0.tabs.isEmpty }) {
+                    if showsColumn {
                         VerticalTabList(model: model).frame(width: CGFloat(store.settings.tabColumnWidth))
                         TabColumnDivider(width: Binding(get: { store.settings.tabColumnWidth }, set: { w in
                             store.settings.tabColumnWidth = w
@@ -35,9 +37,22 @@ struct WorkspaceView: View {
                     content
                 }
             } else {
-                TabStrip(model: model, leadingInset: leadingInset).frame(height: 46)
+                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight)
                 Divider()
                 content
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // The tab column's scroll view reaches up under the title bar, in front of the band's left part (the
+            // room beside the traffic lights, the start of the title), and takes the clicks there. A marker in
+            // front of it marks that part as band for the double-click (TitleBarDoubleClick); it never takes a click
+            // itself, so the clicks there still go where they went. Kept clear of the band's buttons on the right.
+            if store.settings.verticalTabs && showsColumn {
+                GeometryReader { g in
+                    TitleBarArea()
+                        .frame(width: max(0, min(leadingInset + CGFloat(store.settings.tabColumnWidth), g.size.width - 160)),
+                               height: Self.bandHeight)
+                }
             }
         }
         .appSheet(isPresented: $model.reviewing) {
@@ -49,6 +64,11 @@ struct WorkspaceView: View {
             main.banner = m
             model.message = nil
         }
+    }
+
+    /// Whether the vertical layout shows its tab column.
+    private var showsColumn: Bool {
+        !model.tabs.isEmpty || (store.settings.tabsOfAllConnections && main.workspaces.values.contains { !$0.tabs.isEmpty })
     }
 
     /// The column width is written to settings once the drag stops (not on every frame of it).
