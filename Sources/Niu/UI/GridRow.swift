@@ -343,6 +343,12 @@ final class GridRowView: NeutralRowView {
         return (contents[i].text, p.drawn, p.text.needsDisplay())
     }
 
+    /// How a column's cell is aligned, and how its text layer is (checks). Nil when the row has no such column.
+    func cellAlignment(_ id: String) -> (content: NSTextAlignment, layer: CATextLayerAlignmentMode)? {
+        guard let g = geometry, let i = g.ids.firstIndex(of: id), i < contents.count, let p = parts[id] else { return nil }
+        return (contents[i].alignment, p.text.alignmentMode)
+    }
+
     /// Cells the row shows itself.
     var cellCount: Int { parts.count - live.count }
 

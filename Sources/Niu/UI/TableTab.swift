@@ -338,6 +338,7 @@ final class TableTabModel: PendingSource {
         referenceCounts = [:]
         Self.markLinks(&g, foreignKeys)
         Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind)
+        g.numberColumns = GridData.numberColumns(g.columns, dialect: dialect)
         grid = g
         selection = []
     }

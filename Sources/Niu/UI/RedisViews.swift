@@ -298,7 +298,7 @@ struct RedisValueEditor: View {
                 }
                 RedisAddRow(fieldPrompt: L("field"), valuePrompt: L("value")) { f, v in model.run(["HSET", info.key, f, v]) }
             case .list(let items):
-                pairTable(columns: [L("index"), L("value")], rows: items.enumerated().map { [String($0.offset), $0.element] }) { row in
+                pairTable(columns: [L("index"), L("value")], rows: items.enumerated().map { [String($0.offset), $0.element] }, numbers: [0]) { row in
                     model.run(["EVAL", "redis.call('LSET',KEYS[1],ARGV[1],'__niu_deleted__') return redis.call('LREM',KEYS[1],1,'__niu_deleted__')", "1", info.key, row[0] ?? "0"])
                 } onEdit: { row, col, v in
                     if col == 1 { model.run(["LSET", info.key, row[0] ?? "0", v ?? ""]) }
@@ -312,7 +312,7 @@ struct RedisValueEditor: View {
                 }
                 RedisAddRow(fieldPrompt: nil, valuePrompt: L("member")) { _, v in model.run(["SADD", info.key, v]) }
             case .zset(let pairs):
-                pairTable(columns: [L("member"), L("score")], rows: pairs.map { [$0.0, String($0.1)] }) { row in
+                pairTable(columns: [L("member"), L("score")], rows: pairs.map { [$0.0, String($0.1)] }, numbers: [1]) { row in
                     model.run(["ZREM", info.key, row[0] ?? ""])
                 } onEdit: { row, col, v in
                     if col == 1 { model.run(["ZADD", info.key, v ?? "0", row[0] ?? ""]) }
@@ -329,10 +329,13 @@ struct RedisValueEditor: View {
         }
     }
 
-    private func pairTable(columns: [String], rows: [[String]], onDelete: @escaping ([Cell]) -> Void,
+    /// `numbers`: the columns that always hold numbers (a list's indexes, a sorted set's scores), aligned as Settings
+    /// says (`GridData.numberColumns`).
+    private func pairTable(columns: [String], rows: [[String]], numbers: Set<Int> = [], onDelete: @escaping ([Cell]) -> Void,
                            onEdit: @escaping ([Cell], Int, Cell) -> Void) -> some View {
         let cells: [[Cell]] = rows.map { $0.map { Optional($0) } }
         var g = GridData(columns: columns.map { ColumnInfo(name: $0) }, rows: cells)
+        g.numberColumns = numbers
         g.version = model.valueVersion
         g.rowSet = model.valueVersion   // read again: an edit typed for the old rows commits nothing
         return DataGrid(data: g, editable: true, callbacks: GridCallbacks(

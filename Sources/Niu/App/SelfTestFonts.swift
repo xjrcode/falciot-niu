@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuartzCore
 
 /// The two fonts of database text (Tables and fields, Code), each a family, a face and a size: settings files from
 /// before them, each role reaching only its own views, faces read back, faces that are not there, and the grid's row
@@ -18,6 +19,135 @@ enum SelfTestFonts {
         tabularDigits(check)
         pickerSelection(check)
         cards(check)
+        numberAlignment(check)
+    }
+
+    // MARK: number alignment
+
+    /// "Number alignment" (Tables and fields, left by default): saved and read back per profile with the fonts, applied
+    /// with them (open grids made again), and used by every grid for the columns and cells its owner knows as numbers.
+    @MainActor
+    private static func numberAlignment(_ check: (Bool, String) -> Void) {
+        // Settings: a file from before (or none) is left; each value read back; an unknown one is left, not an error.
+        let (none, noneBad) = decode("{}")
+        let (right, _) = decode(#"{"tableNumberAlignment":"right"}"#)
+        let (odd, oddBad) = decode(#"{"tableNumberAlignment":"diagonal"}"#)
+        var n = AppSettings()
+        n.tableFont.numberAlignment = .center
+        let back = (try? JSONEncoder().encode(n)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }
+        check(none?.tableFont.numberAlignment == .left && noneBad.isEmpty && AppSettings().tableNumberAlignment == "left"
+              && right?.tableFont.numberAlignment == .right && odd?.tableFont.numberAlignment == .left && oddBad.isEmpty
+              && back?.tableFont.numberAlignment == .center && back?.codeFont.numberAlignment == .left
+              && back?.tableFont.fontOnly == CodeFont.defaultSetting(.table).fontOnly,
+              "number alignment: left by default and in files from before it, saved and read back with the tables' font, an unknown value read as left")
+        // Applied with the fonts: left changes no revision (grids drawn as before); another value makes grids again.
+        CodeFont.apply(table: CodeFont.defaultSetting(.table), code: FontSetting())
+        let leftRev = CodeFont.model.tableRevision, leftNow = CodeFont.numberAlignment
+        var r = CodeFont.defaultSetting(.table)
+        r.numberAlignment = .right
+        CodeFont.apply(table: r, code: FontSetting())
+        let rightRev = CodeFont.model.tableRevision, rightNow = CodeFont.numberAlignment
+        check(leftNow == .left && !leftRev.contains("numbers") && rightNow == .right && rightRev == leftRev + "|numbers-right"
+              && CodeFont.normalized(r).numberAlignment == .right && r.fontOnly == CodeFont.defaultSetting(.table),
+              "number alignment: applied with the tables' font (\(rightRev)); left leaves the revision as before; Use Default Font's comparison leaves it out")
+        check(NumberAlignment.allCases.map(\.text) == [.left, .center, .right]
+              && NumberAlignment.allCases.allSatisfy { !$0.title.isEmpty && !$0.title.contains("(") },
+              "number alignment: three choices, Left, Centre and Right, each with its label")
+
+        // What a number is: SQL column types as the filters read them, booleans not; MongoDB kinds.
+        let cols = [ColumnInfo(name: "id", typeName: "int4"), ColumnInfo(name: "name", typeName: "text"), ColumnInfo(name: "total", typeName: "numeric(10,2)"),
+                    ColumnInfo(name: "ratio", typeName: "float8"), ColumnInfo(name: "paid", typeName: "bool"), ColumnInfo(name: "at", typeName: "timestamptz"),
+                    ColumnInfo(name: "calc", typeName: ""), ColumnInfo(name: "cash", typeName: "money")]
+        let sqlite = [ColumnInfo(name: "n", typeName: "INTEGER"), ColumnInfo(name: "x", typeName: ""), ColumnInfo(name: "t", typeName: "TEXT"), ColumnInfo(name: "r", typeName: "REAL")]
+        let bq = [ColumnInfo(name: "n", typeName: "INT64"), ColumnInfo(name: "s", typeName: "STRING"), ColumnInfo(name: "a", typeName: "ARRAY<INT64>")]
+        check(GridData.numberColumns(cols, dialect: .postgres) == [0, 2, 3] && GridData.numberColumns(sqlite, dialect: .sqlite) == [0, 3]
+              && GridData.numberColumns(bq, dialect: .bigquery) == [0]
+              && GridData.numberColumns([ColumnInfo(name: "flag", typeName: "bit")], dialect: .sqlserver).isEmpty,
+              "number alignment: a SQL number column is one whose type reads as a number (integer, decimal, float); text, booleans, dates, money, arrays and untyped expressions are not")
+        let kinds: [[GridCellKind]] = [[.objectId, .number, .number, .string, .null], [.objectId, .missing, .number, .number, .null], [.objectId, .null, .number]]
+        check(GridData.numberColumns(kinds: kinds) == [1, 2] && GridData.numberColumns(kinds: []).isEmpty,
+              "number alignment: a MongoDB column of numbers (missing fields and nulls aside) is a number column; one that mixes in text, or holds only nulls, is not")
+        let docs = [BSONDocument([("_id", .int32(1)), ("qty", .int64(3)), ("price", .double(2.5)), ("sku", .string("A-1"))]),
+                    BSONDocument([("_id", .int32(2)), ("qty", .null), ("price", .string("n/a"))])]
+        let mt = MongoTable.build(docs, flattened: [], version: 1, sorted: nil)
+        check(mt.grid.numberColumns == [0, 1], "number alignment: the MongoDB Table view marks its number columns (_id and qty; price mixes text) (\(mt.grid.numberColumns.sorted()))")
+
+        // The grid: number cells (NULL too) and titles aligned as the setting says, the rest left; a boolean column is
+        // not a number column; the row numbers stay right; editing in place keeps the cell's alignment.
+        for a in [NumberAlignment.right, .center, .left] {
+            var s = CodeFont.defaultSetting(.table)
+            s.numberAlignment = a
+            CodeFont.apply(table: s, code: FontSetting())
+            var data = GridData(columns: [ColumnInfo(name: "id", typeName: "int"), ColumnInfo(name: "note", typeName: "text"),
+                                          ColumnInfo(name: "total", typeName: "decimal"), ColumnInfo(name: "paid", typeName: "tinyint(1)")],
+                                rows: [["1", "first", "149.90", "1"], ["2", "second", nil, "0"]], version: 1)
+            data.numberColumns = GridData.numberColumns(data.columns, dialect: .mysql)
+            data.boolColumns = [3]
+            gridAlignment(data, a, check)
+        }
+        // MongoDB cells: a number aligned on its own in a column that is not a number column; text stays left.
+        var s = CodeFont.defaultSetting(.table)
+        s.numberAlignment = .right
+        CodeFont.apply(table: s, code: FontSetting())
+        var mongo = GridData(columns: [ColumnInfo(name: "price")], rows: [["2.5"], ["n/a"]], version: 1)
+        mongo.kinds = [[.number], [.string]]
+        mongo.numberColumns = GridData.numberColumns(kinds: mongo.kinds)
+        if let t = offscreenGrid(mongo, editable: false) {
+            let r0 = (t.table.rowView(atRow: 0, makeIfNecessary: true) as? GridRowView)?.cellAlignment("c0")
+            let r1 = (t.table.rowView(atRow: 1, makeIfNecessary: true) as? GridRowView)?.cellAlignment("c0")
+            check(mongo.numberColumns.isEmpty && r0?.content == .right && r0?.layer == .right && r1?.content == .left,
+                  "number alignment: a MongoDB number is aligned in a column that mixes in text, the text is not (\(r0?.layer.rawValue ?? "-"), \(r1?.layer.rawValue ?? "-"))")
+            t.close()
+        } else {
+            check(false, "number alignment: the off-screen MongoDB grid is made")
+        }
+        CodeFont.apply(table: FontSetting(), code: FontSetting())
+    }
+
+    /// One grid with `alignment` applied: the cells, the layers that draw them, the titles and an edit in place.
+    @MainActor
+    private static func gridAlignment(_ data: GridData, _ alignment: NumberAlignment, _ check: (Bool, String) -> Void) {
+        guard let g = offscreenGrid(data, editable: true) else { check(false, "number alignment: the off-screen grid is made (\(alignment))"); return }
+        defer { g.close() }
+        let table = g.table
+        let want = alignment.text
+        let mode: CATextLayerAlignmentMode = alignment == .right ? .right : alignment == .center ? .center : .left
+        let rows = (0..<2).compactMap { table.rowView(atRow: $0, makeIfNecessary: true) as? GridRowView }
+        func a(_ r: Int, _ id: String) -> (content: NSTextAlignment, layer: CATextLayerAlignmentMode)? { r < rows.count ? rows[r].cellAlignment(id) : nil }
+        let numbers = [a(0, "c0"), a(0, "c2"), a(1, "c0"), a(1, "c2")]   // row 1's total is NULL
+        let others = [a(0, "c1"), a(0, "c3"), a(1, "c1"), a(1, "c3")]
+        let titles = table.tableColumns.filter { $0.identifier.rawValue != "#" }.map { col -> NSTextAlignment in
+            let t = col.headerCell.attributedStringValue
+            return t.length > 0 ? (t.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment ?? .natural : .natural
+        }
+        check(rows.count == 2 && numbers.allSatisfy { $0?.content == want && $0?.layer == mode }
+              && others.allSatisfy { $0?.content == .left && $0?.layer == .left }
+              && a(0, "#")?.content == .right
+              && titles == [want, .natural, want, .natural],
+              "number alignment \(alignment.rawValue): number cells (NULL too) and their titles \(alignment.rawValue), text and boolean columns left, row numbers right (titles \(titles.map(\.rawValue)))")
+        table.editColumn(3, row: 0, with: nil, select: true)
+        let field = (table.view(atColumn: 3, row: 0, makeIfNecessary: false) as? GridCell)?.editor
+        check(field?.alignment == want && field?.stringValue == "149.90",
+              "number alignment \(alignment.rawValue): a number cell edited in place keeps its alignment (\(String(describing: field?.alignment.rawValue)))")
+        g.window.makeFirstResponder(nil)
+    }
+
+    /// A grid in an off-screen window (never shown), once it has its rows.
+    @MainActor
+    private static func offscreenGrid(_ data: GridData, editable: Bool) -> (window: NSWindow, table: GridTableView, close: () -> Void)? {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: DataGrid(data: data, editable: editable).frame(width: 700, height: 300))
+        var table: GridTableView?
+        let end = Date().addingTimeInterval(5)
+        while table == nil || (table?.numberOfRows ?? 0) == 0, Date() < end {
+            window.contentView?.layoutSubtreeIfNeeded()
+            func walk(_ v: NSView) { if table == nil, let t = v as? GridTableView { table = t }; v.subviews.forEach(walk) }
+            if let c = window.contentView { walk(c) }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        guard let table, table.numberOfRows == data.rows.count else { window.contentView = nil; window.close(); return nil }
+        return (window, table, { window.contentView = nil; window.close() })
     }
 
     // MARK: fixed-width digits
@@ -147,6 +277,14 @@ enum SelfTestFonts {
             heights.append(host.fittingSize.height)
         }
         check(heights.allSatisfy { $0 > 150 }, "fonts: the Tables and fields and the Code cards lay out (\(heights.map { Int($0) }) pt)")
+        // The Tables and fields card with each number alignment: the same height (the control's choice moves nothing).
+        var aligned: [CGFloat] = []
+        for a in NumberAlignment.allCases {
+            store.settings.tableFont.numberAlignment = a
+            aligned.append(NSHostingView(rootView: FontSettingCard(role: .table).environment(store).frame(width: 640)).fittingSize.height)
+        }
+        check(Set(aligned).count == 1 && aligned[0] == heights[0],
+              "fonts: the Tables and fields card has its Number alignment row and keeps its height with each choice (\(aligned.map { Int($0) }) pt)")
     }
 
     private static func decode(_ json: String) -> (AppSettings?, [String]) {

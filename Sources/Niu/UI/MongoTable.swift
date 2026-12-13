@@ -88,6 +88,7 @@ struct MongoTable: Sendable {
         }
         t.grid = GridData(columns: columns, rows: rows, version: version)
         t.grid.kinds = kinds
+        t.grid.numberColumns = GridData.numberColumns(kinds: kinds)
         if let s = sorted, let i = names.firstIndex(of: s.path) { t.grid.sorted = GridSort(column: i, ascending: s.ascending) }
         return t
     }

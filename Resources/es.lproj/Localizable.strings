@@ -1588,6 +1588,11 @@
 "Fixed-width digits" = "Cifras de ancho fijo";
 "Numbers line up in columns: every digit as wide as the others. Letters keep their widths." = "Los números se alinean en columnas: todas las cifras tienen el mismo ancho. Las letras conservan el suyo.";
 "Numbers line up in columns. This font's digits are fixed-width already." = "Los números se alinean en columnas. Las cifras de esta fuente ya tienen ancho fijo.";
+"Number alignment" = "Alineación de los números";
+"Where numbers sit in cells and column titles: tables, query results, the MongoDB Table view and Redis lists. A number is a value of a numeric column type, or a numeric value in MongoDB." = "Dónde se colocan los números en las celdas y los títulos de columna: tablas, resultados de consultas, la vista Tabla de MongoDB y las listas de Redis. Un número es un valor de una columna de tipo numérico, o un valor numérico en MongoDB.";
+"Left (alignment)" = "Izquierda";
+"Centre (alignment)" = "Centro";
+"Right (alignment)" = "Derecha";
 "Preview" = "Vista previa";
 "Search fonts" = "Buscar fuentes";
 "Show Next Tab" = "Mostrar la pestaña siguiente";
