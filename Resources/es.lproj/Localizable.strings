@@ -322,7 +322,7 @@
 "Data folder" = "Carpeta de datos";
 "Reveal" = "Mostrar";
 "Use This Folder" = "Usar esta carpeta";
-"No telemetry, no accounts and no cloud services: Niu only connects to the databases you open." = "Sin telemetría, sin cuentas y sin servicios en la nube: Niu solo se conecta a las bases de datos que abres.";
+"No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version." = "Sin telemetría, sin cuentas y sin servicios en la nube: Niu se conecta a las bases de datos que abres y, si lo permites, a GitHub para buscar una versión nueva.";
 "Encryption key" = "Clave de cifrado";
 "Encrypts the saved passwords. To open them on another Mac, set this same key there. If it is lost, the passwords encrypted with it cannot be recovered." = "Cifra las contraseñas guardadas. Para abrirlas en otro Mac, pon allí esta misma clave. Si se pierde, las contraseñas cifradas con ella no se pueden recuperar.";
 "Hide" = "Ocultar";
@@ -2034,6 +2034,16 @@
 "Filter by type or group, and choose the order" = "Filtra por tipo o grupo y elige el orden";
 "Filtered: some connections are hidden" = "Filtrado: hay conexiones ocultas";
 
+/* Updates (Updates.swift, Settings › General, the app menu) */
+"Check for Updates…" = "Buscar actualizaciones…";
+"Updates" = "Actualizaciones";
+"Automatically check for updates" = "Buscar actualizaciones automáticamente";
+"Once a day Niu asks GitHub, where it is published, whether there is a new version. GitHub sees your IP address and the request carries Niu's version and your language, nothing more. Also Niu › Check for Updates…" = "Una vez al día Niu pregunta a GitHub, donde se publica, si hay una versión nueva. GitHub ve tu dirección IP y la petición lleva la versión de Niu y tu idioma, nada más. También en Niu › Buscar actualizaciones…";
+"Automatically download and install" = "Descargar e instalar automáticamente";
+"A new version is downloaded in the background and installed when you quit Niu." = "La versión nueva se descarga en segundo plano y se instala al salir de Niu.";
+"Updates are off in this copy of Niu: it was built without the key that checks them." = "Las actualizaciones están desactivadas en esta copia de Niu: se compiló sin la clave que las verifica.";
+"Updates are off in this run (a test, demo or separate profile)." = "Las actualizaciones están desactivadas en esta ejecución (una prueba, una demo o un perfil aparte).";
+"Updates could not start: %@" = "Las actualizaciones no se han podido iniciar: %@";
 /* Settings › MCP › Client setup (MCPClientsSection.swift, MCPClients.swift, TOMLDocument.swift) */
 "%@ changed while it was being edited. Nothing was changed; try again." = "%@ ha cambiado mientras se editaba. No se ha cambiado nada; vuelve a intentarlo.";
 "%@ did not answer in time." = "%@ no ha respondido a tiempo.";

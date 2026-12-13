@@ -231,7 +231,7 @@ enum ScreenshotRunner {
             frames = view == "completion" ? 900 : 480
         case "about":
             // The standard About panel (name, version and icon come from the bundle).
-            NSApp.orderFrontStandardAboutPanel(nil)
+            app.showAbout()
             let window = app.window
             target = { NSApp.windows.first { $0 is NSPanel && $0.isVisible && $0 !== window } }
             if AppDelegate.screenshotBehind { target()?.orderBack(nil) }

@@ -40,6 +40,14 @@ Security and choose "Open Anyway", or run:
 xattr -dr com.apple.quarantine /Applications/Niu.app
 ```
 
+### Updates
+
+Niu can update itself, with [Sparkle](https://sparkle-project.org): Niu › Check for Updates…, or once a day if you say
+yes when Niu asks on its second launch (Settings › General changes it). Only a new version is offered, never a rebuild
+of the one you have, and only a download signed with Niu's own update key is installed. Because Niu is signed ad hoc
+rather than with a Developer ID, Sparkle removes the quarantine flag from the version it installs, so macOS should open
+it without asking again (tested only on a copy that was never quarantined; if macOS does ask, use the steps above).
+
 ## Build it yourself
 
 You need macOS 26 with Xcode 26 or later.
@@ -59,7 +67,9 @@ How each part of the app behaves is written down in [MECHANICS.md](MECHANICS.md)
 ## Privacy
 
 No account, no analytics, no crash reporting. Connections are YAML files in a folder you choose, and saved passwords
-are encrypted. The only network traffic is to the databases you connect to.
+are encrypted. Besides the databases you connect to, the only network traffic is the update check, and only if you
+allow it: once a day, one request to GitHub carrying Niu's version and your language ([MECHANICS.md](MECHANICS.md),
+"Updates").
 
 ## Support
 
@@ -69,5 +79,5 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 ## Licence
 
-[Apache License 2.0](LICENSE). Falciot Niu is an independent project, not affiliated with any of the database engines
+[Apache License 2.0](LICENSE). Niu.app includes Sparkle, under the MIT licence: see [NOTICE](NOTICE). Falciot Niu is an independent project, not affiliated with any of the database engines
 or products it works with.
