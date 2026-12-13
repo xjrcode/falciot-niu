@@ -61,6 +61,12 @@ How each part of the app behaves is written down in [MECHANICS.md](MECHANICS.md)
 No account, no analytics, no crash reporting. Connections are YAML files in a folder you choose, and saved passwords
 are encrypted. The only network traffic is to the databases you connect to.
 
+## Support
+
+Niu is free and open source. If it is useful to you, you can buy me a coffee:
+
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/xjrcode)
+
 ## Licence
 
 [Apache License 2.0](LICENSE). Falciot Niu is an independent project, not affiliated with any of the database engines
