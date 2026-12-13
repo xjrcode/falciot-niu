@@ -1,0 +1,81 @@
+# Builds Niu.app on every push and pull request, and publishes a release when a version tag (v1.2.3) is pushed.
+# The app is not signed with a Developer ID nor notarised: it carries an ad-hoc signature only.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # macOS 26 and its Xcode are needed: the app links against the macOS 26 SDK and actool compiles the .icon file.
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write   # to create the release; unused on ordinary pushes
+    env:
+      APP_NAME: Niu
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Version
+        # A tag v1.2.3 builds version 1.2.3; any other run keeps the version written in build-app.sh.
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            echo "VERSION=${REF_NAME#v}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        run: ./build-app.sh
+
+      - name: Package
+        run: |
+          APP="build/$APP_NAME.app"
+          codesign --verify --deep --strict "$APP"
+          V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          ZIP="$APP_NAME-$V-macos-$(uname -m).zip"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+          if-no-files-found: error
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          **Install:** download \`$ZIP\`, unzip it and drag $APP_NAME to Applications. Requires macOS 26 or later on Apple silicon.
+
+          **First launch:** this build is not signed with an Apple Developer ID, so macOS blocks it the first time. Open
+          System Settings › Privacy & Security and choose "Open Anyway", or run:
+
+              xattr -dr com.apple.quarantine /Applications/$APP_NAME.app
+          NOTES
+          gh release create "$REF_NAME" "$ZIP" "$ZIP.sha256" --title "$APP_NAME ${REF_NAME#v}" --notes-file notes.md --generate-notes --verify-tag

@@ -3,6 +3,9 @@
 set -e
 cd "$(dirname "$0")"
 swift build -c release
+# The version shown in About. The release workflow sets VERSION from the tag (v1.2.3) and BUILD from the run number.
+VERSION="${VERSION:-0.2}"
+BUILD="${BUILD:-2}"
 # The bundle to write; override it (APP=build/dev/Niu.app) to build beside a copy that is running.
 APP="${APP:-build/Niu.app}"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -41,8 +44,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>local.niu.app</string>
   <key>CFBundleExecutable</key><string>Niu</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.2</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
