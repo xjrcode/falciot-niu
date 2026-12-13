@@ -1,11 +1,11 @@
-# Builds Niu.app on every push and pull request, and publishes a release when a version tag (v1.2.3) is pushed.
+# Builds Niu.app on every push and pull request. A push to main also publishes it as the release of the version
+# written in build-app.sh, with a disk image and a zip to download.
 # The app is not signed with a Developer ID nor notarised: it carries an ad-hoc signature only.
 name: Build
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -22,11 +22,9 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
-      contents: write   # to create the release; unused on ordinary pushes
+      contents: write   # to publish the release and move its tag
     env:
       APP_NAME: Niu
-      REF_TYPE: ${{ github.ref_type }}
-      REF_NAME: ${{ github.ref_name }}
       BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
@@ -37,45 +35,61 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Version
-        # A tag v1.2.3 builds version 1.2.3; any other run keeps the version written in build-app.sh.
-        run: |
-          if [ "$REF_TYPE" = tag ]; then
-            echo "VERSION=${REF_NAME#v}" >> "$GITHUB_ENV"
-          fi
-
       - name: Build
         run: ./build-app.sh
 
       - name: Package
+        # A zip and a disk image of the same app, each with its SHA-256. The version is the one written in build-app.sh.
         run: |
           APP="build/$APP_NAME.app"
           codesign --verify --deep --strict "$APP"
           V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
-          ZIP="$APP_NAME-$V-macos-$(uname -m).zip"
-          ditto -c -k --keepParent "$APP" "$ZIP"
-          shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
-          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+          BASE="$APP_NAME-$V-macos-$(uname -m)"
+          ditto -c -k --keepParent "$APP" "$BASE.zip"
+          STAGE=$(mktemp -d)
+          ditto "$APP" "$STAGE/$APP_NAME.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO "$BASE.dmg"
+          hdiutil verify "$BASE.dmg"
+          shasum -a 256 "$BASE.zip" | tee "$BASE.zip.sha256"
+          shasum -a 256 "$BASE.dmg" | tee "$BASE.dmg.sha256"
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ZIP }}
+          name: ${{ env.BASE }}
           path: |
-            ${{ env.ZIP }}
-            ${{ env.ZIP }}.sha256
+            ${{ env.BASE }}.zip
+            ${{ env.BASE }}.zip.sha256
+            ${{ env.BASE }}.dmg
+            ${{ env.BASE }}.dmg.sha256
           if-no-files-found: error
 
       - name: Release
-        if: github.ref_type == 'tag'
+        # Every push to main publishes the release of the version in build-app.sh: the first push of a version creates
+        # it (tag v<version>); later pushes replace its files and move the tag to the new commit. A new version in
+        # build-app.sh starts a new release and leaves the earlier ones as they are.
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          TAG="v$V"
           cat > notes.md <<NOTES
-          **Install:** download \`$ZIP\`, unzip it and drag $APP_NAME to Applications. Requires macOS 26 or later on Apple silicon.
+          Build $BUILD, from commit ${GITHUB_SHA:0:7}.
+
+          **Install:** download \`$BASE.dmg\`, open it and drag $APP_NAME to Applications (or download \`$BASE.zip\` and unzip it). Requires macOS 26 or later on Apple silicon.
 
           **First launch:** this build is not signed with an Apple Developer ID, so macOS blocks it the first time. Open
           System Settings › Privacy & Security and choose "Open Anyway", or run:
 
               xattr -dr com.apple.quarantine /Applications/$APP_NAME.app
           NOTES
-          gh release create "$REF_NAME" "$ZIP" "$ZIP.sha256" --title "$APP_NAME ${REF_NAME#v}" --notes-file notes.md --generate-notes --verify-tag
+          FILES=("$BASE.dmg" "$BASE.dmg.sha256" "$BASE.zip" "$BASE.zip.sha256")
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "$APP_NAME $V" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "$APP_NAME $V" --notes-file notes.md --latest
+          fi
