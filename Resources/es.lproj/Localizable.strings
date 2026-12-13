@@ -2028,3 +2028,8 @@
 "documents not counted" = "documentos sin contar";
 "system collections can't be copied" = "las colecciones del sistema no se pueden copiar";
 "views can't be copied" = "las vistas no se pueden copiar";
+"Sort by" = "Ordenar por";
+"Last connection" = "Última conexión";
+"Filter and sort connections" = "Filtrar y ordenar conexiones";
+"Filter by type or group, and choose the order" = "Filtra por tipo o grupo y elige el orden";
+"Filtered: some connections are hidden" = "Filtrado: hay conexiones ocultas";

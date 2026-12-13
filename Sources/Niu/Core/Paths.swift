@@ -134,6 +134,12 @@ struct AppSettings: Codable, Equatable {
     /// A database's objects in the sidebar: in Tables, Views, Functions… folders (true, the default), or in one
     /// alphabetical list.
     var sidebarGroupObjects = true
+    /// The order of the sidebar's connections: "tag" (sections by environment, the default), "group" or "lastUsed"
+    /// (`ConnectionSort`).
+    var sidebarConnectionSort = "tag"
+    /// When each connection last connected on this Mac (its id → seconds since 1970), for the "last connection"
+    /// order. Ids of deleted connections are dropped when the next one is noted.
+    var connectionLastUsed: [String: Double] = [:]
     /// Format (⌘I) in the query editor: spaces per level (1–8), or a tab per level.
     var formatIndentWidth = 2
     var formatUseTabs = false
@@ -191,6 +197,8 @@ struct AppSettings: Codable, Equatable {
         tabScope = value(.tabScope, "connection")
         sidebarDensity = value(.sidebarDensity, "comfortable")
         sidebarGroupObjects = value(.sidebarGroupObjects, true)
+        sidebarConnectionSort = value(.sidebarConnectionSort, "tag")
+        connectionLastUsed = value(.connectionLastUsed, [:])
         formatIndentWidth = value(.formatIndentWidth, 2)
         formatUseTabs = value(.formatUseTabs, false)
         mongo = value(.mongo, MongoSettings())

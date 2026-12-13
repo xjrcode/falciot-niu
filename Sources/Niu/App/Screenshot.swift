@@ -71,6 +71,14 @@ enum ScreenshotRunner {
         if let d = ProcessInfo.processInfo.environment["NIU_SCREENSHOT_SIDEBAR_DENSITY"].flatMap(SidebarDensity.init(rawValue:)) {
             app.store.settings.sidebarDensity = d.rawValue
         }
+        // NIU_SCREENSHOT_CONNECTION_SORT=group|lastUsed and NIU_SCREENSHOT_FILTER_KINDS=mongo,postgres: any scene with
+        // the sidebar's connections in that order or filtered to those kinds (the header's filter menu).
+        if let v = ProcessInfo.processInfo.environment["NIU_SCREENSHOT_CONNECTION_SORT"] {
+            app.store.settings.sidebarConnectionSort = ConnectionSort(setting: v).rawValue
+        }
+        if let v = ProcessInfo.processInfo.environment["NIU_SCREENSHOT_FILTER_KINDS"] {
+            main.connectionFilter.kinds = Set(v.split(separator: ",").compactMap { DBKind(rawValue: String($0)) })
+        }
 
         switch view {
         case "empty":

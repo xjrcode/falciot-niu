@@ -37,6 +37,30 @@ enum SelfTestTable {
               "sidebar: connected connections move to Connected on top and back when they disconnect")
         let found = SidebarGrouping.sections(all, connected: { on.contains($0) }, shown: { $0.name.contains("prod") })
         check(keys(found) == ["connected:a-prod", "production:g-prod"], "sidebar: the search runs across every section; empty sections are left out")
+        // The header's filter menu: the other two orders, and the filter by kind and group.
+        var more = all
+        more.append(conn("h-local", .local, "analytics")); more[1].kind = .mongo; more[4].kind = .mongo
+        let byGroup = SidebarGrouping.sections(more, sort: .group, connected: { $0 == more[0].id }, shown: { _ in true })
+        check(keys(byGroup) == ["connected:a-prod", "group:analytics:h-local", "group:Shop:d-local", "group::b-local,c-stage,e-dev,f-test,g-prod"],
+              "sidebar: by group, a section per group in alphabetical order (case ignored), no group last, Connected on top (\(keys(byGroup)))")
+        let times: [UUID: Double] = [more[5].id: 300, more[2].id: 100, more[6].id: 300]
+        let recent = SidebarGrouping.sections(more, sort: .lastUsed, lastUsed: { times[$0] }, connected: { _ in false }, shown: { _ in true })
+        check(keys(recent) == ["recent:f-test,g-prod,c-stage,a-prod,b-local,d-local,e-dev,h-local"],
+              "sidebar: by last connection, the most recent first (equal times in the store's order), the never connected after them (\(keys(recent)))")
+        var f = ConnectionFilter(kinds: [.mongo], groups: [])
+        check(more.filter(f.shows).map(\.name) == ["b-local", "e-dev"] && ConnectionFilter().isEmpty && more.allSatisfy(ConnectionFilter().shows),
+              "sidebar filter: by kind; an empty filter shows everything")
+        f = ConnectionFilter(kinds: [.mongo, .postgres], groups: ["", "Shop"])
+        check(more.filter(f.shows).map(\.name) == ["a-prod", "b-local", "c-stage", "d-local", "e-dev", "f-test", "g-prod"]
+              && more.filter(ConnectionFilter(kinds: [.mongo], groups: ["Shop"]).shows).isEmpty,
+              "sidebar filter: several kinds or groups add up; kind and group must both match (\"\" is no group)")
+        let gone = ConnectionFilter(kinds: [.redis, .mongo], groups: ["Old name"]).effective(in: more)
+        check(gone == ConnectionFilter(kinds: [.mongo], groups: []) && ConnectionSort(setting: "nonsense") == .tag && ConnectionSort(setting: "lastUsed") == .lastUsed,
+              "sidebar filter: kinds and groups that no connection has any more stop filtering; an unknown order reads as by tag")
+        var s = AppSettings(); s.sidebarConnectionSort = "group"; s.connectionLastUsed = ["x": 12]
+        let back = (try? JSONEncoder().encode(s)).flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }
+        check(back?.sidebarConnectionSort == "group" && back?.connectionLastUsed == ["x": 12] && AppSettings().sidebarConnectionSort == "tag",
+              "sidebar: the order and the last connection times are kept in the settings (by tag by default)")
     }
 
     // MARK: filters

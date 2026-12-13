@@ -92,6 +92,8 @@ final class MainModel {
     /// Groups, connections and item folders that are closed in the sidebar ("g:", "c:", "f:" + id). Everything else
     /// is open: a new group shows its connections, a new connection its tables.
     var collapsed: Set<String> = []
+    /// Which connections the sidebar lists (its header's filter menu), for this session.
+    var connectionFilter = ConnectionFilter()
     /// The sidebar's search. Starting one remembers how the sidebar was (sections open, selection, scroll); clearing it
     /// puts all of that back (`SidebarPlace`).
     var search = "" {
@@ -510,10 +512,20 @@ final class MainModel {
         ws.screenshotScript = screenshot
         ws.ask = { [weak self] q in self?.confirmation = q }
         ws.onSSHLogin = { [weak self] n in self?.askSSHLogin(c, n) }
+        ws.onConnected = { [weak self] in self?.noteConnected(c.id) }
         adopt(ws, c.id)
         selectedConnection = c.id
         collapsed.remove("c:" + c.id.uuidString)
         ws.start()
+    }
+
+    /// A connection connected: the time is kept for the sidebar's "last connection" order (settings, this Mac).
+    func noteConnected(_ id: UUID, at time: Date = Date()) {
+        let known = Set(store.connections.map(\.id.uuidString))
+        var used = store.settings.connectionLastUsed.filter { known.contains($0.key) }
+        used[id.uuidString] = time.timeIntervalSince1970
+        store.settings.connectionLastUsed = used
+        store.settings.save()
     }
 
     func disconnect(_ id: UUID) {

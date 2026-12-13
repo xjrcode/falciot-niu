@@ -125,6 +125,8 @@ final class WorkspaceModel {
     @ObservationIgnored var ask: ((Confirmation) -> Void)?
     /// ssh refused the login for want of the SSH password or a key's passphrase (the window asks and connects again).
     @ObservationIgnored var onSSHLogin: ((SSHCredentialNeeded) -> Void)?
+    /// Called once the session is connected (the sidebar's "last connection" order).
+    @ObservationIgnored var onConnected: (() -> Void)?
 
     init(session: DBSession) {
         self.session = session
@@ -214,6 +216,7 @@ final class WorkspaceModel {
             opening = true
             defer { opening = false }
             state = .ready
+            onConnected?()
             await loadDatabases()
             await loadFeatures()
             if kind == .bigquery {

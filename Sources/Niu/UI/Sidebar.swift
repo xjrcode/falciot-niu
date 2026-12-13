@@ -6,18 +6,65 @@ import AppKit
 /// (group, then name) is kept, so a connection that connects or disconnects moves between its environment and
 /// Connected at a predictable place. Every connection has a tag (new ones start as Local), so there is no untagged
 /// section. Empty sections are left out.
+///
+/// That is the order by tag (`ConnectionSort.tag`, the default). The header's filter menu offers two more: by group
+/// (a section per group in alphabetical order, the connections without one last, each section by name) and by last
+/// connection (one section, the most recently connected first, those never connected after them in the store's
+/// order). Connected stays on top in the three.
 enum SidebarGrouping {
-    static func sections(_ all: [ConnectionConfig], connected: (UUID) -> Bool, shown: (ConnectionConfig) -> Bool)
+    /// Section keys: "connected", an environment tag's raw value, "group:<name>" ("group:" for no group), "recent".
+    static func sections(_ all: [ConnectionConfig], sort: ConnectionSort = .tag, lastUsed: (UUID) -> Double? = { _ in nil },
+                         connected: (UUID) -> Bool, shown: (ConnectionConfig) -> Bool)
         -> [(key: String, connections: [ConnectionConfig])] {
-        var on: [ConnectionConfig] = []
-        var byTag: [EnvTag: [ConnectionConfig]] = [:]
-        for c in all where shown(c) {
-            if connected(c.id) { on.append(c) } else { byTag[c.tag, default: []].append(c) }
-        }
+        var on: [ConnectionConfig] = [], off: [ConnectionConfig] = []
+        for c in all where shown(c) { if connected(c.id) { on.append(c) } else { off.append(c) } }
         var out: [(key: String, connections: [ConnectionConfig])] = []
         if !on.isEmpty { out.append(("connected", on)) }
-        for t in EnvTag.allCases { if let list = byTag[t], !list.isEmpty { out.append((t.rawValue, list)) } }
+        switch sort {
+        case .tag:
+            let byTag = Dictionary(grouping: off, by: \.tag)
+            for t in EnvTag.allCases { if let list = byTag[t], !list.isEmpty { out.append((t.rawValue, list)) } }
+        case .group:
+            let byGroup = Dictionary(grouping: off, by: \.group)
+            let names = byGroup.keys.filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            for g in names + (byGroup[""] == nil ? [] : [""]) {
+                let list = (byGroup[g] ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                out.append(("group:" + g, list))
+            }
+        case .lastUsed:
+            // Stable: equal times (and the never connected, all "0") keep the store's order.
+            let list = off.enumerated().sorted {
+                let a = lastUsed($0.element.id) ?? 0, b = lastUsed($1.element.id) ?? 0
+                return a == b ? $0.offset < $1.offset : a > b
+            }.map(\.element)
+            if !list.isEmpty { out.append(("recent", list)) }
+        }
         return out
+    }
+}
+
+/// How the sidebar orders its connections (the header's filter menu; `AppSettings.sidebarConnectionSort`).
+enum ConnectionSort: String, CaseIterable, Sendable {
+    case tag, group, lastUsed
+    init(setting: String) { self = ConnectionSort(rawValue: setting) ?? .tag }
+}
+
+/// Which connections the sidebar lists (the header's filter menu): of some kinds, of some groups ("" is "no group").
+/// Empty sets filter nothing. Kept for the session only, so a filter never hides connections at the next launch.
+struct ConnectionFilter: Equatable, Sendable {
+    var kinds: Set<DBKind> = []
+    var groups: Set<String> = []
+
+    var isEmpty: Bool { kinds.isEmpty && groups.isEmpty }
+
+    /// Without the kinds and groups no connection has any more (the last one of a kind deleted, a group renamed):
+    /// a filter on something that is gone would hide everything with nothing in the menu to untick.
+    func effective(in all: [ConnectionConfig]) -> ConnectionFilter {
+        ConnectionFilter(kinds: kinds.intersection(all.map(\.kind)), groups: groups.intersection(all.map(\.group)))
+    }
+
+    func shows(_ c: ConnectionConfig) -> Bool {
+        (kinds.isEmpty || kinds.contains(c.kind)) && (groups.isEmpty || groups.contains(c.group))
     }
 }
 
@@ -37,7 +84,12 @@ private struct GroupSection: Identifiable {
         ids = list.map(\.id)
         connections = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
-    var title: String { key == "connected" ? L("Connected (group)") : L(EnvTag(rawValue: key)?.title ?? key) }
+    var title: String {
+        if key == "connected" { return L("Connected (group)") }
+        if key == "recent" { return L("Last connection") }
+        if key.hasPrefix("group:") { let g = String(key.dropFirst(6)); return g.isEmpty ? L("No group") : g }
+        return L(EnvTag(rawValue: key)?.title ?? key)
+    }
 }
 
 /// Group → connection → items.
@@ -58,8 +110,11 @@ struct SidebarView: View {
         let q = query
         // Under Connected only once connected: a connecting one stays in its environment (with a spinner), and one whose
         // session failed stays there with its red dot and failed screen, so a failed attempt moves nothing in the list.
-        return SidebarGrouping.sections(store.connections, connected: { main.isConnected($0) },
-                                        shown: { q.isEmpty || (main.searchIncludes($0.id) && matches($0, q)) })
+        let filter = main.connectionFilter.effective(in: store.connections)
+        let used = store.settings.connectionLastUsed
+        return SidebarGrouping.sections(store.connections, sort: ConnectionSort(setting: store.settings.sidebarConnectionSort),
+                                        lastUsed: { used[$0.uuidString] }, connected: { main.isConnected($0) },
+                                        shown: { filter.shows($0) && (q.isEmpty || (main.searchIncludes($0.id) && matches($0, q))) })
             .map { GroupSection(key: $0.key, connections: $0.connections) }
     }
 
@@ -1032,6 +1087,61 @@ private struct PasteCollectionItem: View {
 
 // MARK: - Header and footer
 
+/// The header's filter button: how the connections are ordered (kept in the settings) and which are listed, by kind
+/// and by group (for the session). Only the kinds and groups that some connection has are offered. The icon is
+/// filled and tinted while a filter is on.
+private struct ConnectionFilterMenu: View {
+    @Environment(MainModel.self) var main
+    @Environment(ConnectionStore.self) var store
+    /// The filter in force (`ConnectionFilter.effective`).
+    let filter: ConnectionFilter
+
+    var body: some View {
+        let kinds = DBKind.allCases.filter { k in store.connections.contains { $0.kind == k } }
+        let all = Set(store.connections.map(\.group))
+        let groups = all.filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        Menu {
+            Picker("Sort by", selection: Binding(get: { ConnectionSort(setting: store.settings.sidebarConnectionSort) },
+                                                 set: { store.settings.sidebarConnectionSort = $0.rawValue; store.settings.save() })) {
+                Text("Tag").tag(ConnectionSort.tag)
+                Text("Group").tag(ConnectionSort.group)
+                Text("Last connection").tag(ConnectionSort.lastUsed)
+            }
+            .pickerStyle(.inline)
+            if kinds.count > 1 {
+                Section("Type") {
+                    ForEach(kinds) { k in
+                        Toggle(k.title, isOn: Binding(get: { filter.kinds.contains(k) }, set: { on in
+                            var f = filter
+                            if on { f.kinds.insert(k) } else { f.kinds.remove(k) }
+                            main.connectionFilter = f
+                        }))
+                    }
+                }
+            }
+            if !groups.isEmpty {
+                Section("Group") {
+                    ForEach(groups + (all.contains("") ? [""] : []), id: \.self) { g in
+                        Toggle(g.isEmpty ? L("No group") : g, isOn: Binding(get: { filter.groups.contains(g) }, set: { on in
+                            var f = filter
+                            if on { f.groups.insert(g) } else { f.groups.remove(g) }
+                            main.connectionFilter = f
+                        }))
+                    }
+                }
+            }
+            Divider()
+            Button("Show All") { main.connectionFilter = ConnectionFilter() }.disabled(filter.isEmpty)
+        } label: {
+            Image(systemName: filter.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                .foregroundStyle(filter.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.paletteTint))
+        }
+        .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize()
+        .iconControl(L("Filter and sort connections"), help: filter.isEmpty ? L("Filter by type or group, and choose the order")
+                                                                              : L("Filtered: some connections are hidden"))
+    }
+}
+
 private struct SidebarHeader: View {
     @Environment(MainModel.self) var main
     @Environment(ConnectionStore.self) var store
@@ -1058,8 +1168,13 @@ private struct SidebarHeader: View {
                 Image(systemName: "cylinder.split.1x2").foregroundStyle(Color.paletteIcon)
             }
             .lineLimit(1)
-            Text(verbatim: "\(store.connections.count)").font(.caption).foregroundStyle(.sidebarTertiary)
+            let filter = main.connectionFilter.effective(in: store.connections)
+            let total = store.connections.count
+            // With a filter on: how many of them it leaves.
+            Text(verbatim: filter.isEmpty ? "\(total)" : "\(store.connections.filter(filter.shows).count)/\(total)")
+                .font(.caption).foregroundStyle(.sidebarTertiary).monospacedDigit()
             Spacer(minLength: 0)
+            ConnectionFilterMenu(filter: filter)
             Menu {
                 Button("New Connection…") { main.newConnection() }
                 Button("Open File…") { main.chooseFile() }

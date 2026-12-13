@@ -180,7 +180,18 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   search, a connection moving to or from Connected).
 - Sidebar: a search field, the "Connections" header with the count and a + menu (New Connection…, Open File…,
   Import…), the connections in sections, and at the bottom the database and schema of the selected connection.
-- Sections (`SidebarGrouping`): "Connected" first (every connection that is connected, `MainModel.isConnected`; one
+- The header's filter button (beside +, `ConnectionFilterMenu`): a menu with the order (Sort by: Tag, the default;
+  Group; Last connection; `sidebarConnectionSort` in the settings), the kinds to list (Type: one tick per kind some
+  connection has, shown when there are two or more) and the groups to list (Group: one tick per group, plus "No
+  group" when some connection has none), and Show All. Ticks add up within Type and within Group; a connection must
+  match both. The filter lasts for the session only (`MainModel.connectionFilter`): nothing is hidden at the next
+  launch. While it is on the icon is filled and tinted and the count reads "shown/total". A kind or group that no
+  connection has any more stops filtering (`ConnectionFilter.effective`). The search runs within what the filter shows.
+  By group: Connected, then a section per group in alphabetical order (by name inside), "No group" last. By last
+  connection: Connected, then one "Last connection" section, the most recently connected first; those never
+  connected follow in the store's order. The time is noted when a session connects (`MainModel.noteConnected`, not
+  on a failed attempt) and kept per Mac in the settings (`connectionLastUsed`), not in the connection's file.
+- Sections (`SidebarGrouping`), by tag: "Connected" first (every connection that is connected, `MainModel.isConnected`; one
   that is connecting stays in its environment with a spinner on its row until connected, so a connect that fails
   moves nothing in the list),
   then the others by environment tag in the tag's order: Local, Development, Testing, Staging, Production last. Each
