@@ -946,7 +946,8 @@ private struct WaitingSection: View {
 @MainActor
 func pendingToggle(_ title: String, on: Bool, server: Bool, disabled: Bool = false, help: String = "",
                            set: @escaping @MainActor @Sendable (Bool) -> Void) -> some View {
-    Toggle(isOn: Binding(get: { on }, set: set)) {
+    // A closure, not `set` itself: handing the function over made Swift 6.3's compiler crash (a thunk it could not emit).
+    Toggle(isOn: Binding(get: { on }, set: { set($0) })) {
         Text(verbatim: title).foregroundStyle(on != server ? Color.orange : .primary)
     }
     .disabled(disabled)
