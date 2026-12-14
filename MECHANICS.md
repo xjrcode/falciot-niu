@@ -398,6 +398,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   connection, choosing another data folder, quitting. Reloading a table, sorting, paging, changing the page size and
   applying a filter or Show All ask too, for that table only.
 - Nothing selected: the mark, one line, and New Connection…, Open a SQLite or CSV File…, Import…
+- Finder's Open With lists Niu for SQLite files (`.sqlite`, `.sqlite3`, `.db`, `.db3`) and for CSV and TSV files
+  (`CFBundleDocumentTypes` in build-app.sh, as an alternate: never the default app). The file opens as a connection, the
+  one that already points at it if there is one (`MainModel.openFile`). Not checked in Finder.
 - Notices and errors appear one at a time in a banner at the bottom of the window, with a close button.
 - While a scroll is going on in the main window it is not movable, and it is again 0.15 s after the last scroll event
   (`WindowDragPause`). The content reaches under the title bar, so with a movable window AppKit works out the drag

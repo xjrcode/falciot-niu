@@ -72,6 +72,9 @@ if ! xcrun actool "$(pwd)/Resources/AppIcon.icon" --app-icon AppIcon --compile "
   echo "build-app.sh: actool failed compiling the icon; see .build/icon/actool.log" >&2; exit 1
 fi
 
+# CFBundleDocumentTypes offers Niu in Finder's Open With for SQLite files (.sqlite, .sqlite3, .db, .db3: the system has
+# no type for them, so one is imported) and for CSV and TSV files, as an alternate: it never takes over as the default
+# app. The file arrives at AppDelegate.application(_:openFile:), which opens it as a connection.
 # CFBundleVersion is VERSION, not BUILD: Sparkle compares it with the appcast's sparkle:version, so a rebuild of the
 # same version is never offered (MECHANICS.md, "Updates"). The build number is NiuBuildNumber.
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -95,6 +98,38 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>SQLite database</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>xjrcode.niu.sqlite-database</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Delimited text</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.comma-separated-values-text</string>
+        <string>public.tab-separated-values-text</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>xjrcode.niu.sqlite-database</string>
+      <key>UTTypeDescription</key><string>SQLite database</string>
+      <key>UTTypeConformsTo</key><array><string>public.database</string><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>sqlite</string><string>sqlite3</string><string>db</string><string>db3</string></array>
+      </dict>
+    </dict>
+  </array>
   <key>SUFeedURL</key><string>$FEED_URL</string>
   $UPDATE_KEY_PLIST
   <key>SUEnableSystemProfiling</key><false/>
