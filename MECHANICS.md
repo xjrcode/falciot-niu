@@ -868,8 +868,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   connection's own queue; Disconnect stops it even while Connect is still running, and nothing runs on a connection
   after its Disconnect.
 - A tab's title and the line under it (`TabHeader`: a table's name and "Table · primary key …", and the same header
-  on every other kind of tab) are selectable text: drag or double-click to select, ⌘C copies. When the name is cut in
-  the middle for lack of room, what is copied is still the whole name.
+  on every other kind of tab) are selectable text: drag or double-click to select, ⌘C copies. Not checked: what is copied
+  when the name is cut in the middle for lack of room.
 
 ## Foreign keys
 
