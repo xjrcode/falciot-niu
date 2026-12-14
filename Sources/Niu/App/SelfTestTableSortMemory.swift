@@ -84,8 +84,10 @@ enum SelfTestTableSortMemory {
         check(r.grid.sorted == GridSort(column: 0, ascending: false), "sort memory: the grid is told which column is sorted, and which way")
         let shown = headerIndicator(r.grid)
         check(shown?.0 == 0 && shown?.1 == false, "sort memory: the header shows the sort indicator on id, descending (\(String(describing: shown)))")
-        check(Array(r.headerMenu(column: 2).map(\.title).suffix(3)) == [L("Sort Ascending"), L("Sort Descending"), L("Clear Sort")],
-              "sort memory: a column title's menu sorts either way and clears the sort")
+        let titles = r.headerMenu(column: 2).map(\.title)
+        let sortAt = titles.firstIndex(of: L("Sort Ascending")) ?? titles.count
+        check(Array(titles[sortAt...].prefix(3)) == [L("Sort Ascending"), L("Sort Descending"), L("Clear Sort")],
+              "sort memory: a column title's menu sorts either way and clears the sort (\(titles))")
 
         // Another column, ascending: the key still breaks ties; the Settings default does not apply.
         TablePrefs.value.defaultSort = .keyDescending

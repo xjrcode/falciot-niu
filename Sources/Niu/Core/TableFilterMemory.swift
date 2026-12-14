@@ -8,7 +8,8 @@ struct TableSort: Codable, Equatable, Sendable {
 
 /// A table tab's filter as kept between launches: the bar's rows, how ticked rows combine, whether the bar is shown,
 /// and the filter that runs (the rows as they were applied, and how they combined; nil when none runs). With them, the
-/// rows' sort (nil: none chosen, the Settings default applies): what the page query asks for, as the filter is.
+/// rows' sort (nil: none chosen, the Settings default applies): what the page query asks for, as the filter is; and the
+/// order the grid's column titles were dragged to (`GridColumns.arranged`; nil: the table's own order).
 struct TableFilterState: Codable, Equatable, Sendable {
     var rules: [FilterRule] = []
     var combine = FilterCombine.and
@@ -16,21 +17,25 @@ struct TableFilterState: Codable, Equatable, Sendable {
     var running: [FilterRule]?
     var runningCombine = FilterCombine.and
     var sort: TableSort?
+    /// Every column of the table by name, in the order the person put them in by dragging titles (those the Columns
+    /// popover leaves out included, where they were). Nil: the table's own order (Table or A–Z, the Columns popover's).
+    var columnOrder: [String]?
 
     init(rules: [FilterRule] = [], combine: FilterCombine = .and, showBar: Bool = false, running: [FilterRule]? = nil,
-         runningCombine: FilterCombine = .and, sort: TableSort? = nil) {
+         runningCombine: FilterCombine = .and, sort: TableSort? = nil, columnOrder: [String]? = nil) {
         self.rules = rules
         self.combine = combine
         self.showBar = showBar
         self.running = running
         self.runningCombine = runningCombine
         self.sort = sort
+        self.columnOrder = columnOrder
     }
 
-    /// Nothing worth keeping: no rows and no sort (the entry is forgotten).
-    var isEmpty: Bool { rules.isEmpty && sort == nil }
+    /// Nothing worth keeping: no rows, no sort and no column order (the entry is forgotten).
+    var isEmpty: Bool { rules.isEmpty && sort == nil && columnOrder == nil }
 
-    private enum Keys: String, CodingKey { case rules, combine, showBar, running, runningCombine, sort }
+    private enum Keys: String, CodingKey { case rules, combine, showBar, running, runningCombine, sort, columnOrder }
 
     /// Field by field: a row that does not read (an operator a later version added, a malformed entry) is left out of
     /// the bar alone. A running filter with such a row is not run at all (what runs would not be what was applied).
@@ -43,6 +48,8 @@ struct TableFilterState: Codable, Equatable, Sendable {
         running = run.flatMap { list in list.allSatisfy { $0.rule != nil } && !list.isEmpty ? FilterRule.readable(list) : nil }
         runningCombine = ((try? c.decodeIfPresent(FilterCombine.self, forKey: .runningCombine)) ?? nil) ?? .and
         sort = (try? c.decodeIfPresent(TableSort.self, forKey: .sort)) ?? nil
+        // An entry written before the order was kept has none; a list that does not read, or an empty one, is none.
+        columnOrder = ((try? c.decodeIfPresent([String].self, forKey: .columnOrder)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func encode(to e: Encoder) throws {
@@ -53,6 +60,7 @@ struct TableFilterState: Codable, Equatable, Sendable {
         try c.encodeIfPresent(running, forKey: .running)
         try c.encode(runningCombine, forKey: .runningCombine)
         try c.encodeIfPresent(sort, forKey: .sort)
+        try c.encodeIfPresent(columnOrder, forKey: .columnOrder)
     }
 }
 
@@ -60,8 +68,9 @@ struct TableFilterState: Codable, Equatable, Sendable {
 /// `table-filters.json` in the app's folder (or the `--profile` one) and nowhere else. Kept in memory at every change
 /// (a value being typed included), written 0.5 s after the last one and when the app quits (`save`), as the column
 /// widths are. The rows' sort is kept in the same entry: it is saved and read back at the same moments as the filter,
-/// and goes into the same page query. A table without rows or sort has no entry; the least recently changed tables go
-/// first past `maxKeys`.
+/// and goes into the same page query. So is the order the grid's columns were dragged to, read back at the same moment
+/// (before the first page). A table without rows, sort or column order has no entry; the least recently changed tables
+/// go first past `maxKeys`.
 @MainActor
 enum TableFilterMemory {
     static var file: URL { Paths.support.appendingPathComponent("table-filters.json") }
@@ -103,7 +112,8 @@ enum TableFilterMemory {
 
     static func state(_ key: String) -> TableFilterState? { load().tables[key] }
 
-    /// Keeps `state` for the table (in memory now, on disk shortly); a state without rows or sort forgets the table.
+    /// Keeps `state` for the table (in memory now, on disk shortly); a state without rows, sort or column order forgets
+    /// the table.
     static func set(_ key: String, _ state: TableFilterState) {
         var s = load()
         guard s.tables[key] != state || state.isEmpty else { return }

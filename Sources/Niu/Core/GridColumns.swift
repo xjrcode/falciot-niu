@@ -2,7 +2,8 @@ import Foundation
 
 /// Which of a table's columns its tab reads and shows, and in which order (the bottom bar's Columns popover). Kept per
 /// table of a connection (`GridColumnChoices`). The columns left out are stored, not those chosen, so a column added
-/// to the table later is shown; a stored name the table no longer has is ignored.
+/// to the table later is shown; a stored name the table no longer has is ignored. An order dragged by hand in the
+/// grid goes over it, kept with the table's filter (`TableFilterState.columnOrder`, `GridColumns.arranged`).
 struct GridColumnChoice: Codable, Equatable, Sendable {
     var hidden: [String] = []
     /// The table's own order; nil follows the default in Settings (`TableSettings.gridColumnOrder`).
@@ -64,6 +65,54 @@ enum GridColumns {
     /// default becomes).
     static func own(_ chosen: TableSettings.ColumnOrder, defaultOrder: TableSettings.ColumnOrder) -> TableSettings.ColumnOrder? {
         chosen == defaultOrder ? nil : chosen
+    }
+
+    // MARK: The order dragged by hand (`TableFilterState.columnOrder`)
+
+    /// The columns `shown` (in the table's own order: what the page reads) in the order the person dragged them to
+    /// (`remembered`, by name): those it names, in its order; one it does not name (added to the table since) right
+    /// after the column before it in `shown`, wherever that one went, or first when it is the first. Names
+    /// `remembered` has and `shown` has not (left out by the Columns popover, or gone from the table) are skipped.
+    static func arranged(_ remembered: [String]?, shown: [String]) -> [String] {
+        guard let remembered, !remembered.isEmpty else { return shown }
+        let wanted = Set(shown)
+        var out: [String] = []
+        var placed = Set<String>()
+        for n in remembered where wanted.contains(n) && !placed.contains(n) {
+            out.append(n)
+            placed.insert(n)
+        }
+        for i in shown.indices where !placed.contains(shown[i]) {
+            let at = i == 0 ? 0 : (out.firstIndex(of: shown[i - 1]).map { $0 + 1 } ?? out.count)
+            out.insert(shown[i], at: at)
+            placed.insert(shown[i])
+        }
+        return out
+    }
+
+    /// What is kept once the person dragged a column: `moved` (the grid's columns as they stand now), with the table's
+    /// other columns (those the Columns popover leaves out) after the column they followed in the order kept before
+    /// (`previous`, over `own`). Nil when that is `own`, every column of the table in its own order: nothing to keep.
+    static func kept(moved: [String], previous: [String]?, own: [String]) -> [String]? {
+        let before = arranged(previous, shown: own)
+        var out = moved
+        var placed = Set(moved)
+        for i in before.indices where !placed.contains(before[i]) {
+            let at = i == 0 ? 0 : (out.firstIndex(of: before[i - 1]).map { $0 + 1 } ?? out.count)
+            out.insert(before[i], at: at)
+            placed.insert(before[i])
+        }
+        return out == own ? nil : out
+    }
+
+    /// A remembered order read back for a table whose columns are `own` (in its own order): the names it no longer
+    /// has dropped; nil when what is left puts the columns in their own order anyway.
+    static func pruned(order: [String]?, own: [String]) -> [String]? {
+        guard let order else { return nil }
+        let has = Set(own)
+        var seen = Set<String>()
+        let left = order.filter { has.contains($0) && seen.insert($0).inserted }
+        return left.isEmpty || arranged(left, shown: own) == own ? nil : left
     }
 }
 

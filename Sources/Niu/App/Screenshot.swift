@@ -11,7 +11,7 @@ import AppKit
 /// backup-progress, backup-done (ScreenshotBackup.swift), collection-copy, collection-copy-duplicate,
 /// collection-copy-progress, collection-copy-partial (ScreenshotCollectionCopy.swift), table-filters, table-values, table-export, table-import,
 /// table-keys (ScreenshotTable.swift), filter-columns, filter-columns-search, row-panel-order, grid-columns,
-/// grid-columns-subset (ScreenshotFilterColumns.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
+/// grid-columns-subset (ScreenshotFilterColumns.swift), column-order (ScreenshotColumnOrder.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
 /// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), sidebar-icons
 /// (ScreenshotSidebarIcons.swift), settings-fonts,
 /// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
@@ -282,6 +282,10 @@ enum ScreenshotRunner {
         case _ where filterColumnViews.contains(view):
             filterColumnsScene(app: app, view: view, path: path)
             frames = 720
+        case _ where columnOrderViews.contains(view):
+            connectDemo()
+            whenReady { ws in columnOrderScene(ws) }
+            frames = 480
         case "format-keys":
             formatScene(app: app)
             frames = 600

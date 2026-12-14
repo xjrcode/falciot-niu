@@ -94,6 +94,11 @@ final class TableTabModel: PendingSource {
     /// The Columns popover is open.
     var showColumnChooser = false
     @ObservationIgnored private var gridChoiceRead = false
+    /// The order the grid's column titles were dragged to (every column of the table by name, `GridColumns.kept`; nil:
+    /// the table's own order). Kept per table with the filter (`TableFilterState.columnOrder`), read back with the sort.
+    private(set) var columnOrder: [String]?
+    /// The remembered column order has been read back (or there was none).
+    @ObservationIgnored private var columnOrderRead = false
     /// The SELECT of the page on screen, as sent.
     var lastSQL = ""
 
@@ -260,19 +265,74 @@ final class TableTabModel: PendingSource {
 
     /// A new choice of columns (the Columns popover's Apply): kept for the table, and the page read again with it
     /// (asking first about unsaved changes, as a new page size does). A sort on a column left out is dropped (it
-    /// would have no header to show or undo it); a column order dragged in the grid gives way to the chosen order.
+    /// would have no header to show or undo it). A column order dragged in the grid stays when only the columns shown
+    /// change (one shown again comes back where it was), and gives way when another order (Table, A–Z) is chosen.
     func setGridChoice(_ c: GridColumnChoice) {
         let next = GridColumns.pruned(c, columns: columns.map(\.name))
         guard !columns.isEmpty, next != gridChoice else { return }
         guarded { [weak self] in
             guard let self else { return }
+            let defaultOrder = TablePrefs.value.gridColumnOrder
+            let reordered = (next.order ?? defaultOrder) != (gridChoice.order ?? defaultOrder)
             gridChoice = next
             gridChoiceRead = true
             GridColumnChoices.set(widthKey, next)
             if let s = order, hiddenColumns.contains(s.column) { order = nil; sortChanged() }
-            gridActions.memory["data"]?.columnOrder = nil
+            if reordered && columnOrder != nil { columnOrder = nil; columnOrderChanged() }
             reload()
         }
+    }
+
+    // MARK: column order dragged by hand
+
+    /// Every column of the table in its own order: the Columns popover's (Table or A–Z), or the default in Settings.
+    var ownColumnOrder: [String] {
+        ColumnChoices.ordered(columns.map(\.name), gridChoice.order ?? TablePrefs.value.gridColumnOrder)
+    }
+
+    /// The grid's columns are not in the table's own order (Reset Column Order has something to do).
+    var columnOrderDiffers: Bool {
+        let names = grid.columns.map(\.name)
+        return GridColumns.arranged(columnOrder, shown: names) != names
+    }
+
+    /// The person dragged a column title (`GridCallbacks.onColumnsMoved`): `shown` is the grid's columns as they stand.
+    /// Kept for the table with the columns left out where they were; the table's own order keeps nothing.
+    func columnsMoved(_ shown: [String]) {
+        guard !columns.isEmpty else { return }
+        let next = GridColumns.kept(moved: shown, previous: columnOrder, own: ownColumnOrder)
+        guard next != columnOrder else { return }
+        columnOrder = next
+        columnOrderChanged()
+    }
+
+    /// Back to the table's own order (the column title's menu): the order dragged is forgotten.
+    func resetColumnOrder() {
+        guard columnOrder != nil else { return }
+        columnOrder = nil
+        columnOrderChanged()
+    }
+
+    /// The column order changed: kept with the table's entry, alone (as the sort: while a followed link holds the
+    /// filter, what is remembered of the filter stays as it was).
+    private func columnOrderChanged() {
+        guard filterMemoryOn else { return }
+        var st = TableFilterMemory.state(widthKey) ?? TableFilterState()
+        st.columnOrder = columnOrder
+        TableFilterMemory.set(widthKey, st)
+    }
+
+    /// The first load, once the columns and the column choice are read: the remembered order, so the grid's columns
+    /// come in it with the first page. The names the table no longer has are dropped (and forgotten); a new column
+    /// comes after the column before it in the table's own order (`GridColumns.arranged`). Not before the columns are
+    /// known: a table whose columns could not be read keeps what is remembered.
+    private func restoreColumnOrder() {
+        guard !columns.isEmpty else { return }
+        columnOrderRead = true
+        guard columnOrder == nil, let kept = TableFilterMemory.state(widthKey)?.columnOrder else { return }
+        let left = GridColumns.pruned(order: kept, own: ownColumnOrder)
+        columnOrder = left
+        if left != kept { columnOrderChanged() }
     }
 
     /// ORDER BY of the grid as it stands (sort, key, the default from Settings).
@@ -322,6 +382,8 @@ final class TableTabModel: PendingSource {
                 }
                 // The remembered sort, now that the columns and the choice are known (a tab opened by a link too).
                 if !sortRead { restoreSort() }
+                // The remembered column order (dragged titles), at the same moment: the grid's columns come in it.
+                if !columnOrderRead { restoreColumnOrder() }
                 let whereSQL = applied?.sql, off = offset
                 let list = GridColumns.selectList(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns,
                                                   defaultOrder: TablePrefs.value.gridColumnOrder)
@@ -591,7 +653,8 @@ final class TableTabModel: PendingSource {
     }
 
     /// A column title's menu: Filter… (a row for the column), Filter by This Value (These Values) when rows are
-    /// selected, then sort by it either way, or clear the sort.
+    /// selected, then sort by it either way, or clear the sort; last, Reset Column Order (dimmed while the columns are
+    /// in the table's own order).
     func headerMenu(column index: Int) -> [GridMenuItem] {
         guard index < grid.columns.count else { return [] }
         var items: [GridMenuItem] = []
@@ -605,6 +668,12 @@ final class TableTabModel: PendingSource {
             GridMenuItem(title: L("Sort Descending")) { [weak self] in self?.sort(column: index, asc: false) },
         ]
         if order != nil { items.append(GridMenuItem(title: L("Clear Sort")) { [weak self] in self?.clearSort() }) }
+        let moved = columnOrderDiffers
+        items.append(.separator)
+        items.append(GridMenuItem(title: L("Reset Column Order"), enabled: moved,
+                                  toolTip: moved ? nil : L("The columns are in the table's own order. Drag a column title to move it.")) { [weak self] in
+            self?.resetColumnOrder()
+        })
         return items
     }
 
@@ -627,7 +696,8 @@ final class TableTabModel: PendingSource {
     /// The filter as kept for the table.
     var filterState: TableFilterState {
         TableFilterState(rules: filters, combine: combine, showBar: showFilters, running: applied?.rules,
-                         runningCombine: applied?.combine ?? .and, sort: order.map { TableSort(column: $0.column, ascending: $0.asc) })
+                         runningCombine: applied?.combine ?? .and, sort: order.map { TableSort(column: $0.column, ascending: $0.asc) },
+                         columnOrder: columnOrder)
     }
 
     /// The sort changed (a header click, Clear Sort, its column left out): kept with the table's entry. Only the sort:
@@ -1447,9 +1517,11 @@ struct TableTabView: View {
                         links: { r, c, dir in model.linkItems(row: r, col: c, direction: dir) },
                         valueChoices: { r, c in model.valueChoices(row: r, col: c) },
                         onChoose: { r, c, ch in model.choose(row: r, col: c, ch) },
-                        filterMenu: { rows, c in model.filterMenuItems(rows: rows, col: c) }), actions: model.gridActions)
+                        filterMenu: { rows, c in model.filterMenuItems(rows: rows, col: c) },
+                        onColumnsMoved: { model.columnsMoved($0) }), actions: model.gridActions)
                     .widths(model.widthKey)
                     .remembers("data")
+                    .arranged(model.columnOrder)
                     .frame(minWidth: 300)
                     .overlay {
                         // From the click on: the page being read, the seconds, and Cancel (stop waiting).

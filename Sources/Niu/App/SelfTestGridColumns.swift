@@ -146,13 +146,14 @@ enum SelfTestGridColumns {
         // A sort on email, then email, phone and (asked for, refused) the key left out, alphabetical.
         m.sort(column: 2, asc: false)
         settled(m)
-        m.gridActions.memory["data"] = GridMemory(columnOrder: ["status", "id", "name"])
+        m.columnsMoved(["status", "id", "name", "email", "phone", "city", "address"])
+        let dragged = m.columnOrder
         m.setGridChoice(GridColumnChoice(hidden: ["email", "phone", "id"], order: .alphabetical))
         settled(m)
         check(names(m) == ["address", "city", "id", "name", "status"] && m.lastSQL.hasPrefix("SELECT \"address\", \"city\", \"id\", \"name\", \"status\" FROM "),
               "grid columns: the page reads only the chosen columns, in alphabetical order, the key always (\(m.lastSQL))")
-        check(m.order == nil && !m.lastSQL.contains("\"email\" DESC") && m.gridActions.memory["data"]?.columnOrder == nil,
-              "grid columns: a sort on a column left out is dropped (the key orders again); an order dragged in the grid gives way")
+        check(m.order == nil && !m.lastSQL.contains("\"email\" DESC") && dragged != nil && m.columnOrder == nil,
+              "grid columns: a sort on a column left out is dropped (the key orders again); an order dragged in the grid gives way to A–Z chosen")
         check(m.gridChoice == GridColumnChoice(hidden: ["id", "email", "phone"], order: .alphabetical) && m.hiddenColumns == ["email", "phone"],
               "grid columns: the choice is what was asked (the key stays read)")
 

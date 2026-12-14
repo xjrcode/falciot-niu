@@ -714,6 +714,8 @@
 "Checking the collection for those _ids…" = "Buscando esos _id en la colección…";
 "Choose a JSON, NDJSON or CSV file to import into %@" = "Elige un archivo JSON, NDJSON o CSV para importar en %@";
 "Clear Sort" = "Quitar orden";
+"Reset Column Order" = "Restablecer el orden de las columnas";
+"The columns are in the table's own order. Drag a column title to move it." = "Las columnas están en el orden propio de la tabla. Arrastra el título de una columna para moverla.";
 "Collapse All" = "Contraer todo";
 "Comma" = "Coma";
 "Copied %d documents as JSON" = "Copiados %d documentos como JSON";

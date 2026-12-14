@@ -687,7 +687,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     It is noted at every move of the grid's view (the scroll view's bounds notification) once the grid is in a window
     and has put back what it had; a grid made while its rows are still being read waits for them.
   - the order the columns were dragged to (by name; a column not in it keeps its place). Columns rebuilt in a grid on
-    screen (a query run again with other columns) come in the data's order, as before.
+    screen (a query run again with other columns) come in the data's order, as before. A table tab's grid keeps it
+    instead with the table's filter, across tabs and launches (see "Column order dragged by hand" below).
   - the Row panel's width as last dragged (`rowPanelWidth`), and whether it is open (`showDetail`, as before);
   - the Row panel's scroll position, put back only for the same row (by its identity) and the same search; another
     row or search starts at the top, as before, and a reload (new row identities) too.
@@ -749,8 +750,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     too. The count and paging are unchanged. Foreign-key arrows and "referenced by" marks show on the columns read.
   - The Row panel and Copy as SQL INSERT have the columns read only (the others were not fetched). Export reads its
     own rows: its sheet offers every column, those not read start unticked.
-  - With A–Z the grid's columns come by name; an order dragged in the grid (kept while the tab is open) gives way to
-    a new choice when it is applied, and can be dragged again afterwards.
+  - With A–Z the grid's columns come by name. An order dragged in the grid (below) goes over the order chosen here:
+    it stays when Apply only changes the columns shown (a column shown again comes back where it was), and gives way
+    when Apply changes the order (Table ↔ A–Z), which can be dragged again afterwards.
   - Kept per table of a connection (connection, database, schema, table: the column widths' key) in
     `grid-columns.json` in the app's folder (or `--profile`'s), the columns left out rather than those chosen: a
     column added to the table later is shown; a remembered one the table no longer has is ignored and dropped at the
@@ -764,6 +766,37 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     the grid (per table, over a default). All three are also in Settings › Appearance › Column order (Table order /
     Alphabetical; `ColumnOrderSettingsCard`): the first two are the very settings the in-place controls change, and
     `TablePrefs.value` is observed, so a change on either side shows on the other at once.
+- Column order dragged by hand (a table tab's grid; `GridColumns.arranged`, `TableTabModel.columnsMoved`): a column
+  title is dragged left or right in the header, as in every grid. The row numbers stay first: their title does not
+  drag and no column drops before it (every grid). The move is the grid's only: the page's SELECT, the data's column
+  indexes, the Row panel (its Table / A–Z setting, as before), Copy and Export keep the table's own order (the
+  Columns popover's Table or A–Z, or the Settings default); sorting by a title, resizing (widths are kept by name),
+  the titles' menu, the selection and the link and value-list marks' room are unchanged by it.
+  - Kept per table of a connection with the filter and the sort, in the same entry of `table-filters.json`
+    (`TableFilterState.columnOrder`): in memory at once, on disk 0.5 s after the last change and when the app quits;
+    read back at the first load, with the sort (after the columns and the column choice, before the first page, which
+    is still one query), so a new tab of the table (same session, another window, after a launch) shows its columns in
+    that order. An entry written before (no order) reads as the table's own order.
+  - What is kept is every column of the table by name, as the grid shows them after the drag, with those the Columns
+    popover leaves out after the column they followed in the order kept before (so one shown again comes back where it
+    was). Dragged back to the table's own order, nothing is kept (and an entry with no rows, no sort and no order
+    leaves the file).
+  - Read back: a name the table no longer has is dropped (and the entry written again without it); a column added to
+    the table since comes right after the column before it in the table's own order, wherever that one was dragged
+    (first when it is the first); a column left out is skipped.
+  - Back to the table's order: the last item of a column title's menu, Reset Column Order (dimmed while the columns
+    are in the table's own order, its tooltip saying so) puts the columns back and forgets the order. Choosing another
+    order (Table ↔ A–Z) in the Columns popover does too; a new default in Settings does not (the dragged order stays).
+  - A tab opened by a link keeps the remembered order; a drag there is kept alone (as a sort is). Query tabs' result
+    grids and MongoDB's Table view keep a dragged order only while the tab is open (`GridMemory`, above), as before.
+  - `--selftest` (`SelfTestColumnOrder`): the entry read back with and without the order (an older file too, and an
+    order that does not read), the merge rule (a column gone, a new one, a subset, what a drag keeps), and a table tab
+    hosted in a window with its real grid: a column moved as a drag reports it (`moveColumn`, the column-moved
+    notification), kept and written; the row numbers held first; selection, header sort, resize and the link column's
+    width unchanged; the tab closed and opened again, and after the file is read again, one page query each; a column
+    added and one dropped; a subset and back; A–Z chosen; Reset Column Order through the title's menu. Not checked
+    there: a real mouse drag in the header. `--screenshot-view column-order` shows the demo's orders with two columns
+    moved, the tab closed and opened again, and the title's menu drawn open on Reset Column Order.
 - Order: without a sort the rows come by the primary key (`ORDER BY` its columns, ascending, or as Settings say), so
   pages do not overlap or skip rows; a sort by a column (a click on its title, or its title's menu: Sort Ascending,
   Sort Descending, Clear Sort) is followed by the key's other columns as tie-breaker. The sort is one column; the

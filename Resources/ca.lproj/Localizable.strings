@@ -714,6 +714,8 @@
 "Checking the collection for those _ids…" = "Buscant aquests _id a la col·lecció…";
 "Choose a JSON, NDJSON or CSV file to import into %@" = "Tria un fitxer JSON, NDJSON o CSV per importar a %@";
 "Clear Sort" = "Treu l'ordre";
+"Reset Column Order" = "Restableix l'ordre de les columnes";
+"The columns are in the table's own order. Drag a column title to move it." = "Les columnes són en l'ordre propi de la taula. Arrossega el títol d'una columna per moure-la.";
 "Collapse All" = "Plega-ho tot";
 "Comma" = "Coma";
 "Copied %d documents as JSON" = "S'han copiat %d documents com a JSON";

@@ -202,6 +202,9 @@ struct GridCallbacks {
     /// Items of a cell's menu for the rows (the selection, or the row right-clicked) and the clicked data column, in a
     /// group of their own after the copy items (Filter by This Value).
     var filterMenu: ((IndexSet, Int) -> [GridMenuItem])? = nil
+    /// The person dragged a column title elsewhere: the data columns' names in the order they stand now. Given, the
+    /// owner keeps the order and gives it back (`DataGrid.columnOrder`); `GridMemory` does not keep it.
+    var onColumnsMoved: (([String]) -> Void)? = nil
 }
 
 /// A fast spreadsheet-like grid built on NSTableView (cells are reused, so large results
@@ -231,8 +234,19 @@ struct DataGrid: NSViewRepresentable {
     var persistWidths = true
     /// Which of `actions.memory` this grid keeps its position and column order in (see `GridMemory`). Nil: none.
     var memoryKey: String? = nil
+    /// With `GridCallbacks.onColumnsMoved`: the order the owner keeps for the data columns, by name
+    /// (`GridColumns.arranged` over the data's order; nil: the data's order). Put on the columns when they are made
+    /// and whenever it changes (a reset).
+    var columnOrder: [String]? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// The data columns in `order` (see `columnOrder`), kept by the owner through `GridCallbacks.onColumnsMoved`.
+    func arranged(_ order: [String]?) -> DataGrid {
+        var g = self
+        g.columnOrder = order
+        return g
+    }
 
     /// Keeps the widths set by hand under `key` (see `widthKey`).
     func widths(_ key: String?, persist: Bool = true) -> DataGrid {
@@ -351,6 +365,8 @@ struct DataGrid: NSViewRepresentable {
             } else {
                 c.data = data
             }
+            // The owner's order changed with the columns in place (a reset): the columns go to it.
+            if c.ownerOrders, columnOrder != c.arrangedOrder { c.applyOwnerOrder() }
             c.alignHeaders()
             // A grid made again (or showing another result) goes back to where it was left, once it has rows.
             c.applyMemory()
@@ -520,11 +536,18 @@ struct DataGrid: NSViewRepresentable {
             }
         }
 
-        /// The order the columns were dragged to, put back on the columns of a grid made again: those still there, in
-        /// that order; a column the memory does not name keeps its own place. Columns rebuilt in a grid on screen (other
-        /// columns in a query's result) come in the data's order, as before.
+        /// The owner keeps the columns' order (`GridCallbacks.onColumnsMoved`, a table tab), not `GridMemory`.
+        var ownerOrders: Bool { parent?.callbacks.onColumnsMoved != nil }
+        /// The owner's order (`DataGrid.columnOrder`) last put on the columns.
+        var arrangedOrder: [String]?
+
+        /// The order the columns were dragged to, put on the columns as they are made: the owner's when it keeps one
+        /// (`applyOwnerOrder`), otherwise the one `GridMemory` kept, put back on the columns of a grid made again: those
+        /// still there, in that order; a column the memory does not name keeps its own place. Columns rebuilt in a grid
+        /// on screen (other columns in a query's result) come in the data's order, as before.
         private func applyColumnOrder() {
-            guard let table, let order = pendingMemory?.columnOrder else { return }
+            if ownerOrders { applyOwnerOrder(); return }
+            guard let order = pendingMemory?.columnOrder else { return }
             let names = shownColumnOrder()
             guard Set(order).intersection(names).count > 1 else { return }
             var wanted = order.filter { names.contains($0) }
@@ -532,11 +555,25 @@ struct DataGrid: NSViewRepresentable {
             // Columns the memory does not know (added since) go where they are, the remembered ones fill the rest.
             var result: [String] = []
             for n in names { if others.contains(n) { result.append(n) } else { result.append(wanted.removeFirst()) } }
-            guard result != names else { return }
+            move(to: result)
+        }
+
+        /// The owner's order on the data's columns (`GridColumns.arranged`: a column it does not name after the one
+        /// before it in the data).
+        func applyOwnerOrder() {
+            arrangedOrder = parent.columnOrder
+            move(to: GridColumns.arranged(parent.columnOrder, shown: parent.data.columns.map(\.name)))
+        }
+
+        /// Puts the data columns in the order of `names` (by name), after the row numbers. Moves made from code: not
+        /// reported as the person's.
+        private func move(to names: [String]) {
+            guard let table, names != shownColumnOrder() else { return }
             let first = showRowNumbers ? 1 : 0
+            let was = sizingColumns
             sizingColumns = true
-            defer { sizingColumns = false }
-            for (target, name) in result.enumerated() {
+            defer { sizingColumns = was }
+            for (target, name) in names.enumerated() {
                 guard let at = table.tableColumns.firstIndex(where: { $0.identifier.rawValue != "#" && Int($0.identifier.rawValue.dropFirst()).map { $0 < parent.data.columns.count && parent.data.columns[$0].name == name } == true }),
                       at != target + first else { continue }
                 table.moveColumn(at, toColumn: target + first)
@@ -756,11 +793,22 @@ struct DataGrid: NSViewRepresentable {
 
         func tableViewColumnDidMove(_ notification: Notification) {
             columnsChanged()
-            // A column dragged elsewhere: its order is kept (`GridMemory.columnOrder`), not one moved from code.
-            guard !sizingColumns, parent?.memoryKey != nil, pendingMemory == nil else { return }
+            // A column dragged elsewhere: its order is kept, by the owner when it keeps one, otherwise in the grid's
+            // memory (`GridMemory.columnOrder`); not one moved from code.
+            guard !sizingColumns else { return }
+            if let moved = parent?.callbacks.onColumnsMoved { moved(shownColumnOrder()); return }
+            guard parent?.memoryKey != nil, pendingMemory == nil else { return }
             var m = memory ?? GridMemory()
             m.columnOrder = shownColumnOrder()
             memory = m
+        }
+
+        /// The row numbers stay first: their title is not dragged, and no column is dropped before it. -1 (the drag
+        /// starting) is any column's but theirs.
+        func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool {
+            guard columnIndex >= 0, columnIndex < tableView.tableColumns.count else { return true }
+            if tableView.tableColumns[columnIndex].identifier.rawValue == "#" { return false }
+            return !(showRowNumbers && newColumnIndex == 0)
         }
 
         /// Fills a row view with its row's cells.

@@ -2,6 +2,15 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.2
+
+- **Smarter completion.** Names match what you type at the start of a word inside them (`customerName`, `customer_name`), anywhere inside, or as letters in order, the closest first. Only the columns of the tables your query names are offered, WITH queries count as tables with their own columns, and a subquery offers its own tables first.
+- **The statement that will run is marked.** With several statements in the editor, the one ⌘↩ would run sits on a soft band that follows the cursor.
+- Format (⌘I) leaves the cursor after the formatted text instead of selecting it.
+- A statement inserted from the query history ends with `;` on a line of its own, and double-clicking an entry works every time.
+- **Redis:** a connection is shown as made only once the server has answered. A server that drops a plain connection now fails the connection test too, with a note that it may require TLS.
+- **Column order is kept.** Drag a column title to move it, and the table remembers that order with its filters and sort: it comes back when the table is opened again, also after quitting Niu. Right-click a column title and choose "Reset Column Order" to go back to the table's own order.
+
 ## 0.3.1
 
 - **CSV files are saved.** Saving a CSV table's changes now writes them to its file, keeping its delimiter, encoding, line breaks and header. If the file changed on disk meanwhile, Niu asks before overwriting. "Save Back to CSV File" is gone: it is no longer needed.
