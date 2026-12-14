@@ -436,6 +436,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   user@hostname[:port] · through <jump>"; the fields stay empty, so ssh keeps deciding. For MongoDB a second line says
   that every server is reached by its name from the SSH server and that `mongodb+srv://` names are looked up here.
 - Test's error shows up to 5 lines (selectable).
+- Redis: a connection counts as made once the server has answered a PING (sent after AUTH / SELECT; without a
+  password nothing else would have been sent, and a server that accepts and then drops the connection showed as
+  connected). An error reply counts as an answer, except NOAUTH. When a plain connection is dropped there, the
+  message adds that the server may require TLS. Test fails with that message too.
 - Test connects with the values in the sheet and reports "Connected" with the number of databases (or the MongoDB
   version), or the error. Save and Connect both save.
 - MongoDB: a `mongodb://` or `mongodb+srv://` address typed in the Host field goes to the connection string field

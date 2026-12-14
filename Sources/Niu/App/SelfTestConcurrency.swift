@@ -211,12 +211,30 @@ enum SelfTestConcurrency {
         return (fd, Int(UInt16(bigEndian: addr.sin_port)))
     }
 
+    /// Accepts on `fd` until it is closed and answers whatever each client sends with `+PONG` (the Redis driver's
+    /// first exchange: a connection is made only once the server has answered).
+    private static func answerPings(_ fd: Int32) {
+        Thread.detachNewThread {
+            while true {
+                let client = accept(fd, nil, nil)
+                guard client >= 0 else { return }
+                Thread.detachNewThread {
+                    var buf = [UInt8](repeating: 0, count: 512)
+                    let pong = Array("+PONG\r\n".utf8)
+                    while read(client, &buf, buf.count) > 0 { _ = write(client, pong, pong.count) }
+                    Darwin.close(client)
+                }
+            }
+        }
+    }
+
     // MARK: DBSession close
 
     @MainActor
     private static func sessionClose(_ check: (Bool, String) -> Void) {
         guard let server = listeningSocket() else { check(false, "session: open a loopback listener"); return }
         defer { Darwin.close(server.fd) }
+        answerPings(server.fd)
         var c = ConnectionConfig()
         c.name = "selftest redis"; c.kind = .redis; c.host = "127.0.0.1"; c.port = server.port
 

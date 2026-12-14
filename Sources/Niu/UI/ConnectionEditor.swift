@@ -401,7 +401,9 @@ struct ConnectionEditor: View {
                 case .mongo(let d):
                     if let b = try? await s.perform({ try d.serverInfo() }), case .string(let v)? = b["version"] { info += " · MongoDB \(v)" }
                 case .redis(let d):
-                    if let r = try? await s.perform({ try d.command(["PING"]) }) { info += " · \(r.string ?? "PONG")" }
+                    // Required: a server that accepts the connection and answers nothing is not "Connected".
+                    let r = try await s.perform { try d.command(["PING"]) }
+                    info += " · \(r.string ?? "PONG")"
                 }
                 s.close()
                 testState = .ok(info)

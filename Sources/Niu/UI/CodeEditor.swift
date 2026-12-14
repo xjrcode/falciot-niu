@@ -98,6 +98,10 @@ struct CodeEditor: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         let tv = CompletingTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        // The layout manager from the start. A text view begins on the newer text system and moves to this one the
+        // first time `layoutManager` is read; the statement band reads it while drawing, and a move in the middle
+        // of drawing can leave the text undrawn.
+        _ = tv.layoutManager
         tv.minSize = NSSize(width: 0, height: 0)
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.isVerticallyResizable = true

@@ -139,6 +139,23 @@ final class RedisDriver: @unchecked Sendable {   // @unchecked: confined to its 
             close()
             throw error
         }
+        // The first exchange, so a connection the server drops is not shown as made: without a password nothing
+        // had been sent yet. An error reply still shows the server answers (a user not allowed to PING), except
+        // NOAUTH: the server wants a password.
+        do {
+            let r = try roundTrip([[Data("PING".utf8)]])[0]
+            if case .error(let msg) = r, msg.hasPrefix("NOAUTH") { throw DBError(msg) }
+        } catch {
+            close()
+            throw Self.helloFailed(error, tls: config.useTLS)
+        }
+    }
+
+    /// The first exchange failed. A server that hangs up at once on a plain connection usually wants TLS.
+    static func helloFailed(_ error: Error, tls: Bool) -> Error {
+        let text = (error as? DBError)?.message ?? ""
+        guard !tls, text.contains("closed the connection") || text.hasPrefix("Connection lost") else { return error }
+        return DBError(text + ". " + L("If the server requires TLS, turn on Use TLS in the connection."))
     }
 
     func close() {

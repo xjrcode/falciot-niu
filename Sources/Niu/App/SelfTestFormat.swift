@@ -132,7 +132,18 @@ enum SelfTestFormat {
             for s in v.subviews { if let t = find(s) { return t } }
             return nil
         }
+        let bare = CompletingTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let newer = bare.textLayoutManager != nil
+        bare.string = two
+        bare.statementBand = NSRange(location: 0, length: 8)
+        _ = bare.statementBandRect
+        print("   run band: a text view left alone starts on the \(newer ? "newer" : "older") text system; after the band's rectangle is read it is on the \(bare.textLayoutManager != nil ? "newer" : "older") one")
+        check(RedisDriver.helloFailed(DBError("Connection lost (Connection reset by peer)"), tls: false).localizedDescription.contains("TLS")
+              && RedisDriver.helloFailed(DBError("Connection lost (Connection reset by peer)"), tls: true).localizedDescription.contains("TLS") == false
+              && RedisDriver.helloFailed(DBError("NOAUTH Authentication required."), tls: false).localizedDescription.hasPrefix("NOAUTH"),
+              "redis: a first exchange the server drops on a plain connection points at TLS")
         if let ed = find(host) {
+            check(ed.textLayoutManager == nil, "run band: the editor is on the layout manager before it first draws")
             ed.setSelectedRange(NSRange(location: 3, length: 0))
             let firstBand = ed.statementBandRect
             check(ed.statementBand == NSRange(location: 0, length: 8) && (firstBand?.width ?? 0) > 300,
