@@ -165,15 +165,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$V"
+          # What the notes say about the first launch follows what this run did (see "Code signing").
+          if [ -n "${NOTARY_PROFILE:-}" ]; then
+            FIRST="**First launch:** $APP_NAME is signed with a Developer ID and notarised by Apple, so macOS opens it without a warning."
+          else
+            FIRST="**First launch:** this build is not notarised by Apple, so macOS blocks it the first time. Open System Settings › Privacy & Security and choose \"Open Anyway\"."
+          fi
           cat > notes.md <<NOTES
           Build $BUILD, from commit ${GITHUB_SHA:0:7}.
 
           **Install:** download \`$BASE.dmg\`, open it and drag $APP_NAME to Applications (or download \`$BASE.zip\` and unzip it). Requires macOS 26 or later on Apple silicon.
 
-          **First launch:** this build is not signed with an Apple Developer ID, so macOS blocks it the first time. Open
-          System Settings › Privacy & Security and choose "Open Anyway", or run:
-
-              xattr -dr com.apple.quarantine /Applications/$APP_NAME.app
+          $FIRST
 
           **Updates:** if you allow it (Settings › General), $APP_NAME looks here once a day for a new version.
           NOTES
