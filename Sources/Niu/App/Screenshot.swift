@@ -297,6 +297,13 @@ enum ScreenshotRunner {
             connectDemo()
             whenReady { ws in tabDividerScene(app: app, ws: ws) }
             frames = 600
+        case "header-narrow", "header-narrow-unsaved":
+            headerNarrowScene(app: app, unsaved: view == "header-narrow-unsaved")
+            frames = 420
+        case _ where headerSectionViews.contains(view):
+            connectDemo()
+            whenReady { ws in headerSectionsDemo(view, ws) }
+            frames = 420
         case _ where tableViews.contains(view):
             connectDemo()
             whenReady { ws in tableScene(view, ws) }

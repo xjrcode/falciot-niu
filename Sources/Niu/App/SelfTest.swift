@@ -30,6 +30,24 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=csvwrite: CSV tables written to their files alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "csvwrite" {
+            SelfTestCSVWrite.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
+        // NIU_SELFTEST_ONLY=openfile: files opened from outside alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "openfile" {
+            SelfTestOpenFile.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
+        // NIU_SELFTEST_ONLY=header: a table tab's sections in its header alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "header" {
+            SelfTestHeaderSections.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=chrome: the chrome surface alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "chrome" {
             SelfTestChromeSurface.run(root, check)
@@ -395,6 +413,9 @@ enum SelfTest {
         SelfTestTableSortMemory.run(root, check)
         SelfTestGridValueFilter.run(root, check)
         SelfTestChromeSurface.run(root, check)
+        SelfTestHeaderSections.run(root, check)
+        SelfTestOpenFile.run(root, check)
+        SelfTestCSVWrite.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)

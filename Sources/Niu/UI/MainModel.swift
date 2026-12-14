@@ -701,19 +701,32 @@ final class MainModel {
         openFile(url)
     }
 
+    /// A file or folder opened from outside (Finder's Open With, a drop on the Dock icon) or with Open a SQLite or CSV
+    /// File…: its connection (the one already saved for that path, or a new one) connects. A single CSV or TSV file
+    /// also opens the tab of its one table once it is listed (`WorkspaceModel.opensFileTable`), selected in the
+    /// sidebar; a folder of files and a SQLite file open no tab.
     func openFile(_ url: URL) {
-        if let existing = store.connections.first(where: { $0.filePath == url.path }) { connect(existing.id); return }
-        var c = ConnectionConfig()
-        let ext = url.pathExtension.lowercased()
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-        c.kind = (isDir.boolValue || ["csv", "tsv", "txt"].contains(ext)) ? .csv : .sqlite
-        c.name = url.lastPathComponent
-        c.filePath = url.path
-        c.host = ""
-        store.upsert(c)
-        resort()
-        connect(c.id)
+        let id: UUID
+        if let existing = store.connections.first(where: { $0.filePath == url.path }) {
+            id = existing.id
+        } else {
+            var c = ConnectionConfig()
+            let ext = url.pathExtension.lowercased()
+            c.kind = (isDir.boolValue || ["csv", "tsv", "txt"].contains(ext)) ? .csv : .sqlite
+            c.name = url.lastPathComponent
+            c.filePath = url.path
+            c.host = ""
+            store.upsert(c)
+            resort()
+            id = c.id
+        }
+        connect(id)
+        guard !isDir.boolValue, config(id)?.kind == .csv, let ws = workspaces[id] else { return }
+        ws.onOpenedFileTable = { [weak self, weak ws] in if let self, let ws { self.mirror(ws) } }
+        ws.opensFileTable = true
+        ws.openFileTableIfAsked()
     }
 
     /// Reads TablePlus's own files; nothing of it is changed, and no password comes along.

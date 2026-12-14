@@ -379,7 +379,6 @@
 "Open" = "Abrir";
 "Copy Name" = "Copiar nombre";
 "New Query: SELECT" = "Nueva consulta: SELECT";
-"Save Back to CSV File" = "Guardar en el archivo CSV";
 "Truncate…" = "Vaciar…";
 "Delete every row of %@?" = "¿Eliminar todas las filas de %@?";
 "This cannot be undone." = "No se puede deshacer.";
@@ -453,7 +452,6 @@
 "Close Other Tabs" = "Cerrar las demás pestañas";
 "SQL Query %d" = "Consulta SQL %d";
 "Shell %d" = "Shell %d";
-"Saved %@ back to its CSV file." = "%@ guardada en su archivo CSV.";
 "Connecting to %@…" = "Conectando a %@…";
 "Edit Connection…" = "Editar conexión…";
 "Try Again" = "Reintentar";
@@ -2123,3 +2121,16 @@
 "No queue has jobs in this state" = "Ninguna cola tiene trabajos en este estado";
 "Could not read the counts of %@: %@" = "No se han podido leer los recuentos de %@: %@";
 "Every queue of the database on one board" = "Todas las colas de la base de datos en un tablero";
+
+/* CSV tables written to their files */
+"%@ could not be written (%@), so the change was undone." = "No se ha podido escribir %@ (%@), así que el cambio se ha deshecho.";
+"%@ has no file to read." = "%@ no tiene ningún archivo que leer.";
+"%@ is in Latin-1 (ISO 8859-1), which has no “%@”, so it was not written and the change was undone." = "%@ está en Latin-1 (ISO 8859-1), que no tiene «%@», así que no se ha escrito y el cambio se ha deshecho.";
+"%@ is no longer there, so it was not written and the change was undone." = "%@ ya no está, así que no se ha escrito y el cambio se ha deshecho.";
+"%@ is read-only, so it was not written and the change was undone." = "%@ es de solo lectura, así que no se ha escrito y el cambio se ha deshecho.";
+"%@ was changed on disk" = "%@ ha cambiado en el disco";
+"%@ was changed on disk after Niu read it, so it was not written and the change was undone. Connect again to read the file as it is now." = "%@ ha cambiado en el disco después de que Niu lo leyera, así que no se ha escrito y el cambio se ha deshecho. Vuelve a conectar para leer el archivo tal como está ahora.";
+"%@ were written, but %@ could not be (%@): the change was undone in the tables, so those files now differ from them." = "Se han escrito %@, pero %@ no se ha podido escribir (%@): el cambio se ha deshecho en las tablas, así que esos archivos ahora no coinciden con ellas.";
+"A change to a CSV table reaches its file when its transaction ends with COMMIT; this one ended another way, so it was undone." = "Un cambio en una tabla CSV llega a su archivo cuando su transacción termina con COMMIT; esta ha terminado de otra manera, así que se ha deshecho.";
+"Another program changed the file after Niu read it, so nothing was saved: the table and the file are as they were. Overwrite the file with the table and your changes, or reload the table from the file and discard your changes to it." = "Otro programa ha cambiado el archivo después de que Niu lo leyera, así que no se ha guardado nada: la tabla y el archivo están como estaban. Sobrescribe el archivo con la tabla y tus cambios, o vuelve a cargar la tabla desde el archivo y descarta tus cambios en ella.";
+"Reload from File" = "Volver a cargar del archivo";

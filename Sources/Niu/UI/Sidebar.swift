@@ -1001,7 +1001,6 @@ private struct ItemMenu: View {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)
                 }
             }
-            if space.session.sql is CSVDriver { Button("Save Back to CSV File") { model.saveCSV(t) } }
             Divider()
             if t.kind == .table {
                 Button("Truncate…") {

@@ -400,7 +400,13 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - Nothing selected: the mark, one line, and New Connection…, Open a SQLite or CSV File…, Import…
 - Finder's Open With lists Niu for SQLite files (`.sqlite`, `.sqlite3`, `.db`, `.db3`) and for CSV and TSV files
   (`CFBundleDocumentTypes` in build-app.sh, as an alternate: never the default app). The file opens as a connection, the
-  one that already points at it if there is one (`MainModel.openFile`). Not checked in Finder.
+  one that already points at it if there is one (`MainModel.openFile`). Not checked in Finder. A single CSV or TSV file
+  (Open With, a drop on the Dock icon, or Open a SQLite or CSV File…, which goes the same way) also opens the tab of
+  its one table and selects its row in the sidebar, once the connection is up and its objects are listed (the end of
+  `WorkspaceModel.connect`, or at once when it already is: `opensFileTable`, no timer): for a new connection and for
+  one already saved, connected or not; an open tab of it comes forward, never a second one. A folder of CSV files and a
+  SQLite file open no tab; a file that cannot be read opens nothing and its connection shows the error
+  (`SelfTestOpenFile`).
 - Notices and errors appear one at a time in a banner at the bottom of the window, with a close button.
 - While a scroll is going on in the main window it is not movable, and it is again 0.15 s after the last scroll event
   (`WindowDragPause`). The content reaches under the title bar, so with a movable window AppKit works out the drag
@@ -630,13 +636,25 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Browsing tables
 
-- A table tab shows the name, its kind and primary key, and Save / Discard / Review… while something is unsaved. The
-  filter bar, when shown, sits above the grid. Everything else is one bar under the grid: Data / Structure (and
-  Definition for a view, see View definitions) / Info (see Table information), the filter
+- A table tab shows the name, its kind and primary key, Save / Discard / Review… while something is unsaved, and at
+  the header's trailing end its sections: Data / Structure (and Definition for a view, see View definitions) / Info
+  (see Table information), the segmented control on the chrome surface (a track with the selected segment white),
+  vertically centred in the header as the routines tab's buttons are. Short of room the title is cut first (it stays
+  selectable), then the "Unsaved changes" note goes, then the sections become a pop-up (`ViewThatFits`): no control
+  is drawn over another or cut at the edge (`SelfTestHeaderSections`, and the `header-narrow` and
+  `header-narrow-unsaved` screenshot views at the window's minimum width with a very long name: at the minimum width
+  with Discard, Review… and Save Changes in the header the sections are a pop-up). Only the table tab (tables, views,
+  materialized views, SQLite and CSV tables, BigQuery tables) had its sections in the bottom bar; a MongoDB
+  collection's were already in its header, and the other section controls (the Structure section's Indexes /
+  Triggers…, a Bull job's Data / Options…, a Redis key's panes) belong to a pane, not the tab. The filter bar, when
+  shown, sits above the grid. Everything else is one bar under the grid: on Data the filter
   button (it shows or hides the bar, ⌘F; "Filter (n)" with the ticked rows, and while a filter runs it becomes the
   tinted chip "Filtered: 2 conditions (OR)" with the WHERE as tooltip), icon-only + (add row) and − (mark the
   selected rows for deletion) with tooltips and accessibility labels, "Rows a–b of n · t ms", the Columns button (see
-  "Columns read"), the page arrows, the page size and the row detail button. The rows text gives way first when the window is narrow. Export and Import are
+  "Columns read"), the page arrows, the page size and the row detail button. The rows text gives way first when the window is narrow.
+  On Definition the bar has the definition's buttons (Format, Revert…) at the right, on Info Read again at the right; on Structure nothing (its
+  own bar above holds its sections and actions), and the bar stays, empty and as tall as on Data, so the band under
+  the tab lines up with the sidebar's footer and the content keeps its height between sections. Export and Import are
   not in the bar: File › Export Rows… (⌥⌘E; the table or the result tab on screen) and File › Import Rows into
   Table…, and Export Rows… / Import Rows… at the end of the grid's context menu.
 - Column widths: a column starts wide enough for its name and the first 48 characters of the first 40 rows' values
@@ -2052,7 +2070,46 @@ structure, the sidebar and the completion catalog.
   in-memory SQLite database.
 - Delimiter: detected among `,` `;` tab `|` from the first lines (`.tsv` is tab), or set in the editor. The first row
   holds the column names unless the editor says otherwise. Text is read as UTF-8, or Latin-1 when it is not UTF-8.
-- "Save Back to CSV File" writes a table back to its file with the same delimiter.
+  An empty value is read as NULL. A column is a number only when every value in it, in every row, can be written
+  back as it was: INTEGER (whole numbers), REAL (decimals as the table gives them back, "12.5" or "3.0", or all with
+  the same number of decimals, "84.80" and "59.00", which are written with that many decimals again, unless a value
+  has more, which is never rounded) or NUMERIC (whole numbers beside decimals that are not whole, "3" and "4.5").
+  "007", "+5", "1e3", "4.0" beside "5", or decimals of different lengths leave the column TEXT, so the file keeps them
+  as they were (they sort as text). A REAL column renamed loses its number of decimals. Before, a column was INTEGER
+  or REAL when its first 5,000 values parsed as numbers, and a saved file got "84.8" for "84.80".
+- A change to a table that came from a file reaches the file in the same operation, whatever made it: Save Changes in
+  a table tab (edits, inserted and deleted rows), Structure (columns added, renamed or removed), Truncate, and any
+  statement in a query tab. Which tables a statement writes is told by SQLite as it prepares it (an authorizer: INSERT,
+  UPDATE, DELETE, ALTER, CREATE and DROP TABLE), not read from the SQL; a statement that changed no row and no
+  structure writes nothing. A statement outside a transaction runs in a savepoint and the files are written before it
+  is released; in a transaction (Save Changes, or BEGIN … COMMIT typed in a query tab) they are written just before
+  COMMIT; a rollback writes nothing. A transaction ended other than by COMMIT or END (RELEASE of its outermost
+  savepoint) is rolled back when it changed a file's table (`CSVDriver.run`).
+- Memory and file are one operation: a file that cannot be written undoes the change in the table too, and the save
+  (or the statement) fails saying why; a table tab keeps its unsaved changes. Why: changed on disk since Niu read or
+  last wrote it (its modification time or size differ), no longer there (it is not made again), read-only, or a value
+  Latin-1 cannot hold (the character is named; the file is not switched to UTF-8). Saving in a table tab over a file
+  changed on disk asks: Overwrite (the file becomes the table with the changes) or Reload from File (the table is read
+  again and its unsaved changes are discarded); elsewhere the message says to connect again. A file that already holds
+  exactly what would be written is left alone. With several files in one transaction every file is checked and its
+  temporary copy written before the first is replaced; should a rename fail after another succeeded, the message names
+  the files written.
+- The file is written as it was read: the same delimiter, header row (as it was in the file, spaces and repeated names
+  included, while the columns are unchanged; the column names after a column is added, renamed or removed), encoding,
+  byte order mark, line breaks (those of its first line) and final line break; a value is quoted only when it holds the
+  delimiter, a quote or a line break, and a row of one empty value is written `""` (an empty line is not a row). NULL
+  and an empty string are both written empty (both read back as NULL). A file in that form is written back byte for
+  byte; otherwise what changes is: quotes around values that do not need them go, a value with a quote inside that
+  was not quoted gets quoted, a row shorter than the others gets its empty fields, blank lines go, and every line
+  break becomes the first line's. Rows are written in the table's order (`NOT INDEXED`: an index does not reorder the
+  file).
+- It is replaced atomically: a temporary file beside it (`.<name>.niu-<id>.tmp`), with the file's permissions,
+  extended attributes (Finder tags) and ACL, then renamed over it; a symbolic link is followed and the file it points
+  to replaced. A table dropped or renamed by SQL is no longer tied to its file, which stays as it was; a table created
+  by SQL has no file. Indexes and triggers live only in the app (a CSV file cannot hold them); rows a trigger changes
+  in a file's table reach that file. Importing into a CSV table is not offered. Tested by `SelfTestCSVWrite`.
+- Before, changes stayed in memory until "Save Back to CSV File" (sidebar) wrote a table back, always as UTF-8 with LF
+  line breaks, no byte order mark and the column names as header; that command is gone.
 
 ## BigQuery
 
