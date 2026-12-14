@@ -76,6 +76,14 @@ final class TableTabModel: PendingSource {
     var focusedFilter: UUID?
     /// Asks the bar to focus a row's value field (a new value each time).
     var focusRequest: (id: UUID, token: Int)?
+    /// The row whose Column list (`ColumnChoiceList`, a popover) is open; nil when none is.
+    var columnListRow: UUID?
+    /// The columns the grid reads and shows, and their order (the bottom bar's Columns popover), kept per table
+    /// (`GridColumnChoices`, read at the first load, once the workspace has said which database the table is in).
+    private(set) var gridChoice = GridColumnChoice()
+    /// The Columns popover is open.
+    var showColumnChooser = false
+    @ObservationIgnored private var gridChoiceRead = false
     /// The SELECT of the page on screen, as sent.
     var lastSQL = ""
 
@@ -235,6 +243,28 @@ final class TableTabModel: PendingSource {
         return grid.columns.map { FilterColumn(name: $0.name, type: $0.typeName) }
     }
 
+    /// The columns always read, whatever the choice (`GridColumns.locked`: what edits and deletes find a row by).
+    var lockedColumns: Set<String> { GridColumns.locked(columns: columns.map(\.name), primaryKey: primaryKey, isView: isView) }
+    /// The table's columns the grid leaves out now.
+    var hiddenColumns: Set<String> { GridColumns.hidden(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns) }
+
+    /// A new choice of columns (the Columns popover's Apply): kept for the table, and the page read again with it
+    /// (asking first about unsaved changes, as a new page size does). A sort on a column left out is dropped (it
+    /// would have no header to show or undo it); a column order dragged in the grid gives way to the chosen order.
+    func setGridChoice(_ c: GridColumnChoice) {
+        let next = GridColumns.pruned(c, columns: columns.map(\.name))
+        guard !columns.isEmpty, next != gridChoice else { return }
+        guarded { [weak self] in
+            guard let self else { return }
+            gridChoice = next
+            gridChoiceRead = true
+            GridColumnChoices.set(widthKey, next)
+            if let s = order, hiddenColumns.contains(s.column) { order = nil }
+            gridActions.memory["data"]?.columnOrder = nil
+            reload()
+        }
+    }
+
     /// ORDER BY of the grid as it stands (sort, key, the default from Settings).
     var currentOrderBy: String? {
         Self.orderClause(dialect, sort: order, primaryKey: TablePrefs.value.defaultSort == .none && order == nil ? [] : primaryKey,
@@ -273,9 +303,16 @@ final class TableTabModel: PendingSource {
                     pendingLink = nil
                     installLink(link)
                 }
+                // The table's column choice, now that the workspace has said which database the table is in.
+                if !gridChoiceRead {
+                    gridChoiceRead = true
+                    gridChoice = GridColumnChoices.choice(widthKey)
+                }
                 let whereSQL = applied?.sql, off = offset
+                let list = GridColumns.selectList(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns,
+                                                  defaultOrder: TablePrefs.value.gridColumnOrder)
                 // After the columns: the primary key orders the rows when the person has not sorted.
-                let sql = dialect.selectPage(t, where: whereSQL, orderBy: currentOrderBy, limit: lim, offset: off)
+                let sql = dialect.selectPage(t, columns: list, where: whereSQL, orderBy: currentOrderBy, limit: lim, offset: off)
                 lastSQL = sql
                 let start = Date()
                 let rs = try await session.perform(origin: .user) { try d.query(sql) }
@@ -542,11 +579,11 @@ final class TableTabModel: PendingSource {
 
     // MARK: filters
 
-    /// Column names in the order the picker shows them (Settings: table order or alphabetical).
-    var pickerColumns: [String] {
-        let names = filterColumns.map(\.name)
-        return TablePrefs.value.filterColumnOrder == .alphabetical
-            ? names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } : names
+    /// A choice in a row's Column list: the row's column becomes `target` (what the pop-up's menu did) and the list
+    /// closes. Nothing else follows the column: the operator, the values and the focus stay as they are.
+    func chooseTarget(_ target: FilterTarget, for id: UUID) {
+        if columnListRow == id { columnListRow = nil }
+        if let i = filters.firstIndex(where: { $0.id == id }) { filters[i].target = target }
     }
 
     /// A new row as Settings describe it: its column, operator and tick.
@@ -1269,6 +1306,7 @@ struct TableTabView: View {
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 Spacer(minLength: 4)
+                GridColumnsButton(model: model)
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(model.offset == 0).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
                     .disabled(model.total.map { model.offset + model.limit >= $0 } ?? (model.grid.rows.count < model.limit))
@@ -1373,6 +1411,9 @@ struct RowDetail: View {
     @FocusState private var fieldFocus: Int?
     /// Which fields have their editor (`RowPanelLive`); the others are drawn (`FieldSummary`).
     @State private var live = RowPanelLive()
+    /// The fields' order (Settings keep it: `TableSettings.rowPanelColumnOrder`). Display only: what is edited and
+    /// saved does not depend on it; Tab follows it.
+    private var order: TableSettings.ColumnOrder { TablePrefs.value.rowPanelColumnOrder }
 
     /// The columns shown for row `r`: those whose name or value contains the search (case and accents ignored). NULL
     /// and DEFAULT are not text and never match; a staged edit matches on its new value.
@@ -1438,6 +1479,11 @@ struct RowDetail: View {
         }
     }
 
+    /// The fields `cols` (grid columns) in the panel's order.
+    static func ordered(_ m: TableTabModel, _ cols: [Int], _ order: TableSettings.ColumnOrder) -> [Int] {
+        ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
+    }
+
     private static let topID = "rowpanel-top"
 
     /// Where to put the fields back to when the panel is made showing row `r`: kept for that row (by identity) and
@@ -1458,34 +1504,40 @@ struct RowDetail: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 14).padding(.bottom, 6)
             }
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                TextField("", text: $model.detailSearch, prompt: Text("Find a field or value"))
-                    .textFieldStyle(.plain).focused($searchFocused)
-                    .disabled(!shown)
-                    .onExitCommand { model.detailSearch = "" }
-                    // Tab: into the first field with a text field (only the live fields have one to tab to).
-                    .onKeyPress(keys: [.tab]) { p in
-                        guard !p.modifiers.contains(.shift), let first = textFields().first else { return .ignored }
-                        live.activate(first, .typeText)
-                        return .handled
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
+                    TextField("", text: $model.detailSearch, prompt: Text("Find a field or value"))
+                        .textFieldStyle(.plain).focused($searchFocused)
+                        .disabled(!shown)
+                        .onExitCommand { model.detailSearch = "" }
+                        // Tab: into the first field with a text field (only the live fields have one to tab to).
+                        .onKeyPress(keys: [.tab]) { p in
+                            guard !p.modifiers.contains(.shift), let first = textFields().first else { return .ignored }
+                            live.activate(first, .typeText)
+                            return .handled
+                        }
+                    if !model.detailSearch.isEmpty {
+                        Button { model.detailSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless).iconControl(L("Clear the search"))
                     }
-                if !model.detailSearch.isEmpty {
-                    Button { model.detailSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.borderless).iconControl(L("Clear the search"))
                 }
+                .controlSize(.small)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .help("Show only the fields whose name or value contains this text (⌥⌘F)")
+                .background {
+                    if shown { Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .option]).hidden() }
+                }
+                ColumnOrderPicker(selection: Binding(get: { TablePrefs.value.rowPanelColumnOrder }, set: { v in
+                    TablePrefs.update { $0.rowPanelColumnOrder = v }
+                }))
+                .disabled(!shown)
             }
-            .controlSize(.small)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             .padding(.horizontal, 10).padding(.bottom, 8)
-            .help("Show only the fields whose name or value contains this text (⌥⌘F)")
-            .background {
-                if shown { Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .option]).hidden() }
-            }
             Divider()
             if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
-                let shown = Self.matching(model, row: r, search: model.detailSearch)
+                let shown = Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order)
                 if shown.isEmpty {
                     noMatch
                 } else {
@@ -1544,7 +1596,7 @@ struct RowDetail: View {
             } else if selection.count > 1 {
                 let rows = Self.bulkRows(model, selection)
                 let selectionToken = selection.hashValue
-                let shown = Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch)
+                let shown = Self.ordered(model, Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch), order)
                 if shown.isEmpty {
                     noMatch
                 } else {
@@ -1599,6 +1651,7 @@ struct RowDetail: View {
             }
         }
         .onChange(of: model.detailSearchFocus) { _, _ in searchFocused = true }
+        // Another tab's panel may have changed the setting since this one was made.
         .onChange(of: fieldFocus) { _, f in if let f { live.pinned = f } }
         // Hidden: the rows shown stay, no field stays live (no editor, no focus in a hidden panel).
         .onChange(of: shown) { _, s in
@@ -1610,7 +1663,7 @@ struct RowDetail: View {
     private func textFields() -> [Int] {
         if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
             let editable = !model.isView && !model.grid.deleted.contains(r)
-            return Self.matching(model, row: r, search: model.detailSearch).filter { i in
+            return Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order).filter { i in
                 i < model.grid.rows[r].count && FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: model.grid.rows[r][i],
                     isDefault: model.isDefault(row: r, col: i), mixed: false, editable: editable, choices: model.valueChoices(row: r, col: i))
             }
@@ -1618,7 +1671,7 @@ struct RowDetail: View {
         guard selection.count > 1 else { return [] }
         let rows = Self.bulkRows(model, selection)
         let editable = !model.isView && !rows.editable.isEmpty
-        return Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch).filter { i in
+        return Self.ordered(model, Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch), order).filter { i in
             let bv = Self.bulkValue(model, rows: rows.shown, col: i)
             return FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: bv.cell, isDefault: bv == .allDefault, mixed: bv == .mixed,
                                               editable: editable, choices: rows.editable.first.flatMap { model.valueChoices(row: $0, col: i) })

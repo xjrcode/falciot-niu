@@ -66,15 +66,11 @@ enum ValueChoices {
             + (hasDefault ? [ValueChoice(title: "DEFAULT", value: nil, kind: .defaultValue)] : [])
     }
 
-    /// Typing filters the list: the entries whose title contains the text (case and accents ignored), those that
-    /// start with it first; "Manage values…" always stays at the end.
+    /// Typing filters the list (`SearchMatch`: the entries whose title contains the text, case and accents ignored,
+    /// those that start with it first); "Manage values…" always stays at the end.
     static func filter(_ list: [ValueChoice], _ query: String) -> [ValueChoice] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return list }
-        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        let hits = list.filter { $0.kind != .manage && $0.title.range(of: q, options: opts) != nil }
-        let starts = hits.filter { $0.title.range(of: q, options: opts.union(.anchored)) != nil }
-        return starts + hits.filter { !starts.contains($0) } + list.filter { $0.kind == .manage }
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return list }
+        return SearchMatch.ranked(list.filter { $0.kind != .manage }, query) { $0.title } + list.filter { $0.kind == .manage }
     }
 
     /// A key typed on a focused boolean cell: t / f / n pick TRUE / FALSE / NULL (NULL only when valid); space toggles

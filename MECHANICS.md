@@ -436,7 +436,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - Appearance: language (Same as the system, English, Español, Català) and theme (Same as the system, Light, Dark),
   both applied at once. Text built by the app, window contents and sheets change immediately; menus are rebuilt;
   what macOS draws itself (standard panels) follows the chosen language from the next launch.
-  Tabs: Horizontal or Vertical (see Window). Two fonts for database text, each a card with Font, Style, Size (Tables
+  Tabs: Horizontal or Vertical (see Window). Column order (after MongoDB): Filter columns list, Row panel fields and
+  Table grid, each Table order or Alphabetical (see the Filter bar, the Row panel and "Columns read" under Table tabs;
+  the grid's is the default for a table without an order of its own). Two fonts for database text, each a card with Font, Style, Size (Tables
   and fields also Fixed-width digits and Number alignment), a preview and Use Default Font; the app's own text (labels, headers, buttons,
   the filter bar) keeps the system font. Defaults: Tables and fields the system font (SF Pro, stored as "@system") in
   its Medium face, 12 pt, fixed-width digits off; Code the system monospaced font (SF Mono, ""), regular, 12 pt. A
@@ -597,8 +599,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Definition for a view, see View definitions) / Info (see Table information), the filter
   button (it shows or hides the bar, ⌘F; "Filter (n)" with the ticked rows, and while a filter runs it becomes the
   tinted chip "Filtered: 2 conditions (OR)" with the WHERE as tooltip), icon-only + (add row) and − (mark the
-  selected rows for deletion) with tooltips and accessibility labels, "Rows a–b of n · t ms", the page arrows, the
-  page size and the row detail button. The rows text gives way first when the window is narrow. Export and Import are
+  selected rows for deletion) with tooltips and accessibility labels, "Rows a–b of n · t ms", the Columns button (see
+  "Columns read"), the page arrows, the page size and the row detail button. The rows text gives way first when the window is narrow. Export and Import are
   not in the bar: File › Export Rows… (⌥⌘E; the table or the result tab on screen) and File › Import Rows into
   Table…, and Export Rows… / Import Rows… at the end of the grid's context menu.
 - Column widths: a column starts wide enough for its name and the first 48 characters of the first 40 rows' values
@@ -663,6 +665,40 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   "Offset m ✕": a click on it starts again from the first row, keeping the size. A preset size, a new filter, a new
   sort or Clear starts from the first row too; the size and offset are the tab's own, like the presets (not kept
   across launches). Applies to SQL and BigQuery tables and MongoDB collections; Bull queues keep their own pager.
+- Columns read (the bottom bar's Columns button, before the page arrows; `GridColumnsPopover`, `GridColumns`): a
+  popover with a search field ("Search columns", matched as the filter's Column list matches), the column order
+  (Table / A–Z, the same control as there) and a checkbox per column (its type dim at the right, a key on the
+  primary key's), in that order; Select All, Select None, "n of N" and Apply (Return) below. Nothing changes until
+  Apply; closing the popover drops the draft. Apply reads the page again (asking first about unsaved changes, as a
+  new page size does) with a SELECT that lists the chosen columns in the chosen order instead of `*`
+  (`SQLDialect.selectPage(columns:)`, every SQL engine and BigQuery, each quoting as it quotes; MongoDB collections
+  and Redis keys have their own views and no Columns button). Nothing left out in table order reads `SELECT *` as
+  before. While columns are left out the button shows "12/45" with the filled symbol.
+  - Always read: the columns edits and deletes find a row by (`TableTabModel.whereFor`): the primary key, and every
+    column of a table without one. They stay ticked and cannot be unticked (tooltip says why); a table without a
+    primary key can only change the order (the popover says so). A view is read-only in the tab: any column can be
+    left out, but at least one stays. So an UPDATE or DELETE never targets its row by fewer columns than before.
+  - A new row inserts only the cells typed (as before): a column not read takes its default, never NULL.
+  - A sort on a column left out is dropped (no header would show or undo it; the key orders again). A filter on a
+    column left out still applies (it is a WHERE); "Any column" searches every column of the table, those not read
+    too. The count and paging are unchanged. Foreign-key arrows and "referenced by" marks show on the columns read.
+  - The Row panel and Copy as SQL INSERT have the columns read only (the others were not fetched). Export reads its
+    own rows: its sheet offers every column, those not read start unticked.
+  - With A–Z the grid's columns come by name; an order dragged in the grid (kept while the tab is open) gives way to
+    a new choice when it is applied, and can be dragged again afterwards.
+  - Kept per table of a connection (connection, database, schema, table: the column widths' key) in
+    `grid-columns.json` in the app's folder (or `--profile`'s), the columns left out rather than those chosen: a
+    column added to the table later is shown; a remembered one the table no longer has is ignored and dropped at the
+    next Apply. Every column in table order forgets the table. At most 400 tables, the least recently changed first.
+  - The order: a table's own, kept with its columns once chosen in the popover, or else the default in Settings ›
+    Appearance › Column order › Table grid (`TableSettings.gridColumnOrder`, Table order at first). The popover opens
+    on the order the table has; Apply keeps an order of the table's own only when it differs from the default (the
+    default chosen there leaves the table following the default, whatever it becomes). A new default applies to a
+    table without its own at its next page read.
+  - Three places choose a column order, each its own: the filter's Column list and the Row panel (app settings), and
+    the grid (per table, over a default). All three are also in Settings › Appearance › Column order (Table order /
+    Alphabetical; `ColumnOrderSettingsCard`): the first two are the very settings the in-place controls change, and
+    `TablePrefs.value` is observed, so a change on either side shows on the other at once.
 - Order: without a sort the rows come by the primary key (`ORDER BY` its columns, ascending), so pages do not
   overlap or skip rows; a sort by a column is followed by the key's other columns as tie-breaker. A view, or a table
   without a primary key, has no ORDER BY unless sorted (the server's order, which may change between pages). Every
@@ -693,7 +729,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - SQL (in the bar) shows the exact SELECT the grid ran, selectable, with Copy; when the ticked rows say something else
   it also shows what Apply All would run.
 - The gear menu: default column of a new row (first column, primary key, last used, any column), default operator (=,
-  Contains, last used), whether new rows start ticked, the order of the column picker (table order or alphabetical),
+  Contains, last used), whether new rows start ticked, the order of the Column list (table order or alphabetical; the
+  same setting as the list's own Table / A–Z control),
   and the default sort (primary key ascending, descending, or none). Kept in settings; "last used" is remembered
   while the app runs.
 - A tab keeps its rows and its filter while it is open (closing it forgets them). Filter values are never written to
@@ -728,7 +765,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   (below). A search field at its top ("Find a field or value", ⌥⌘F focuses it, Esc or × clears it) keeps the fields
   whose column name or current value contains the text, case and accents ignored; NULL, DEFAULT and the empty string
   are not text and never match; a staged edit matches on its new value. Nothing matching says "No field matches".
-  The text stays while the tab is open, across rows.
+  The text stays while the tab is open, across rows. Beside it the field order, Table or A–Z (the control of the
+  filter's Column list; `TableSettings.rowPanelColumnOrder`, its own app setting, also Settings › Appearance › Column
+  order › Row panel fields; a change anywhere shows at once in every open panel). Display only: what is edited and saved is the same;
+  Tab and Shift-Tab follow the order shown.
 - Several rows selected: the panel ("N rows selected", "A value typed here is staged for every selected row.") lists
   every column once. A column whose selected rows all hold the same value shows it (NULL and DEFAULT as their badges,
   the empty string with its placeholder); one where they differ is empty with the placeholder "Multiple values".
@@ -743,6 +783,21 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   system's pop-ups were dark grey on near-black in dark mode and looked disabled. A row left out of Apply All (its
   checkbox off) draws its pop-ups in the disabled buttons' colours and its value field dimmed; it can still be
   changed and applied alone. The shortcut hint is in the secondary text colour (it was tertiary).
+- The Column pop-up opens a popover (`ColumnChoiceList`, a `SearchList` as the enum value list is; a menu cannot hold
+  a search field), the button drawn as before: a search field, focused ("Search columns"), and beside it the column
+  order, Table (the table's order) or A–Z (`localizedStandardCompare`: case ignored, digits as numbers; equal names
+  keep the table's order), kept in the settings (`TableSettings.filterColumnOrder`, also the gear menu's Column order
+  and Settings › Appearance › Column order › Filter columns list: across tables and launches, per `--profile`; Table
+  by default). Below: "Any column" and "Raw SQL" (in that order,
+  kept while nothing is typed or while their title contains the text), a divider, the columns in the tables' font,
+  cut in the middle with the whole name as tooltip, the type dim at the right and a key on the primary key's (from
+  the columns the tab has read; no query of its own). Typing filters (`SearchMatch`, the same as the value lists:
+  the text anywhere in the name, case and accents ignored, names starting with it first, then the others, each in the
+  chosen order); nothing matching says "No column matches “…”.". The highlight starts on the row's column, goes to
+  the first match when the text changes and stays on its column when the order changes; ↑ ↓ move it (stopping at the
+  ends), Return or a click chooses and closes, Escape closes without changing. Choosing sets the row's column, as the
+  menu did: nothing else follows it (the operator and the values stay; Raw SQL hides the operator as before), and the
+  focus goes back where it was. 280 pt wide, the list at most 320 pt tall. The Operator pop-up stays a menu.
 - The filter bar's lower row shows the shortcut hint when there is room, drops it when narrow, and at the narrowest
   shows AND / OR and an icon-only SQL button; Show All and Apply All never truncate.
 - Special values (grid context menu, for the clicked column of the selected rows, and the field's ⋯ menu): Set NULL

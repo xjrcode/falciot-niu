@@ -427,6 +427,10 @@ struct TableSettings: Codable, Equatable, Sendable {
     var filterOperator = DefaultOperator.equal
     var filterNewRowTicked = true
     var filterColumnOrder = ColumnOrder.table
+    /// The order of the Row panel's fields (its own choice, beside its search field).
+    var rowPanelColumnOrder = ColumnOrder.table
+    /// The grid's column order for a table that has none of its own (`GridColumnChoice.order` nil).
+    var gridColumnOrder = ColumnOrder.table
     var defaultSort = DefaultSort.keyAscending
 
     init() {}
@@ -439,15 +443,23 @@ struct TableSettings: Codable, Equatable, Sendable {
         filterOperator = v(.filterOperator, .equal)
         filterNewRowTicked = v(.filterNewRowTicked, true)
         filterColumnOrder = v(.filterColumnOrder, .table)
+        rowPanelColumnOrder = v(.rowPanelColumnOrder, .table)
+        gridColumnOrder = v(.gridColumnOrder, .table)
         defaultSort = v(.defaultSort, .keyAscending)
     }
 }
 
 /// The table settings in use, and how they are saved: set by the main model from the settings store. The last column
-/// and operator applied live only while the app runs.
+/// and operator applied live only while the app runs. `value` is observed: a view that reads it in its body is drawn
+/// again when it changes (Settings and the in-place column order controls show the same setting live).
 @MainActor
 enum TablePrefs {
-    static var value = TableSettings()
+    @MainActor @Observable final class Box { var value = TableSettings() }
+    static let box = Box()
+    static var value: TableSettings {
+        get { box.value }
+        set { box.value = newValue }
+    }
     static var save: ((TableSettings) -> Void)?
     static var lastColumn: String?
     static var lastOperator: FilterOp?

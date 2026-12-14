@@ -41,14 +41,13 @@ struct TableFilterBar: View {
         return HStack(spacing: 6) {
             Toggle("", isOn: f.enabled).labelsHidden().toggleStyle(.checkbox)
                 .help("Include this row in Apply All (⌘B)")
-            FilterPopup(title: targetTitle(r.target), included: r.enabled, width: 170, label: L("Column")) {
-                Picker("", selection: f.target) {
-                    Text("Any column").tag(FilterTarget.any)
-                    Text("Raw SQL").tag(FilterTarget.raw)
-                    Divider()
-                    ForEach(model.pickerColumns, id: \.self) { Text(verbatim: $0).tag(FilterTarget.column($0)) }
+            FilterPopupButton(title: ColumnChoices.title(r.target), included: r.enabled, width: 170, label: L("Column"),
+                              isPresented: Binding(get: { model.columnListRow == r.id }, set: { open in
+                                  if open { model.columnListRow = r.id } else if model.columnListRow == r.id { model.columnListRow = nil }
+                              })) {
+                ColumnChoiceList(columns: model.filterColumns, primaryKey: model.primaryKey, current: r.target) { t in
+                    model.chooseTarget(t, for: r.id)
                 }
-                .pickerStyle(.inline).labelsHidden()
             }
             if r.target != .raw {
                 FilterPopup(title: L(r.op.rawValue), included: r.enabled, width: 130, label: L("Operator")) {
@@ -96,14 +95,6 @@ struct TableFilterBar: View {
         }
         .background(model.focusedFilter == r.id && model.filters.count > 1 ? Color.primary.opacity(0.05) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 5))
-    }
-
-    private func targetTitle(_ t: FilterTarget) -> String {
-        switch t {
-        case .any: return L("Any column")
-        case .raw: return L("Raw SQL")
-        case .column(let name): return name
-        }
     }
 
     private func prompt(_ r: FilterRule) -> String {
@@ -251,12 +242,102 @@ struct FilterPopup<Choices: View>: View {
     var body: some View {
         Menu { choices() } label: { EmptyView() }
             .menuStyle(.button)
-            .buttonStyle(FilterPopupStyle(title: title, included: included))
             .menuIndicator(.hidden)
+            .modifier(FilterPopupLook(title: title, included: included, width: width, label: label))
+    }
+}
+
+/// The Column pop-up: drawn as `FilterPopup`; a click opens `content` in a popover under it instead of a menu (a menu
+/// cannot hold a search field).
+struct FilterPopupButton<Content: View>: View {
+    let title: String
+    let included: Bool
+    let width: CGFloat
+    let label: String
+    @Binding var isPresented: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Button { isPresented = true } label: { EmptyView() }
+            .modifier(FilterPopupLook(title: title, included: included, width: width, label: label))
+            .appPopover(isPresented: $isPresented, arrowEdge: .bottom) { content() }
+    }
+}
+
+/// What the two pop-ups share: the push buttons' look, the width, the name and value VoiceOver reads, the tooltip.
+private struct FilterPopupLook: ViewModifier {
+    let title: String
+    let included: Bool
+    let width: CGFloat
+    let label: String
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(FilterPopupStyle(title: title, included: included))
             .frame(width: width)
             .accessibilityLabel(Text(verbatim: label))
             .accessibilityValue(Text(verbatim: title))
             .help(title)
+    }
+}
+
+/// A filter row's Column list, in the Column pop-up's popover: a `SearchList` (as an enum cell's value list) with the
+/// column order beside its search field (the table's or A–Z; the setting the gear menu's Column order sets too), over
+/// "Any column", "Raw SQL" and the table's columns (`ColumnChoices`). A column's name is in the tables' font, cut in
+/// the middle (whole in its tooltip), its type dim at the right, a key on the primary key's columns.
+struct ColumnChoiceList: View {
+    let columns: [FilterColumn]
+    let primaryKey: [String]
+    let current: FilterTarget
+    let onPick: (FilterTarget) -> Void
+    /// The setting itself (`TablePrefs` is observed): Settings and the gear menu change it live, and this list them.
+    private var order: TableSettings.ColumnOrder { TablePrefs.value.filterColumnOrder }
+
+    var body: some View {
+        let order = order
+        let names = columns.map(\.name)
+        let types = Dictionary(columns.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
+        let keys = Set(primaryKey)
+        SearchList(prompt: L("Search columns"), width: 280, maxHeight: 320,
+                   entries: { ColumnChoices.list(names, order: order, query: $0) },
+                   isCurrent: { $0 == current },
+                   dividerBefore: { prev, t in Self.isColumn(t) && !Self.isColumn(prev) },
+                   noMatch: { q, list in ColumnChoices.noMatch(q, list) },
+                   tooltip: { ColumnChoices.title($0) },
+                   onPick: { onPick($0) },
+                   accessory: { orderPicker }) { t in
+            entry(t, type: Self.name(t).flatMap { types[$0] }, key: Self.name(t).map { keys.contains($0) } ?? false)
+        }
+    }
+
+    private static func isColumn(_ t: FilterTarget) -> Bool { name(t) != nil }
+
+    private static func name(_ t: FilterTarget) -> String? {
+        if case .column(let n) = t { return n }
+        return nil
+    }
+
+    private var orderPicker: some View {
+        ColumnOrderPicker(selection: Binding(get: { TablePrefs.value.filterColumnOrder }, set: { v in
+            TablePrefs.update { $0.filterColumnOrder = v }
+        }))
+    }
+
+    private func entry(_ t: FilterTarget, type: String?, key: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(verbatim: ColumnChoices.title(t))
+                .font(Self.isColumn(t) ? Theme.tableMono : .body)
+                .lineLimit(1).truncationMode(.middle)
+                .layoutPriority(1)
+            Spacer(minLength: 6)
+            if key {
+                Image(systemName: "key.fill").font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityLabel(Text(verbatim: L("Primary key")))
+            }
+            if let type, !type.isEmpty {
+                Text(verbatim: type).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+            }
+        }
     }
 }
 

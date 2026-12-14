@@ -36,6 +36,13 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=filtercolumns: the column order and choice alone (filter row, Row panel, grid).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "filtercolumns" {
+            SelfTestFilterColumns.run(root, check)
+            SelfTestGridColumns.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=fonts: the two font settings alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "fonts" {
             SelfTestFonts.run(check)
@@ -370,6 +377,8 @@ enum SelfTest {
         SelfTestBackup.run(root, check)
         SelfTestMongoCopy.run(check)
         SelfTestTable.run(root, check)
+        SelfTestFilterColumns.run(root, check)
+        SelfTestGridColumns.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
