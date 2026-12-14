@@ -55,14 +55,23 @@ enum SelfTestQueueBoard {
 
         // The bar.
         let w: CGFloat = 300
+        func seg(_ p: QueueBarPart, _ x: CGFloat) -> QueueBarSegment { QueueBarSegment(part: p, width: x) }
         let none = QueueBoard.bar([:], width: w), unknown = QueueBoard.bar(nil, width: w)
         let clean = QueueBoard.bar([.completed: 10], width: w), allBad = QueueBoard.bar([.failed: 7], width: w)
         let half = QueueBoard.bar([.completed: 50, .failed: 50], width: w)
         let speck = QueueBoard.bar([.completed: 99_999, .failed: 1], width: w)
-        let quarter = QueueBoard.bar([.waiting: 10, .active: 5, .completed: 15, .failed: 10], width: w)
-        check(none == (0, 0) && unknown == (0, 0) && clean == (w, 0) && allBad == (0, w) && half == (150, 150)
-              && speck == (w - 3, 3) && quarter == (225, 75),
-              "queue board: the bar is green for the jobs not failed and red for the failed ones in proportion, the grey track alone with no jobs, at least 3 pt a part")
+        let mixed = QueueBoard.bar([.completed: 15, .active: 5, .waiting: 6, .delayed: 3, .paused: 1, .failed: 10], width: w)
+        check(none.isEmpty && unknown.isEmpty && clean == [seg(.completed, w)] && allBad == [seg(.failed, w)]
+              && half == [seg(.completed, 150), seg(.failed, 150)] && speck == [seg(.completed, w - 3), seg(.failed, 3)],
+              "queue board: the bar is the grey track alone with no jobs, one colour when every job is in one state, in proportion otherwise, at least 3 pt a part")
+        check(mixed == [seg(.completed, 112.5), seg(.active, 37.5), seg(.pending, 75), seg(.failed, 75)],
+              "queue board: the bar goes completed (green), active (orange), pending (blue: waiting, delayed, paused…), failed (red): \(mixed.map(\.width))")
+        // A job coming in: blue appears, turns orange, ends in green; the widths always fill the bar.
+        let steps: [[BullState: Int]] = [[.completed: 9], [.completed: 9, .waiting: 1], [.completed: 9, .active: 1], [.completed: 10]]
+        let seen = steps.map { QueueBoard.bar($0, width: w) }
+        let filled = seen.allSatisfy { abs($0.reduce(0) { $0 + $1.width } - w) < 0.001 }
+        check(seen.map { $0.map(\.part) } == [[.completed], [.completed, .pending], [.completed, .active], [.completed]] && filled,
+              "queue board: a job that comes in shows as a blue part, then orange while it runs, then joins the green one")
 
         let n = QueueBoard.number(1_234_567)
         check(n.filter(\.isNumber) == "1234567" && n.count > 7 && QueueBoard.jobs(1) == L("1 Job")
@@ -77,7 +86,11 @@ enum SelfTestQueueBoard {
         let parts = [c(Theme.bullHealthyHex.light, light.card), c(Theme.bullHealthyHex.light, light.track),
                      c(Theme.bullFailedHex.light, light.card), c(Theme.bullFailedHex.light, light.track),
                      c(Theme.bullHealthyHex.dark, dark.card), c(Theme.bullHealthyHex.dark, dark.track),
-                     c(Theme.bullFailedHex.dark, dark.card), c(Theme.bullFailedHex.dark, dark.track)]
+                     c(Theme.bullFailedHex.dark, dark.card), c(Theme.bullFailedHex.dark, dark.track),
+                     c(Theme.bullActiveHex.light, light.card), c(Theme.bullActiveHex.light, light.track),
+                     c(Theme.bullPendingHex.light, light.card), c(Theme.bullPendingHex.light, light.track),
+                     c(Theme.bullActiveHex.dark, dark.card), c(Theme.bullActiveHex.dark, dark.track),
+                     c(Theme.bullPendingHex.dark, dark.card), c(Theme.bullPendingHex.dark, dark.track)]
         let text = [c(Theme.bullFailedHex.light, light.card), c(Theme.bullFailedHex.dark, dark.card)]
         let f = { (v: [Double]) in v.map { String(format: "%.2f", $0) }.joined(separator: " ") }
         check(parts.allSatisfy { $0 >= 3 } && text.allSatisfy { $0 >= 4.5 },
@@ -142,6 +155,17 @@ enum SelfTestQueueBoard {
 
         // The default reader on a closed session: every queue fails at once, nothing is sent.
         let real = QueueBoardModel(space: s)
+        // Auto refresh is on by default; its timer runs only while the board is on screen, and the choice survives.
+        let fresh = real.autoRefresh && !real.isPolling
+        real.resumeAutoRefresh()
+        let onScreen = real.isPolling
+        real.pauseAutoRefresh()
+        let offScreen = real.autoRefresh && !real.isPolling
+        real.setAutoRefresh(false); real.resumeAutoRefresh()
+        let off = !real.autoRefresh && !real.isPolling
+        real.setAutoRefresh(true); real.pauseAutoRefresh()
+        check(fresh && onScreen && offScreen && off,
+              "queue board: Auto refresh is on by default, polls only while the board is on screen, and stays off once turned off")
         real.refresh()
         pump(3) { !real.loading }
         check(!real.loading && real.cards.allSatisfy { $0.counts == nil && $0.error != nil },

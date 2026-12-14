@@ -60,10 +60,14 @@ enum Theme {
     static let bullTrackHex: (light: UInt32, dark: UInt32) = (0xE3E3E6, 0x3E3E42)
     static let bullHealthyHex: (light: UInt32, dark: UInt32) = (0x248A3D, 0x30D158)
     static let bullFailedHex: (light: UInt32, dark: UInt32) = (0xD70015, 0xFF6961)
+    static let bullActiveHex: (light: UInt32, dark: UInt32) = (0xC93400, 0xFFB340)
+    static let bullPendingHex: (light: UInt32, dark: UInt32) = (0x0040DD, 0x409CFF)
     static var bullCard: Color { Color(nsColor: Palette.dynamic(bullCardHex.light, bullCardHex.dark)) }
     static var bullTrack: Color { Color(nsColor: Palette.dynamic(bullTrackHex.light, bullTrackHex.dark)) }
     static var bullHealthy: Color { Color(nsColor: Palette.dynamic(bullHealthyHex.light, bullHealthyHex.dark)) }
     static var bullFailed: Color { Color(nsColor: Palette.dynamic(bullFailedHex.light, bullFailedHex.dark)) }
+    static var bullActive: Color { Color(nsColor: Palette.dynamic(bullActiveHex.light, bullActiveHex.dark)) }
+    static var bullPending: Color { Color(nsColor: Palette.dynamic(bullPendingHex.light, bullPendingHex.dark)) }
 
     /// Database text in tables and fields (Settings › Appearance › Tables and fields), at its size.
     static var tableMono: Font { CodeFont.ui(.table) }

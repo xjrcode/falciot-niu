@@ -43,17 +43,21 @@ enum QueueBoard {
         return out
     }
 
-    /// The bar's two parts in points, out of `width`: green, every job that has not failed, and red, the failed ones,
-    /// in proportion; both zero when the queue has no jobs (or its counts are unknown), which leaves the grey track. A
-    /// part with jobs is at least `minPart` wide, so one failed job among thousands still shows.
-    static func bar(_ counts: [BullState: Int]?, width: CGFloat, minPart: CGFloat = 3) -> (healthy: CGFloat, failed: CGFloat) {
-        let total = counts?.values.reduce(0, +) ?? 0
-        let failed = counts?[.failed] ?? 0
-        guard total > 0, width > 0 else { return (0, 0) }
-        if failed == 0 { return (width, 0) }
-        if failed >= total { return (0, width) }
-        let red = min(max(width * CGFloat(failed) / CGFloat(total), minPart), width - minPart)
-        return (width - red, red)
+    /// The bar's parts in points, left to right, out of `width`, in proportion to the jobs: completed (green), active
+    /// (orange), pending (blue: waiting, prioritized, waiting children, delayed and paused) and failed (red). So a job
+    /// that comes in shows as blue, turns orange while it runs and ends in green or red. Parts without jobs are left
+    /// out; none at all when the queue has no jobs (or its counts are unknown), which leaves the grey track. A part
+    /// with jobs is at least `minPart` wide, so one job among thousands still shows: what the small parts gain is
+    /// taken from the widest one.
+    static func bar(_ counts: [BullState: Int]?, width: CGFloat, minPart: CGFloat = 3) -> [QueueBarSegment] {
+        guard let counts, width > 0 else { return [] }
+        let jobs = QueueBarPart.allCases.map { part in (part, part.states.reduce(0) { $0 + (counts[$1] ?? 0) }) }.filter { $0.1 > 0 }
+        let total = jobs.reduce(0) { $0 + $1.1 }
+        guard total > 0 else { return [] }
+        var widths = jobs.map { max(width * CGFloat($0.1) / CGFloat(total), minPart) }
+        let over = widths.reduce(0, +) - width
+        if over > 0, let widest = widths.indices.max(by: { widths[$0] < widths[$1] }) { widths[widest] = max(widths[widest] - over, minPart) }
+        return zip(jobs, widths).map { QueueBarSegment(part: $0.0.0, width: $0.1) }
     }
 
     /// A count in the app's language, thousands separated.
@@ -61,6 +65,32 @@ enum QueueBoard {
 
     /// "1 Job", "1,234 Jobs".
     static func jobs(_ n: Int) -> String { n == 1 ? L("1 Job") : String(format: L("%@ Jobs"), number(n)) }
+}
+
+/// What the bar of a queue tells apart, in the order drawn.
+enum QueueBarPart: CaseIterable {
+    case completed, active, pending, failed
+    var states: [BullState] {
+        switch self {
+        case .completed: return [.completed]
+        case .active: return [.active]
+        case .pending: return [.waiting, .prioritized, .waitingChildren, .delayed, .paused]
+        case .failed: return [.failed]
+        }
+    }
+    var color: Color {
+        switch self {
+        case .completed: return Theme.bullHealthy
+        case .active: return Theme.bullActive
+        case .pending: return Theme.bullPending
+        case .failed: return Theme.bullFailed
+        }
+    }
+}
+
+struct QueueBarSegment: Equatable {
+    let part: QueueBarPart
+    let width: CGFloat
 }
 
 /// One queue on the board.
@@ -88,7 +118,9 @@ final class QueueBoardModel {
     private(set) var errors: [String: String] = [:]
     /// The queues whose counts are being read.
     private(set) var reading: Set<String> = []
-    var autoRefresh = false
+    /// The person's choice, on by default: the board is there to watch the queues move. The timer itself only runs
+    /// while the board is on screen (`resumeAutoRefresh`, `pauseAutoRefresh`).
+    var autoRefresh = true
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var generation = 0
     /// Reads one queue's counts. By default `BullService.counts` on the database's session (its queue, never the main
@@ -159,6 +191,12 @@ final class QueueBoardModel {
 
     func stopAutoRefresh() { setAutoRefresh(false) }
 
+    /// The board goes off screen (another tab): the timer stops, the choice stays.
+    func pauseAutoRefresh() { timer?.invalidate(); timer = nil }
+    /// The board comes on screen: the timer runs again if Auto refresh is on.
+    func resumeAutoRefresh() { if autoRefresh && timer == nil { setAutoRefresh(true) } }
+    var isPolling: Bool { timer != nil }
+
     isolated deinit { timer?.invalidate() }
 }
 
@@ -173,8 +211,8 @@ struct QueueBoardView: View {
             Divider()
             grid
         }
-        .onAppear { model.refresh() }
-        .onDisappear { model.stopAutoRefresh() }
+        .onAppear { model.refresh(); model.resumeAutoRefresh() }
+        .onDisappear { model.pauseAutoRefresh() }
     }
 
     private var header: some View {
@@ -312,8 +350,8 @@ struct QueueBoardCardView: View {
     }
 }
 
-/// The thin bar under a queue's name (`QueueBoard.bar`): a 1 pt gap of the card's colour between green and red, so
-/// the two parts stay apart whatever colours one sees.
+/// The thin bar under a queue's name (`QueueBoard.bar`): a 1 pt gap of the card's colour between parts, so they
+/// stay apart whatever colours one sees. Widths animate, so jobs moving between states are seen moving.
 private struct QueueBoardBar: View {
     let counts: [BullState: Int]?
 
@@ -322,12 +360,14 @@ private struct QueueBoardBar: View {
             let parts = QueueBoard.bar(counts, width: geo.size.width)
             ZStack(alignment: .leading) {
                 Rectangle().fill(Theme.bullTrack)
-                if parts.healthy > 0 { Rectangle().fill(Theme.bullHealthy).frame(width: parts.healthy) }
-                if parts.failed > 0 {
-                    Rectangle().fill(Theme.bullFailed).frame(width: parts.failed).offset(x: parts.healthy)
-                    if parts.healthy > 0 { Rectangle().fill(Theme.bullCard).frame(width: 1).offset(x: parts.healthy - 0.5) }
+                HStack(spacing: 0) {
+                    ForEach(Array(parts.enumerated()), id: \.element.part) { i, seg in
+                        seg.part.color.frame(width: seg.width)
+                            .overlay(alignment: .leading) { if i > 0 { Theme.bullCard.frame(width: 1) } }
+                    }
                 }
             }
+            .animation(.easeInOut(duration: 0.35), value: parts)
         }
         .frame(height: 5)
         .clipShape(Capsule())

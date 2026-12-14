@@ -319,6 +319,9 @@ enum SelfTest {
             return (WorkspaceTab(title: name, icon: "tray.full", content: .queue(m), key: "queue:bull:\(name)"), m)
         }
         let (ta, qa) = queueTab("a"), (tb, qb) = queueTab("b")
+        check(qa.autoRefresh && !qa.isPolling, "bull: a queue's Auto refresh is on by default and waits for its view to be on screen")
+        qa.resumeAutoRefresh(); let polled = qa.isPolling; qa.pauseAutoRefresh()
+        check(polled && qa.autoRefresh && !qa.isPolling, "bull: a queue's view going off screen stops the polling and keeps the choice")
         rws.tabs = [ta, tb]
         qa.setAutoRefresh(true); qb.setAutoRefresh(true)
         rws.closeTab(ta.id)

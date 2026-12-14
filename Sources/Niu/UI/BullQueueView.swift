@@ -15,7 +15,8 @@ final class BullQueueModel {
     var error: String?
     var notice: String?
     var loading = false
-    var autoRefresh = false
+    /// The person's choice, on by default; the timer only runs while the view is on screen.
+    var autoRefresh = true
     @ObservationIgnored private var timer: Timer?
 
     /// `load` false: nothing is read until asked (the screenshot scenes fill `jobs` themselves).
@@ -146,6 +147,12 @@ final class BullQueueModel {
 
     func stopAutoRefresh() { setAutoRefresh(false) }
 
+    /// The view goes off screen (another tab): the timer stops, the choice stays.
+    func pauseAutoRefresh() { timer?.invalidate(); timer = nil }
+    /// The view comes on screen: the timer runs again if Auto refresh is on.
+    func resumeAutoRefresh() { if autoRefresh && timer == nil { setAutoRefresh(true) } }
+    var isPolling: Bool { timer != nil }
+
     isolated deinit { timer?.invalidate() }
 }
 
@@ -180,7 +187,8 @@ struct BullQueueView: View {
             Button("Older Than 1 Hour") { model.clean(olderThanMs: 3_600_000) }
             Button("Cancel", role: .cancel) {}
         }
-        .onDisappear { model.stopAutoRefresh() }
+        .onAppear { model.resumeAutoRefresh() }
+        .onDisappear { model.pauseAutoRefresh() }
         .onReceive(NotificationCenter.default.publisher(for: Self.openInfo)) { _ in showInfo = true; model.info.load() }
     }
 

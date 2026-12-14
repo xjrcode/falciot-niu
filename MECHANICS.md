@@ -1838,23 +1838,28 @@ structure, the sidebar and the completion catalog.
   name matches. Its menu: Open, Reload Queues. Choosing it opens the board.
 - The board (`QueueBoardView`, one tab per database, titled as the row): a card per queue in a grid of as many
   columns as fit, each 300–330 pt wide. A card: the queue's name on one line (cut in the middle, whole in the
-  tooltip) and "Paused" when it is; a 5 pt bar of its jobs, green for every job not failed and red for the failed
-  ones, in proportion, a 1 pt gap between them and at least 3 pt a part (`QueueBoard.bar`), the grey track alone when
-  it has none; under it "● FAILED n" in red when it has failed jobs and "n Jobs" at the right, counts in the app's
+  tooltip) and "Paused" when it is; a 5 pt bar of its jobs in four parts, left to right and in proportion: completed
+  (green), active (orange), pending (blue: waiting, prioritized, waiting children, delayed and paused) and failed
+  (red); parts without jobs are left out, with a 1 pt gap between parts and at least 3 pt a part, taken from the
+  widest (`QueueBoard.bar`), the grey track alone when it has none. A job that comes in is seen as a blue part that
+  turns orange while it runs and joins the green (or red) one; widths animate over 0.35 s between reads; under it "● FAILED n" in red when it has failed jobs and "n Jobs" at the right, counts in the app's
   language with thousands separated. A click opens the queue, as its row does; its menu: Open, Reload Queues.
   Above the grid, filters: All, then Active, Waiting, Waiting children, Prioritized, Completed, Failed, Delayed,
   Paused (only the states the driver counts for one of the queues: a board of Bull queues only has no Waiting
   children or Prioritized), each with the queue view's state colour and, when not zero, the jobs in it across the
   queues; one lists the queues with jobs in that state. Not offered: stalled jobs (a worker's bookkeeping set, not a
   state a job is listed in) and repeatable jobs (schedules, not jobs).
-  Colours: the green and red are the completed and failed states' in the shades the system gives them with
-  Increase Contrast (`#248A3D` / `#30D158`, `#D70015` / `#FF6961`) on a card `#F7F7F8` / `#262628` with a track
+  Colours: the green, red, orange and blue are the completed, failed, active and waiting states' in the shades the
+  system gives them with Increase Contrast (`#248A3D` / `#30D158`, `#D70015` / `#FF6961`, `#C93400` / `#FFB340`,
+  `#0040DD` / `#409CFF`) on a card `#F7F7F8` / `#262628` with a track
   `#E3E3E6` / `#3E3E42`: each part at least 3:1 on the card and the track, the red text at least 4.5:1 on the card
   (the self-test computes it).
   Counts: `BullService.counts` (one LLEN or ZCARD per state, pipelined), one read per queue on the database's session
   queue, never on the main thread: when the board appears, with Reload (⌘R) and its Refresh button, and every 3 s
-  while its Auto refresh is on (as a queue's tab: off by default, a tick skipped while a read is still running,
-  stopped when the tab leaves). Each card changes when its own read comes back; a queue whose read fails shows "–"
+  while its Auto refresh is on (as a queue's tab: on by default, a tick skipped while a read is still running;
+  the timer runs only while the board is on screen, and leaving for another tab keeps the choice). It is polling:
+  nothing is subscribed to, so a change is seen at most 3 s late and a job quicker than that may never show as
+  blue or orange. Each card changes when its own read comes back; a queue whose read fails shows "–"
   with the error in its tooltip, one that takes long keeps its last counts meanwhile (reads on one connection still
   run one after the other: a very slow one delays the ones queued after it).
   Checked offline by the `SelfTestQueueBoard` self-test (the parent's name, filters, cards, totals, bar, colours,
@@ -1871,8 +1876,10 @@ structure, the sidebar and the completion catalog.
   `ColumnWidths`, which the data grids have).
 - Actions: retry, retry all failed, promote, remove, clean (all, or older than 1 hour), pause, resume, add job, edit
   job data. Each runs as one Lua script, so it is atomic.
-- Auto refresh every 3 s when switched on; a tick is skipped while the previous refresh is still running. Closing the
-  tab (or anything else that removes it), leaving it for another tab, or disconnecting stops it.
+- Auto refresh every 3 s, on by default (polling, no subscription); a tick is skipped while the previous refresh is
+  still running. The timer runs only while the view is on screen: leaving for another tab stops it and coming back
+  starts it again unless it was switched off. Closing the tab (or anything else that removes it) or disconnecting
+  stops it.
 
 ## CSV
 
