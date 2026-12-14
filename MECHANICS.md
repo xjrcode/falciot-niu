@@ -1825,6 +1825,12 @@ structure, the sidebar and the completion catalog.
 - Auto refresh every 3 s when switched on; a tick is skipped while the previous refresh is still running. Closing the
   tab (or anything else that removes it), leaving it for another tab, or disconnecting stops it.
 
+- The sidebar's row of a queue shows the counts its open tab last read: each refresh of the tab (and so each job
+  removed, retried, promoted, cleaned or added there, and the 3 s auto refresh) and Pause/Resume pass the queue's
+  counts and paused state to the sidebar's copy (`BullQueueModel.onQueueChange` → `DatabaseSpace.updateQueue`).
+  Before, the row kept the numbers read when the queues were listed until Reload Queues. A queue without an open
+  tab is still only read when the queues are listed.
+
 ## CSV
 
 - A CSV connection is one file or a folder of `.csv`, `.tsv` and `.txt` files; each file becomes a table of an

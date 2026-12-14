@@ -325,6 +325,17 @@ enum SelfTest {
         check(!qa.autoRefresh && qb.autoRefresh, "bull: closing a queue tab stops its auto refresh, not the other tabs'")
         rws.tabs.removeAll { if case .queue = $0.content { return true }; return false }
         check(!qb.autoRefresh, "bull: a queue tab removed with its database stops its auto refresh")
+        // The sidebar's row of a queue follows the counts its tab reads (a job removed there: the row's number changes).
+        let listed = BullQueueInfo(prefix: "bull", name: "emails-send", flavor: .bullmq, isPaused: false, counts: [.failed: 1])
+        rws.space.queues = [listed]
+        rws.openQueue(listed)
+        var opened: BullQueueModel?
+        for t in rws.tabs { if case .queue(let m) = t.content { opened = m } }
+        var after = listed
+        after.counts = [.failed: 0, .completed: 4]
+        opened?.onQueueChange?(after)
+        check(opened != nil && rws.space.queues == [after], "bull: the counts a queue's tab reads reach the sidebar's row of that queue (failed 1 → 0)")
+        rws.tabs.removeAll { if case .queue = $0.content { return true }; return false }
 
         SelfTestFeatures.run(root, check)
         SelfTestSSH.run(check)
