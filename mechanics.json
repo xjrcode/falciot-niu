@@ -718,6 +718,32 @@
       "unit": "sRGB"
     },
     {
+      "name": "chrome_key_fill",
+      "group": "window",
+      "value": {
+        "light": "#FFFFFF",
+        "dark": "#3A3A3D",
+        "hover_light": "#F2F2F5",
+        "hover_dark": "#444448",
+        "pressed_light": "#E4E4E8",
+        "pressed_dark": "#303033",
+        "edge_light": "#D2D2D7",
+        "edge_dark": "#505054",
+        "disabled_light": "#F5F5F7",
+        "disabled_dark": "#262628"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "chrome_surface",
+      "group": "window",
+      "value": {
+        "light": "#F5F5F7",
+        "dark": "#262628"
+      },
+      "unit": "sRGB"
+    },
+    {
       "name": "selection_band",
       "group": "window",
       "value": {

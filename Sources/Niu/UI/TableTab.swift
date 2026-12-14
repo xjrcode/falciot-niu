@@ -1715,8 +1715,9 @@ struct RowDetail: View {
         return k.y
     }
 
-    var body: some View {
-        let _ = MainStallWatch.count("row panel: panel body")
+    /// The panel's header block: its title (or the count of rows), the search and the field order, on the chrome
+    /// surface; the search field keeps the content's background, as a text field does.
+    private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: selection.count > 1 ? String(format: L("%d rows selected"), selection.count) : L("Row"))
                 .font(.headline)
@@ -1746,7 +1747,8 @@ struct RowDetail: View {
                 }
                 .controlSize(.small)
                 .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
                 .help("Show only the fields whose name or value contains this text (⌥⌘F)")
                 .background {
                     if shown { Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .option]).hidden() }
@@ -1757,6 +1759,15 @@ struct RowDetail: View {
                 .disabled(!shown)
             }
             .padding(.horizontal, 10).padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .chromeSurface()
+    }
+
+    var body: some View {
+        let _ = MainStallWatch.count("row panel: panel body")
+        VStack(alignment: .leading, spacing: 0) {
+            header
             Divider()
             if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
                 let shown = Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order)

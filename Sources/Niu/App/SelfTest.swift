@@ -30,6 +30,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=chrome: the chrome surface alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "chrome" {
+            SelfTestChromeSurface.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=rowpanel: the Row panel's fields alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "rowpanel" {
             SelfTestRowPanel.run(root, check)
@@ -388,6 +394,7 @@ enum SelfTest {
         SelfTestTableFilterMemory.run(root, check)
         SelfTestTableSortMemory.run(root, check)
         SelfTestGridValueFilter.run(root, check)
+        SelfTestChromeSurface.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
