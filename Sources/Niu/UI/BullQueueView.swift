@@ -17,6 +17,9 @@ final class BullQueueModel {
     var loading = false
     var autoRefresh = false
     @ObservationIgnored private var timer: Timer?
+    /// Told the queue's counts and paused state each time this view reads or changes them, so the sidebar's row of
+    /// the queue (its own copy, read when the queues are listed) shows the same numbers.
+    @ObservationIgnored var onQueueChange: (@MainActor (BullQueueInfo) -> Void)?
 
     init(session: DBSession, driver: RedisDriver, queue: BullQueueInfo) {
         self.session = session
@@ -59,6 +62,7 @@ final class BullQueueModel {
             do {
                 let (counts, list) = try await session.perform { (try s.counts(q), try s.jobs(q, state: st, start: start, count: n)) }
                 queue.counts = counts
+                onQueueChange?(queue)
                 jobs = list
                 selectedIDs = selectedIDs.filter { id in list.contains { $0.id == id } }
                 if let d = detail { loadDetail(d.id) }
@@ -113,6 +117,7 @@ final class BullQueueModel {
             return paused ? L("Queue resumed") : L("Queue paused")
         }
         queue.isPaused.toggle()
+        onQueueChange?(queue)
     }
     func add(name: String, data: String, delayMs: Int64, priority: Int, attempts: Int) {
         act("Add job") { String(format: L("Added job %@"), try $0.add($1, name: name, dataJSON: data, delayMs: delayMs, priority: priority, attempts: attempts)) }

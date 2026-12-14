@@ -725,7 +725,11 @@ final class WorkspaceModel {
     func openQueue(_ q: BullQueueInfo, in space: DatabaseSpace? = nil) {
         let s = target(space)
         guard let d = s.session.redis else { return }
-        open("queue:\(q.id)", in: s, title: q.name, icon: "tray.full") { .queue(BullQueueModel(session: s.session, driver: d, queue: q)) }
+        open("queue:\(q.id)", in: s, title: q.name, icon: "tray.full") {
+            let m = BullQueueModel(session: s.session, driver: d, queue: q)
+            m.onQueueChange = { [weak s] info in s?.updateQueue(info) }
+            return .queue(m)
+        }
     }
 
     /// Closes a tab; a table tab with unsaved changes asks first.

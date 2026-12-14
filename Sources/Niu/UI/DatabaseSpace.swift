@@ -58,6 +58,13 @@ final class DatabaseSpace: Identifiable {
     /// Redis: the Bull queues of this database.
     var queues: [BullQueueInfo] = []
 
+    /// A queue's tab read new counts (after a refresh, or a job removed, retried or added) or paused it: the
+    /// sidebar's row shows them without the queues being listed again.
+    func updateQueue(_ info: BullQueueInfo) {
+        guard let i = queues.firstIndex(where: { $0.id == info.id }), queues[i] != info else { return }
+        queues[i] = info
+    }
+
     init(name: String, session: DBSession, ownsSession: Bool, isPrimary: Bool, isOpen: Bool, workspace: WorkspaceModel?) {
         self.name = name
         self.session = session
