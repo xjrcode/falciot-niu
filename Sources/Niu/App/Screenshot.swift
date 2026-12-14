@@ -10,7 +10,8 @@ import AppKit
 /// (ScreenshotMongo.swift, against NIU_MONGO_URL or NIU_TLS_MONGO_URL), backup, backup-restore, backup-confirm,
 /// backup-progress, backup-done (ScreenshotBackup.swift), collection-copy, collection-copy-duplicate,
 /// collection-copy-progress, collection-copy-partial (ScreenshotCollectionCopy.swift), table-filters, table-values, table-export, table-import,
-/// table-keys (ScreenshotTable.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
+/// table-keys (ScreenshotTable.swift), filter-columns, filter-columns-search, row-panel-order, grid-columns,
+/// grid-columns-subset (ScreenshotFilterColumns.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
 /// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), sidebar-icons
 /// (ScreenshotSidebarIcons.swift), settings-fonts,
 /// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
@@ -260,6 +261,9 @@ enum ScreenshotRunner {
         case _ where valuesViews.contains(view):
             valuesScene(app: app, view: view, path: path)
             frames = 900
+        case _ where filterColumnViews.contains(view):
+            filterColumnsScene(app: app, view: view, path: path)
+            frames = 720
         case "format-keys":
             formatScene(app: app)
             frames = 600

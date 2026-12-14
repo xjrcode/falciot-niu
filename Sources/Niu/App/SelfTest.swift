@@ -33,6 +33,18 @@ enum SelfTest {
         // NIU_SELFTEST_ONLY=rowpanel: the Row panel's fields alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "rowpanel" {
             SelfTestRowPanel.run(root, check)
+            SelfTestRowPanelLinks.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
+        // NIU_SELFTEST_ONLY=filtercolumns: the column order and choice alone (filter row, Row panel, grid).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "filtercolumns" {
+            SelfTestFilterColumns.run(root, check)
+            SelfTestGridColumns.run(root, check)
+            SelfTestTableFilterMemory.run(root, check)
+            SelfTestTableSortMemory.run(root, check)
+            SelfTestGridValueFilter.run(root, check)
+            SelfTestGridMarkWidths.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -350,6 +362,7 @@ enum SelfTest {
         SelfTestMongoSidebar.run(root, check)
         SelfTestJSONColors.run(check)
         SelfTestGrid.run(check)
+        SelfTestGridMarkWidths.run(check)
         SelfTestProbe.run(check)
         SelfTestPerformanceReport.run(check)
         SelfTestSidebarDensity.run(check)
@@ -370,6 +383,11 @@ enum SelfTest {
         SelfTestBackup.run(root, check)
         SelfTestMongoCopy.run(check)
         SelfTestTable.run(root, check)
+        SelfTestFilterColumns.run(root, check)
+        SelfTestGridColumns.run(root, check)
+        SelfTestTableFilterMemory.run(root, check)
+        SelfTestTableSortMemory.run(root, check)
+        SelfTestGridValueFilter.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
@@ -380,6 +398,7 @@ enum SelfTest {
         SelfTestSealed.run(root, check)
         SelfTestLocalization.run(check)
         SelfTestRowPanel.run(root, check)
+        SelfTestRowPanelLinks.run(root, check)
         SelfTestTabMemory.run(root, check)
         SelfTestSecurity.run(root, check)
         SelfTestUpdates.run(check)

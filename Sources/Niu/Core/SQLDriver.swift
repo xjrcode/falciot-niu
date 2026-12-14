@@ -39,16 +39,17 @@ enum SQLDialect {
         }
     }
 
-    /// SELECT * with filter, order and paging in this dialect.
-    func selectPage(_ t: TableRef, where w: String?, orderBy: String?, limit: Int, offset: Int) -> String {
+    /// SELECT * (or the `columns` given, quoted, in that order) with filter, order and paging in this dialect.
+    func selectPage(_ t: TableRef, columns: [String]? = nil, where w: String?, orderBy: String?, limit: Int, offset: Int) -> String {
         let whereSQL = (w?.isEmpty == false) ? " WHERE \(w!)" : ""
         let orderSQL = (orderBy?.isEmpty == false) ? " ORDER BY \(orderBy!)" : ""
+        let list = columns.map { $0.map { quoteIdent($0) }.joined(separator: ", ") } ?? "*"
         switch self {
         case .sqlserver:
             let order = orderSQL.isEmpty ? " ORDER BY (SELECT NULL)" : orderSQL
-            return "SELECT * FROM \(qualified(t))\(whereSQL)\(order) OFFSET \(offset) ROWS FETCH NEXT \(limit) ROWS ONLY"
+            return "SELECT \(list) FROM \(qualified(t))\(whereSQL)\(order) OFFSET \(offset) ROWS FETCH NEXT \(limit) ROWS ONLY"
         default:
-            return "SELECT * FROM \(qualified(t))\(whereSQL)\(orderSQL) LIMIT \(limit) OFFSET \(offset)"
+            return "SELECT \(list) FROM \(qualified(t))\(whereSQL)\(orderSQL) LIMIT \(limit) OFFSET \(offset)"
         }
     }
 

@@ -254,6 +254,75 @@ struct FilterRule: Identifiable, Equatable, Sendable {
     var value2 = ""
 }
 
+// Kept per table between launches (`TableFilterMemory`). Written as plain names so a file stays readable; read one
+// field at a time so a value the app no longer knows drops only what holds it.
+
+extension FilterTarget: Codable {
+    private enum Keys: String, CodingKey { case kind, column }
+
+    /// `{"kind": "any"}`, `{"kind": "raw"}`, `{"kind": "column", "column": "email"}`; anything else does not read.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "any": self = .any
+        case "raw": self = .raw
+        case "column": self = .column(try c.decode(String.self, forKey: .column))
+        case let k: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown filter target \(k)")
+        }
+    }
+
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: Keys.self)
+        switch self {
+        case .any: try c.encode("any", forKey: .kind)
+        case .raw: try c.encode("raw", forKey: .kind)
+        case .column(let n): try c.encode("column", forKey: .kind); try c.encode(n, forKey: .column)
+        }
+    }
+}
+
+/// By its raw value ("=", "IN", "Contains"…): an operator a later version adds does not read here.
+extension FilterOp: Codable {}
+
+/// An unknown way of combining reads as AND.
+extension FilterCombine: Codable {
+    init(from d: Decoder) throws { self = FilterCombine(rawValue: (try? d.singleValueContainer().decode(String.self)) ?? "") ?? .and }
+}
+
+extension FilterRule: Codable {
+    private enum Keys: String, CodingKey { case id, enabled, target, op, value, value2 }
+
+    /// The target and the operator must read (else the row does not); the rest keeps its default when missing.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: Keys.self)
+        target = try c.decode(FilterTarget.self, forKey: .target)
+        op = try c.decode(FilterOp.self, forKey: .op)
+        id = ((try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? nil) ?? UUID()
+        enabled = ((try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? nil) ?? true
+        value = ((try? c.decodeIfPresent(String.self, forKey: .value)) ?? nil) ?? ""
+        value2 = ((try? c.decodeIfPresent(String.self, forKey: .value2)) ?? nil) ?? ""
+    }
+
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: Keys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(target, forKey: .target)
+        try c.encode(op, forKey: .op)
+        try c.encode(value, forKey: .value)
+        if !value2.isEmpty { try c.encode(value2, forKey: .value2) }
+    }
+
+    /// The rows of `list` that read, each on its own (one that does not is left out, never the others).
+    static func readable(_ list: [LossyRule]) -> [FilterRule] { list.compactMap(\.rule) }
+}
+
+/// One stored row, read without failing: `rule` is nil when it does not read.
+struct LossyRule: Decodable {
+    let rule: FilterRule?
+    init(from d: Decoder) throws { rule = try? FilterRule(from: d) }
+}
+
 struct FilterColumn: Sendable, Equatable {
     var name: String
     var type: String
@@ -427,6 +496,10 @@ struct TableSettings: Codable, Equatable, Sendable {
     var filterOperator = DefaultOperator.equal
     var filterNewRowTicked = true
     var filterColumnOrder = ColumnOrder.table
+    /// The order of the Row panel's fields (its own choice, beside its search field).
+    var rowPanelColumnOrder = ColumnOrder.table
+    /// The grid's column order for a table that has none of its own (`GridColumnChoice.order` nil).
+    var gridColumnOrder = ColumnOrder.table
     var defaultSort = DefaultSort.keyAscending
 
     init() {}
@@ -439,15 +512,23 @@ struct TableSettings: Codable, Equatable, Sendable {
         filterOperator = v(.filterOperator, .equal)
         filterNewRowTicked = v(.filterNewRowTicked, true)
         filterColumnOrder = v(.filterColumnOrder, .table)
+        rowPanelColumnOrder = v(.rowPanelColumnOrder, .table)
+        gridColumnOrder = v(.gridColumnOrder, .table)
         defaultSort = v(.defaultSort, .keyAscending)
     }
 }
 
 /// The table settings in use, and how they are saved: set by the main model from the settings store. The last column
-/// and operator applied live only while the app runs.
+/// and operator applied live only while the app runs. `value` is observed: a view that reads it in its body is drawn
+/// again when it changes (Settings and the in-place column order controls show the same setting live).
 @MainActor
 enum TablePrefs {
-    static var value = TableSettings()
+    @MainActor @Observable final class Box { var value = TableSettings() }
+    static let box = Box()
+    static var value: TableSettings {
+        get { box.value }
+        set { box.value = newValue }
+    }
     static var save: ((TableSettings) -> Void)?
     static var lastColumn: String?
     static var lastOperator: FilterOp?

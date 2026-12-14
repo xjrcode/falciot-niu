@@ -390,18 +390,20 @@ enum GridMetrics {
         return NSAttributedString(string: name, attributes: [.font: headerFont, .foregroundColor: NSColor.headerTextColor, .paragraphStyle: p])
     }
 
+    /// `marks`: the room the column's cell marks take from the text (`GridCellContent.markRoom`), added to the values'
+    /// width (not to the name's: the header has no marks).
     static func columnWidth(name: String, samples: [String], font: NSFont, headerFont: NSFont = GridMetrics.headerFont,
-                            prefix: Int = 48, maxWidth: CGFloat = 420) -> CGFloat {
+                            prefix: Int = 48, maxWidth: CGFloat = 420, marks: CGFloat = 0) -> CGFloat {
         func width(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
         let header = width(name, headerFont) + 30   // the sort indicator and the header's margins
         let longest = samples.map { width(String($0.prefix(prefix)), font) }.max() ?? 0
         let scale = max(1, font.pointSize / 11.5)
-        return min(max(max(header, longest + 16), 60), maxWidth * scale)
+        return min(max(max(header, longest + 16 + marks), 60), maxWidth * scale + marks)
     }
 
     /// A double-click on a header's right edge: wide enough for the name and every loaded value (their first 160
     /// characters), up to 760 points scaled by the font, at least 60.
-    static func fitWidth(name: String, samples: [String], font: NSFont) -> CGFloat {
-        columnWidth(name: name, samples: samples, font: font, prefix: 160, maxWidth: 760)
+    static func fitWidth(name: String, samples: [String], font: NSFont, marks: CGFloat = 0) -> CGFloat {
+        columnWidth(name: name, samples: samples, font: font, prefix: 160, maxWidth: 760, marks: marks)
     }
 }

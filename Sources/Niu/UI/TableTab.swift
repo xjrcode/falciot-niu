@@ -65,17 +65,35 @@ final class TableTabModel: PendingSource {
     /// Bumped to put the focus in the row detail's search field (⌥⌘F).
     var detailSearchFocus = 0
 
-    // Filters: the rows of the bar (kept while the tab is open, never saved), how ticked rows combine, and what runs.
-    var filters: [FilterRule] = []
-    var combine = FilterCombine.and
-    var applied: AppliedFilter?
+    // Filters: the rows of the bar, how ticked rows combine, what runs and whether the bar is shown. Kept per table
+    // between launches (`TableFilterMemory`) at every change, once the remembered ones are back (see `restoreFilters`).
+    var filters: [FilterRule] = [] { didSet { filtersChanged() } }
+    var combine = FilterCombine.and { didSet { filtersChanged() } }
+    var applied: AppliedFilter? { didSet { filtersChanged() } }
     /// Why a row could not be applied, by row id (shown under the row).
     var filterErrors: [UUID: String] = [:]
-    var showFilters = false
+    var showFilters = false { didSet { filtersChanged() } }
+    /// The remembered filter has been read back (or there was none): from then on changes are kept.
+    @ObservationIgnored private var filterMemoryOn = false
+    /// The remembered sort has been read back (or there was none).
+    @ObservationIgnored private var sortRead = false
+    /// A followed link set the filter and the person has not changed it since: what is remembered stays as it was
+    /// before the link (its rows are the link's, for this visit), until the person's next change of the filter.
+    @ObservationIgnored private(set) var linkHolds = false
+    /// While above zero, filter changes are the app's own (restoring, a link): not kept.
+    @ObservationIgnored private var quietFilters = 0
     /// The row whose value field has (or last had) the focus: ⌘B and ⇧⌘⌫ act on it.
     var focusedFilter: UUID?
     /// Asks the bar to focus a row's value field (a new value each time).
     var focusRequest: (id: UUID, token: Int)?
+    /// The row whose Column list (`ColumnChoiceList`, a popover) is open; nil when none is.
+    var columnListRow: UUID?
+    /// The columns the grid reads and shows, and their order (the bottom bar's Columns popover), kept per table
+    /// (`GridColumnChoices`, read at the first load, once the workspace has said which database the table is in).
+    private(set) var gridChoice = GridColumnChoice()
+    /// The Columns popover is open.
+    var showColumnChooser = false
+    @ObservationIgnored private var gridChoiceRead = false
     /// The SELECT of the page on screen, as sent.
     var lastSQL = ""
 
@@ -235,6 +253,28 @@ final class TableTabModel: PendingSource {
         return grid.columns.map { FilterColumn(name: $0.name, type: $0.typeName) }
     }
 
+    /// The columns always read, whatever the choice (`GridColumns.locked`: what edits and deletes find a row by).
+    var lockedColumns: Set<String> { GridColumns.locked(columns: columns.map(\.name), primaryKey: primaryKey, isView: isView) }
+    /// The table's columns the grid leaves out now.
+    var hiddenColumns: Set<String> { GridColumns.hidden(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns) }
+
+    /// A new choice of columns (the Columns popover's Apply): kept for the table, and the page read again with it
+    /// (asking first about unsaved changes, as a new page size does). A sort on a column left out is dropped (it
+    /// would have no header to show or undo it); a column order dragged in the grid gives way to the chosen order.
+    func setGridChoice(_ c: GridColumnChoice) {
+        let next = GridColumns.pruned(c, columns: columns.map(\.name))
+        guard !columns.isEmpty, next != gridChoice else { return }
+        guarded { [weak self] in
+            guard let self else { return }
+            gridChoice = next
+            gridChoiceRead = true
+            GridColumnChoices.set(widthKey, next)
+            if let s = order, hiddenColumns.contains(s.column) { order = nil; sortChanged() }
+            gridActions.memory["data"]?.columnOrder = nil
+            reload()
+        }
+    }
+
     /// ORDER BY of the grid as it stands (sort, key, the default from Settings).
     var currentOrderBy: String? {
         Self.orderClause(dialect, sort: order, primaryKey: TablePrefs.value.defaultSort == .none && order == nil ? [] : primaryKey,
@@ -268,14 +308,25 @@ final class TableTabModel: PendingSource {
                     loadEnumLabels()
                     pagePhase = L("Reading the rows…")
                 }
+                // The remembered filter, now that the columns' types are known (and the database is set).
+                if !filterMemoryOn { restoreFilters() }
                 // A tab opened by following a link: its filter, now that the columns' types are known.
                 if let link = pendingLink {
                     pendingLink = nil
                     installLink(link)
                 }
+                // The table's column choice, now that the workspace has said which database the table is in.
+                if !gridChoiceRead {
+                    gridChoiceRead = true
+                    gridChoice = GridColumnChoices.choice(widthKey)
+                }
+                // The remembered sort, now that the columns and the choice are known (a tab opened by a link too).
+                if !sortRead { restoreSort() }
                 let whereSQL = applied?.sql, off = offset
+                let list = GridColumns.selectList(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns,
+                                                  defaultOrder: TablePrefs.value.gridColumnOrder)
                 // After the columns: the primary key orders the rows when the person has not sorted.
-                let sql = dialect.selectPage(t, where: whereSQL, orderBy: currentOrderBy, limit: lim, offset: off)
+                let sql = dialect.selectPage(t, columns: list, where: whereSQL, orderBy: currentOrderBy, limit: lim, offset: off)
                 lastSQL = sql
                 let start = Date()
                 let rs = try await session.perform(origin: .user) { try d.query(sql) }
@@ -339,6 +390,8 @@ final class TableTabModel: PendingSource {
         Self.markLinks(&g, foreignKeys)
         Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind)
         g.numberColumns = GridData.numberColumns(g.columns, dialect: dialect)
+        // The header shows the sort the page was read in (a remembered one too).
+        if let o = order, let i = g.columns.firstIndex(where: { $0.name == o.column }) { g.sorted = GridSort(column: i, ascending: o.asc) }
         grid = g
         selection = []
     }
@@ -522,8 +575,37 @@ final class TableTabModel: PendingSource {
         let name = grid.columns[index].name
         guarded { [weak self] in
             self?.order = (name, asc)
+            self?.sortChanged()
             self?.reload(keepPage: false)
         }
+    }
+
+    /// Back to the default order (Settings): the remembered sort is forgotten.
+    func clearSort() {
+        guard order != nil else { return }
+        guarded { [weak self] in
+            self?.order = nil
+            self?.sortChanged()
+            self?.reload(keepPage: false)
+        }
+    }
+
+    /// A column title's menu: Filter… (a row for the column), Filter by This Value (These Values) when rows are
+    /// selected, then sort by it either way, or clear the sort.
+    func headerMenu(column index: Int) -> [GridMenuItem] {
+        guard index < grid.columns.count else { return [] }
+        var items: [GridMenuItem] = []
+        if filterColumns.contains(where: { $0.name == grid.columns[index].name }) {
+            items.append(GridMenuItem(title: L("Filter…")) { [weak self] in self?.addColumnFilter(index) })
+            if !selection.isEmpty { items += filterMenuItems(rows: selection, col: index) }
+            items.append(.separator)
+        }
+        items += [
+            GridMenuItem(title: L("Sort Ascending")) { [weak self] in self?.sort(column: index, asc: true) },
+            GridMenuItem(title: L("Sort Descending")) { [weak self] in self?.sort(column: index, asc: false) },
+        ]
+        if order != nil { items.append(GridMenuItem(title: L("Clear Sort")) { [weak self] in self?.clearSort() }) }
+        return items
     }
 
     func nextPage() {
@@ -542,11 +624,74 @@ final class TableTabModel: PendingSource {
 
     // MARK: filters
 
-    /// Column names in the order the picker shows them (Settings: table order or alphabetical).
-    var pickerColumns: [String] {
-        let names = filterColumns.map(\.name)
-        return TablePrefs.value.filterColumnOrder == .alphabetical
-            ? names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } : names
+    /// The filter as kept for the table.
+    var filterState: TableFilterState {
+        TableFilterState(rules: filters, combine: combine, showBar: showFilters, running: applied?.rules,
+                         runningCombine: applied?.combine ?? .and, sort: order.map { TableSort(column: $0.column, ascending: $0.asc) })
+    }
+
+    /// The sort changed (a header click, Clear Sort, its column left out): kept with the table's entry. Only the sort:
+    /// while a followed link holds the filter, what is remembered of the filter stays as it was.
+    private func sortChanged() {
+        guard filterMemoryOn else { return }
+        var st = TableFilterMemory.state(widthKey) ?? TableFilterState()
+        st.sort = order.map { TableSort(column: $0.column, ascending: $0.asc) }
+        TableFilterMemory.set(widthKey, st)
+    }
+
+    /// The first load, once the column choice is read: the remembered sort, so the first page is already in that
+    /// order. One on a column the table no longer has, or that the Columns popover leaves out, is dropped and
+    /// forgotten (as the popover drops a sort on a column it hides).
+    private func restoreSort() {
+        sortRead = true
+        guard order == nil, let s = TableFilterMemory.state(widthKey)?.sort else { return }
+        if columns.contains(where: { $0.name == s.column }) && !hiddenColumns.contains(s.column) {
+            order = (s.column, s.ascending)
+        } else {
+            sortChanged()
+        }
+    }
+
+    private func filtersChanged() {
+        guard filterMemoryOn, quietFilters == 0 else { return }
+        linkHolds = false
+        TableFilterMemory.set(widthKey, filterState)
+    }
+
+    /// Runs `change` as the app's own change of the filter (not kept).
+    private func quietly(_ change: () -> Void) {
+        quietFilters += 1
+        change()
+        quietFilters -= 1
+    }
+
+    /// The first load, once the columns are read: the remembered rows, combination and bar, and the filter that was
+    /// running, so the first page is already filtered. A running filter that no longer reads (a column the table lost)
+    /// does not run: its error shows under its row, as Apply would show it, and the page is the whole table.
+    private func restoreFilters() {
+        filterMemoryOn = true
+        guard filters.isEmpty, let st = TableFilterMemory.state(widthKey) else { return }
+        quietly {
+            filters = st.rules
+            combine = st.combine
+            showFilters = st.showBar
+            guard let run = st.running else { return }
+            do {
+                applied = try FilterSQL.build(run, combine: st.runningCombine, columns: filterColumns, dialect: dialect)
+                    .map { AppliedFilter(rules: run, combine: st.runningCombine, sql: $0) }
+                offset = 0
+            } catch let e as FilterError {
+                filterErrors = [e.rule: e.message]
+                showFilters = true
+            } catch {}
+        }
+    }
+
+    /// A choice in a row's Column list: the row's column becomes `target` (what the pop-up's menu did) and the list
+    /// closes. Nothing else follows the column: the operator, the values and the focus stay as they are.
+    func chooseTarget(_ target: FilterTarget, for id: UUID) {
+        if columnListRow == id { columnListRow = nil }
+        if let i = filters.firstIndex(where: { $0.id == id }) { filters[i].target = target }
     }
 
     /// A new row as Settings describe it: its column, operator and tick.
@@ -652,6 +797,111 @@ final class TableTabModel: PendingSource {
         }
     }
 
+    // MARK: filtering from the grid
+
+    /// What Filter by This Value (These Values) would put in the bar for data column `col` of `rows`: `=` the value,
+    /// IN the distinct values (written as the bar's IN reads them), or IS NULL; booleans as `true` / `false` where the
+    /// bar reads those. `problem`: why it cannot (the item is shown dimmed with it as tooltip); `note`: what the tooltip says
+    /// of a filter that leaves something out (NULLs among other values: Match all / Match any is the bar's one choice,
+    /// kept with the person's rows, so it is not switched to OR to add IS NULL).
+    struct ValueFilterOffer: Sendable {
+        var rule: FilterRule?
+        var problem: String?
+        var note: String?
+    }
+
+    func valueFilter(rows: IndexSet, col: Int) -> ValueFilterOffer? {
+        guard col < grid.columns.count, !rows.isEmpty else { return nil }
+        let name = grid.columns[col].name
+        guard let fc = filterColumns.first(where: { $0.name == name }) else { return nil }
+        let list = rows.filter { $0 < grid.rows.count }
+        if list.contains(where: { grid.inserted.contains($0) || grid.edited[$0]?.contains(col) == true }) {
+            return ValueFilterOffer(problem: L("This value is not saved yet: save or revert it first."))
+        }
+        let cells: [Cell] = list.map { col < grid.rows[$0].count ? grid.rows[$0][col] : nil }
+        return Self.valueFilter(cells, column: fc, boolean: grid.boolColumns.contains(col), dialect: dialect)
+    }
+
+    /// The same for the values `cells` of column `fc` (`boolean`: the grid shows it as TRUE / FALSE). Pure: tested.
+    nonisolated static func valueFilter(_ cells: [Cell], column fc: FilterColumn, boolean: Bool, dialect: SQLDialect) -> ValueFilterOffer {
+        if cells.contains(where: { $0.map { $0.count > DataGrid.Coordinator.cellLimit } ?? false }) {
+            return ValueFilterOffer(problem: L("The value is longer than a cell shows: use Contains in the filter bar."))
+        }
+        if !FilterSQL.searchable(fc, dialect) {
+            return ValueFilterOffer(problem: L("Values of this type cannot be compared with ="))
+        }
+        // true / false where the bar reads them as a boolean (PostgreSQL, SQL Server's bit, BigQuery); elsewhere (SQLite's
+        // BOOL, MySQL's tinyint(1): numbers to the filter) the value as stored, 0 or 1, which the bar reads the same way.
+        let isBool = boolean && SQLTypeClass.of(fc.type, dialect: dialect) == .boolean
+        var distinct: [String] = []
+        for case let v? in cells {
+            let shown = isBool ? (SQLValue.boolValue(v).map { $0 ? "true" : "false" } ?? v) : v
+            if !distinct.contains(shown) { distinct.append(shown) }
+        }
+        let hasNull = cells.contains { $0 == nil }
+        var r = FilterRule(enabled: true, target: .column(fc.name))
+        if distinct.isEmpty { r.op = .isNull }
+        else if distinct.count == 1 { r.op = .equal; r.value = distinct[0] }
+        else { r.op = .inList; r.value = distinct.map(listItem).joined(separator: ", ") }
+        do { _ = try FilterSQL.columnClause(r, column: fc, dialect: dialect) } catch let p as ValueProblem {
+            return ValueFilterOffer(problem: p.message)
+        } catch { return ValueFilterOffer(problem: error.localizedDescription) }
+        let note = hasNull && !distinct.isEmpty ? L("NULL is left out: Match all / Match any stays as the bar has it.") : nil
+        return ValueFilterOffer(rule: r, note: note)
+    }
+
+    /// One value of an IN list as the bar reads it (`FilterSQL.list`): quoted, its quotes doubled, when it has a comma,
+    /// a quote at its start, spaces around it, or is empty.
+    nonisolated static func listItem(_ v: String) -> String {
+        let plain = !v.isEmpty && !v.contains(",") && v.first != "'" && v.first != "\"" && v.trimmingCharacters(in: .whitespaces) == v
+        return plain ? v : "'" + v.replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    /// The grid's Filter by This Value (These Values) for `rows` and data column `col`; none for a column the
+    /// filter does not know.
+    func filterMenuItems(rows: IndexSet, col: Int) -> [GridMenuItem] {
+        guard let offer = valueFilter(rows: rows, col: col) else { return [] }
+        let title = rows.count > 1 ? L("Filter by These Values") : L("Filter by This Value")
+        return [GridMenuItem(title: title, enabled: offer.rule != nil, toolTip: offer.problem ?? offer.note) { [weak self] in
+            self?.filterByValue(rows: rows, col: col)
+        }]
+    }
+
+    /// Filter by This Value: the row (`valueFilter`) put in the bar as a followed link puts its rows (one that already
+    /// says the same is reused; every other row unticked, none removed), the bar shown, and Apply All run, so only it
+    /// runs. Asks first about unsaved changes, like any filter; kept with the table like any change of the filter.
+    func filterByValue(rows: IndexSet, col: Int) {
+        guard let rule = valueFilter(rows: rows, col: col)?.rule else { return }
+        let m = ForeignKeyCatalog.merge(rules: [rule], into: filters, marks: linkMarks, mark: false)
+        let sql: String?
+        do { sql = try FilterSQL.build(m.applied, combine: combine, columns: filterColumns, dialect: dialect) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        guarded { [weak self] in
+            guard let self else { return }
+            filters = m.filters
+            linkMarks = m.marks
+            filterErrors = [:]
+            showFilters = true
+            applied = sql.map { AppliedFilter(rules: m.applied, combine: combine, sql: $0) }
+            reload(keepPage: false)
+        }
+    }
+
+    /// A column title's Filter…: a ticked row on that column added at the end (the others as they are), the bar shown
+    /// and the row's value field focused. Nothing runs until the person applies.
+    func addColumnFilter(_ col: Int) {
+        guard col < grid.columns.count else { return }
+        var r = newRule()
+        r.target = .column(grid.columns[col].name)
+        r.enabled = true
+        if !r.op.needsValue { r.op = .equal }
+        filters.append(r)
+        showFilters = true
+        focus(r.id)
+    }
+
     // MARK: links (foreign keys)
 
     /// Following a link into this tab: the link's rows are put in the bar (reusing rows that already say the same,
@@ -661,18 +911,22 @@ final class TableTabModel: PendingSource {
         let m = ForeignKeyCatalog.merge(conds, into: filters, marks: linkMarks)
         let sql: String?
         do { sql = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
-            filters = m.filters; linkMarks = m.marks; showFilters = true
+            quietly { filters = m.filters; linkMarks = m.marks; showFilters = true }
+            linkHolds = true
             filterErrors = [e.rule: e.message]
             return
         } catch { self.error = error.localizedDescription; return }
         guarded { [weak self] in
             guard let self else { return }
-            filters = m.filters
-            linkMarks = m.marks
-            if m.applied.count > 1 { combine = .and }
-            filterErrors = [:]
-            showFilters = true
-            applied = sql.map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            quietly {
+                filters = m.filters
+                linkMarks = m.marks
+                if m.applied.count > 1 { combine = .and }
+                filterErrors = [:]
+                showFilters = true
+                applied = sql.map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            }
+            linkHolds = true
             reload(keepPage: false)
         }
     }
@@ -680,15 +934,18 @@ final class TableTabModel: PendingSource {
     /// A tab opened by a link, before its first page: the same, without asking (nothing is unsaved yet).
     private func installLink(_ conds: [LinkFilter.Condition]) {
         let m = ForeignKeyCatalog.merge(conds, into: filters, marks: linkMarks)
-        filters = m.filters
-        linkMarks = m.marks
-        if m.applied.count > 1 { combine = .and }
-        showFilters = true
-        offset = 0
-        do {
-            applied = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
-                .map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
-        } catch let e as FilterError { filterErrors = [e.rule: e.message] } catch { self.error = error.localizedDescription }
+        linkHolds = true
+        quietly {
+            filters = m.filters
+            linkMarks = m.marks
+            if m.applied.count > 1 { combine = .and }
+            showFilters = true
+            offset = 0
+            do {
+                applied = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
+                    .map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            } catch let e as FilterError { filterErrors = [e.rule: e.message] } catch { self.error = error.localizedDescription }
+        }
     }
 
     /// A cell of row `row`, by column name (the value shown: an unsaved edit included).
@@ -1177,6 +1434,7 @@ struct TableTabView: View {
                         onSort: { c, asc in model.sort(column: c, asc: asc) },
                         onDeleteRows: { model.deleteRows($0) },
                         onCopySQL: { model.insertSQL($0) },
+                        headerMenu: { model.headerMenu(column: $0) },
                         cellMenu: model.isView ? nil : { rows, c in
                             let values = CellValueMenu.items(model, rows: rows, col: c)
                             let links = model.linkMenuItems(rows: rows, col: c)
@@ -1188,7 +1446,8 @@ struct TableTabView: View {
                         },
                         links: { r, c, dir in model.linkItems(row: r, col: c, direction: dir) },
                         valueChoices: { r, c in model.valueChoices(row: r, col: c) },
-                        onChoose: { r, c, ch in model.choose(row: r, col: c, ch) }), actions: model.gridActions)
+                        onChoose: { r, c, ch in model.choose(row: r, col: c, ch) },
+                        filterMenu: { rows, c in model.filterMenuItems(rows: rows, col: c) }), actions: model.gridActions)
                     .widths(model.widthKey)
                     .remembers("data")
                     .frame(minWidth: 300)
@@ -1269,6 +1528,7 @@ struct TableTabView: View {
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 Spacer(minLength: 4)
+                GridColumnsButton(model: model)
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(model.offset == 0).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
                     .disabled(model.total.map { model.offset + model.limit >= $0 } ?? (model.grid.rows.count < model.limit))
@@ -1373,6 +1633,9 @@ struct RowDetail: View {
     @FocusState private var fieldFocus: Int?
     /// Which fields have their editor (`RowPanelLive`); the others are drawn (`FieldSummary`).
     @State private var live = RowPanelLive()
+    /// The fields' order (Settings keep it: `TableSettings.rowPanelColumnOrder`). Display only: what is edited and
+    /// saved does not depend on it; Tab follows it.
+    private var order: TableSettings.ColumnOrder { TablePrefs.value.rowPanelColumnOrder }
 
     /// The columns shown for row `r`: those whose name or value contains the search (case and accents ignored). NULL
     /// and DEFAULT are not text and never match; a staged edit matches on its new value.
@@ -1438,6 +1701,11 @@ struct RowDetail: View {
         }
     }
 
+    /// The fields `cols` (grid columns) in the panel's order.
+    static func ordered(_ m: TableTabModel, _ cols: [Int], _ order: TableSettings.ColumnOrder) -> [Int] {
+        ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
+    }
+
     private static let topID = "rowpanel-top"
 
     /// Where to put the fields back to when the panel is made showing row `r`: kept for that row (by identity) and
@@ -1458,34 +1726,40 @@ struct RowDetail: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 14).padding(.bottom, 6)
             }
-            HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                TextField("", text: $model.detailSearch, prompt: Text("Find a field or value"))
-                    .textFieldStyle(.plain).focused($searchFocused)
-                    .disabled(!shown)
-                    .onExitCommand { model.detailSearch = "" }
-                    // Tab: into the first field with a text field (only the live fields have one to tab to).
-                    .onKeyPress(keys: [.tab]) { p in
-                        guard !p.modifiers.contains(.shift), let first = textFields().first else { return .ignored }
-                        live.activate(first, .typeText)
-                        return .handled
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
+                    TextField("", text: $model.detailSearch, prompt: Text("Find a field or value"))
+                        .textFieldStyle(.plain).focused($searchFocused)
+                        .disabled(!shown)
+                        .onExitCommand { model.detailSearch = "" }
+                        // Tab: into the first field with a text field (only the live fields have one to tab to).
+                        .onKeyPress(keys: [.tab]) { p in
+                            guard !p.modifiers.contains(.shift), let first = textFields().first else { return .ignored }
+                            live.activate(first, .typeText)
+                            return .handled
+                        }
+                    if !model.detailSearch.isEmpty {
+                        Button { model.detailSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless).iconControl(L("Clear the search"))
                     }
-                if !model.detailSearch.isEmpty {
-                    Button { model.detailSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.borderless).iconControl(L("Clear the search"))
                 }
+                .controlSize(.small)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .help("Show only the fields whose name or value contains this text (⌥⌘F)")
+                .background {
+                    if shown { Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .option]).hidden() }
+                }
+                ColumnOrderPicker(selection: Binding(get: { TablePrefs.value.rowPanelColumnOrder }, set: { v in
+                    TablePrefs.update { $0.rowPanelColumnOrder = v }
+                }))
+                .disabled(!shown)
             }
-            .controlSize(.small)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             .padding(.horizontal, 10).padding(.bottom, 8)
-            .help("Show only the fields whose name or value contains this text (⌥⌘F)")
-            .background {
-                if shown { Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .option]).hidden() }
-            }
             Divider()
             if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
-                let shown = Self.matching(model, row: r, search: model.detailSearch)
+                let shown = Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order)
                 if shown.isEmpty {
                     noMatch
                 } else {
@@ -1506,18 +1780,19 @@ struct RowDetail: View {
                                 let value = model.grid.rows[r][i], isDefault = model.isDefault(row: r, col: i)
                                 let editable = !model.isView && !model.grid.deleted.contains(r)
                                 let links = model.grid.outLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .outgoing) : []
+                                let incoming = model.grid.inLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .incoming) : []
                                 let choices = model.valueChoices(row: r, col: i), isBoolean = model.grid.boolColumns.contains(i)
                                 let menu = { [at = Self.target(model, row: r, col: i)] in
                                     at().map { CellValueMenu.items(model, rows: IndexSet(integer: $0.row), col: $0.col) } ?? []
                                 }
                                 LiveField(index: i, live: live) {
                                     FieldSummary(name: c.name, type: c.typeName, value: value, isDefault: isDefault, editable: editable,
-                                                 links: links, choices: choices, isBoolean: isBoolean,
+                                                 links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                  hasMenu: editable && CellValueMenu.hasItems(model, rows: IndexSet(integer: r), col: i),
                                                  heightKey: model.widthKey) { live.activate(i, $0) }
                                 } editor: {
                                     FieldEditor(name: c.name, type: c.typeName, value: value, isDefault: isDefault,
-                                                row: r, editable: editable, links: links, choices: choices, isBoolean: isBoolean,
+                                                row: r, editable: editable, links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                 onChoose: { [at = Self.target(model, row: r, col: i)] ch in
                                                     if let p = at() { model.choose(row: p.row, col: p.col, ch) }
                                                 }, heightKey: model.widthKey, menu: menu, onChange: Self.commit(model, row: r, col: i),
@@ -1544,7 +1819,7 @@ struct RowDetail: View {
             } else if selection.count > 1 {
                 let rows = Self.bulkRows(model, selection)
                 let selectionToken = selection.hashValue
-                let shown = Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch)
+                let shown = Self.ordered(model, Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch), order)
                 if shown.isEmpty {
                     noMatch
                 } else {
@@ -1599,6 +1874,7 @@ struct RowDetail: View {
             }
         }
         .onChange(of: model.detailSearchFocus) { _, _ in searchFocused = true }
+        // Another tab's panel may have changed the setting since this one was made.
         .onChange(of: fieldFocus) { _, f in if let f { live.pinned = f } }
         // Hidden: the rows shown stay, no field stays live (no editor, no focus in a hidden panel).
         .onChange(of: shown) { _, s in
@@ -1610,7 +1886,7 @@ struct RowDetail: View {
     private func textFields() -> [Int] {
         if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
             let editable = !model.isView && !model.grid.deleted.contains(r)
-            return Self.matching(model, row: r, search: model.detailSearch).filter { i in
+            return Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order).filter { i in
                 i < model.grid.rows[r].count && FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: model.grid.rows[r][i],
                     isDefault: model.isDefault(row: r, col: i), mixed: false, editable: editable, choices: model.valueChoices(row: r, col: i))
             }
@@ -1618,7 +1894,7 @@ struct RowDetail: View {
         guard selection.count > 1 else { return [] }
         let rows = Self.bulkRows(model, selection)
         let editable = !model.isView && !rows.editable.isEmpty
-        return Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch).filter { i in
+        return Self.ordered(model, Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch), order).filter { i in
             let bv = Self.bulkValue(model, rows: rows.shown, col: i)
             return FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: bv.cell, isDefault: bv == .allDefault, mixed: bv == .mixed,
                                               editable: editable, choices: rows.editable.first.flatMap { model.valueChoices(row: $0, col: i) })
@@ -1742,8 +2018,10 @@ struct FieldEditor: View {
     /// typed and not staged.
     var row: Int? = nil
     let editable: Bool
-    /// The column's foreign keys from this row: an arrow beside the name (a menu when there are several).
+    /// The column's foreign keys from this row, and the keys of other tables pointing at its value: the grid's marks
+    /// beside the value menu (`FieldLinkMarks`).
     var links: [GridMenuItem] = []
+    var incoming: [GridMenuItem] = []
     /// An enum's or a boolean's value list (`ValueChoices`): the field is a dropdown of it instead of free text.
     var choices: [ValueChoice]? = nil
     var isBoolean = false
@@ -1771,6 +2049,8 @@ struct FieldEditor: View {
     static var screenshotMenu: String?
     /// The name line's height, the same in the summary (`FieldSummary`).
     static let headerHeight: CGFloat = 20
+    /// The value menu's width, the same in the summary: the marks left of it stay put when a field goes live.
+    static let menuWidth: CGFloat = 22
     /// The text field's height at most: 8 lines as AppKit sets them, and the field's insets (measured: SwiftUI's
     /// rounded field stops there at every size of the code font).
     static var textCap: CGFloat {
@@ -1797,7 +2077,7 @@ struct FieldEditor: View {
                 Text(verbatim: name).font(.callout.weight(.medium))
                 Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
                 Spacer()
-                linkButton
+                FieldLinkMarks(outgoing: links, incoming: incoming)
                 if editable {
                     let items = menu()
                     if !items.isEmpty {
@@ -1807,6 +2087,7 @@ struct FieldEditor: View {
                             }
                         } label: { Image(systemName: "ellipsis.circle") }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .frame(width: Self.menuWidth)
                         .iconControl(String(format: L("Values for %@"), name))
                         .overlay(alignment: .topTrailing) {
                             if Self.screenshotMenu == name { MenuPicture(items: items).offset(y: 20).fixedSize() }
@@ -1924,21 +2205,6 @@ struct FieldEditor: View {
         }
     }
 
-    @ViewBuilder private var linkButton: some View {
-        let real = links.filter { !$0.isHeader && !$0.title.isEmpty }
-        if real.count == 1 {
-            Button { real[0].action() } label: { Image(systemName: GridCell.outSymbol).foregroundStyle(Color.paletteIcon) }
-                .buttonStyle(.borderless)
-                .iconControl(L("Go to Referenced Row"), help: L("Go to the referenced row (⌘J)") + "\n" + real[0].title)
-        } else if real.count > 1 {
-            Menu {
-                ForEach(Array(real.enumerated()), id: \.offset) { _, it in Button(it.title) { it.action() } }
-            } label: { Image(systemName: GridCell.outSymbol) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .iconControl(L("Go to Referenced Row"), help: L("This column is in several foreign keys: choose where to go."))
-        }
-    }
-
     private func sync() { text = mixed ? "" : (value ?? ""); typing = false }
 }
 
@@ -2045,8 +2311,12 @@ struct TallValueField: View {
 /// Screenshot mode only: a menu's items drawn as the open menu looks.
 struct MenuPicture: View {
     let items: [GridMenuItem]
-    /// The first item that can be chosen is drawn highlighted.
-    private var highlighted: Int { items.firstIndex { !$0.isHeader && !$0.title.isEmpty } ?? 0 }
+    /// The item drawn highlighted (by title); nil: the first that can be chosen.
+    var highlight: String? = nil
+    private var highlighted: Int {
+        if let h = highlight, let i = items.firstIndex(where: { $0.title == h }) { return i }
+        return items.firstIndex { !$0.isHeader && !$0.title.isEmpty } ?? 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2059,7 +2329,7 @@ struct MenuPicture: View {
                         .padding(.horizontal, 10).padding(.vertical, 3)
                 } else {
                     Text(verbatim: it.title).font(.system(size: 13))
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(it.enabled ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).padding(.vertical, 3)
                         .background(i == highlighted ? Color.paletteSelection : Color.clear, in: RoundedRectangle(cornerRadius: 4))

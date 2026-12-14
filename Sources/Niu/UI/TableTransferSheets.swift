@@ -52,7 +52,11 @@ final class TableExportModel {
         wholeCount = t.applied == nil ? t.total : nil
         statement = nil
         loadedRows = nil
-        choices = t.filterColumns.enumerated().map { i, c in Choice(column: ExportColumn(name: c.name, typeName: c.type, index: i)) }
+        // The columns the grid leaves out start unticked (the export reads its own rows: they can be ticked).
+        let hidden = t.hiddenColumns
+        choices = t.filterColumns.enumerated().map { i, c in
+            Choice(column: ExportColumn(name: c.name, typeName: c.type, index: i), include: !hidden.contains(c.name))
+        }
         fileName = Self.withExtension(t.table.name, ExportOptions())
         options.sqlTable = t.table.schema.map { "\($0).\(t.table.name)" } ?? t.table.name
         if wholeCount == nil { countWholeTable() }

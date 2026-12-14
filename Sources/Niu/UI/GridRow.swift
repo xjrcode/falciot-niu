@@ -21,9 +21,22 @@ struct GridCellContent: Equatable {
     /// Whether a double-click or a click in the selected row types into the cell.
     var editable = false
 
-    var leadingInset: CGFloat { hasIn ? 23 : 5 }
-    var trailingInset: CGFloat { hasOut ? 20 : 4 }
-    var choiceInset: CGFloat { hasChoice ? 14 : 0 }
+    var leadingInset: CGFloat { Self.leadingInset(hasIn: hasIn) }
+    var trailingInset: CGFloat { Self.trailingInset(hasOut: hasOut) }
+    var choiceInset: CGFloat { Self.choiceInset(hasChoice: hasChoice) }
+
+    /// Where a cell's text starts and ends: past the "referenced by" mark (left), before the foreign-key arrow and the
+    /// value list's chevron (right). The column widths count the same room (`markRoom`).
+    static func leadingInset(hasIn: Bool) -> CGFloat { hasIn ? 23 : 5 }
+    static func trailingInset(hasOut: Bool) -> CGFloat { hasOut ? 20 : 4 }
+    static func choiceInset(hasChoice: Bool) -> CGFloat { hasChoice ? 14 : 0 }
+
+    /// The width a column's marks take from its text, beyond a plain cell's insets: what its width must add so its
+    /// values fit as they would without them.
+    static func markRoom(hasIn: Bool, hasOut: Bool, hasChoice: Bool) -> CGFloat {
+        leadingInset(hasIn: hasIn) - leadingInset(hasIn: false) + trailingInset(hasOut: hasOut) - trailingInset(hasOut: false)
+            + choiceInset(hasChoice: hasChoice)
+    }
     var hasMarks: Bool { showOut || showIn || showChoice }
 
     func shows(_ mark: GridMark) -> Bool {

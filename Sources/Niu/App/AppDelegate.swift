@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         QueryHistoryStore.shared.flush()
         SavedQueryStore.shared.flush()
         ColumnWidths.save()
+        TableFilterMemory.save()
         let deadline = DispatchTime.now() + .seconds(1)
         var sessions = main.workspaces.values.flatMap(\.allSessions)
         for id in main.workspaces.keys { main.disconnect(id) }

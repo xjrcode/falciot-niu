@@ -362,6 +362,7 @@ struct AppearanceSettings: View {
                     .fixedSize()
                 }
             }
+            ColumnOrderSettingsCard()
             FontSettingCard(role: .table)
             FontSettingCard(role: .code)
             SettingCard(title: L("SQL formatting")) {
@@ -384,6 +385,34 @@ struct AppearanceSettings: View {
         }
     }
 
+}
+
+/// Column order: the three places that list a table's columns, each its own setting. The first two are the settings
+/// the in-place controls change (the Column list's and the Row panel's Table / A–Z), shown live both ways
+/// (`TablePrefs` is observed); the grid's is the default for a table without an order of its own (`GridColumnChoice`).
+struct ColumnOrderSettingsCard: View {
+    var body: some View {
+        SettingCard(title: L("Column order")) {
+            SettingRow(title: L("Filter columns list"),
+                       detail: L("The Column list of a filter row. Also its Table / A–Z control, and the filter bar's gear menu.")) {
+                picker(\.filterColumnOrder)
+            }
+            SettingRow(title: L("Row panel fields"),
+                       detail: L("The fields of the Row panel. Also its Table / A–Z control. Only what is shown changes: what is edited and saved is the same.")) {
+                picker(\.rowPanelColumnOrder)
+            }
+            SettingRow(title: L("Table grid"),
+                       detail: L("The columns of a table's grid, for a table without an order of its own. A table can have its own, chosen in its Columns popover (bottom bar), and keeps it.")) {
+                picker(\.gridColumnOrder)
+            }
+        }
+    }
+
+    private func picker(_ key: WritableKeyPath<TableSettings, TableSettings.ColumnOrder>) -> some View {
+        SegmentedPicker(selection: Binding(get: { TablePrefs.value[keyPath: key] }, set: { v in TablePrefs.update { $0[keyPath: key] = v } }),
+                        options: [(.table, L("Table order")), (.alphabetical, L("Alphabetical"))])
+        .fixedSize()
+    }
 }
 
 /// One font setting (Tables and fields, or Code): family, face and size (and, for Tables and fields, fixed-width
