@@ -11,6 +11,9 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
     let path: String
     var currentDatabase: String { "main" }
     let tap: QueryTap
+    /// Set by CSVDriver: each statement `send` runs is run through it (the prepared statement, and the step that runs
+    /// it), so a change to a table that came from a file reaches the file in the same operation.
+    var statementRunner: ((_ statement: OpaquePointer, _ run: () throws -> Void) throws -> Void)?
 
     /// `tap`: CSVDriver hands its own, so the statements its engine runs are logged as the CSV connection's.
     init(path: String, tap: QueryTap = QueryTap()) { self.path = path; self.tap = tap }
@@ -116,19 +119,22 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
                 rs.columns.append(ColumnInfo(name: name, typeName: type))
             }
             let changesBefore = sqlite3_total_changes(db)
-            while true {
-                let step = sqlite3_step(s)
-                if step == SQLITE_ROW {
-                    var row: [Cell] = []
-                    row.reserveCapacity(Int(n))
-                    for i in 0..<n { row.append(Self.cell(s, i)) }
-                    rs.rows.append(row)
-                } else if step == SQLITE_DONE {
-                    break
-                } else {
-                    throw DBError(String(cString: sqlite3_errmsg(db)))
+            func steps() throws {
+                while true {
+                    let step = sqlite3_step(s)
+                    if step == SQLITE_ROW {
+                        var row: [Cell] = []
+                        row.reserveCapacity(Int(n))
+                        for i in 0..<n { row.append(Self.cell(s, i)) }
+                        rs.rows.append(row)
+                    } else if step == SQLITE_DONE {
+                        break
+                    } else {
+                        throw DBError(String(cString: sqlite3_errmsg(db)))
+                    }
                 }
             }
+            if let runner = statementRunner { try runner(s, steps) } else { try steps() }
             if n == 0 {
                 let changed = Int(sqlite3_total_changes(db) - changesBefore)
                 rs.affectedRows = changed

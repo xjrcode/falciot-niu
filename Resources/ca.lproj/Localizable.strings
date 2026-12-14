@@ -379,7 +379,6 @@
 "Open" = "Obre";
 "Copy Name" = "Copia el nom";
 "New Query: SELECT" = "Consulta nova: SELECT";
-"Save Back to CSV File" = "Desa al fitxer CSV";
 "Truncate…" = "Buida…";
 "Delete every row of %@?" = "Vols suprimir totes les files de %@?";
 "This cannot be undone." = "No es pot desfer.";
@@ -453,7 +452,6 @@
 "Close Other Tabs" = "Tanca les altres pestanyes";
 "SQL Query %d" = "Consulta SQL %d";
 "Shell %d" = "Shell %d";
-"Saved %@ back to its CSV file." = "%@ desada al seu fitxer CSV.";
 "Connecting to %@…" = "Connectant a %@…";
 "Edit Connection…" = "Edita la connexió…";
 "Try Again" = "Torna-ho a provar";
@@ -2123,3 +2121,16 @@
 "No queue has jobs in this state" = "Cap cua no té treballs en aquest estat";
 "Could not read the counts of %@: %@" = "No s'han pogut llegir els recomptes de %@: %@";
 "Every queue of the database on one board" = "Totes les cues de la base de dades en un tauler";
+
+/* CSV tables written to their files */
+"%@ could not be written (%@), so the change was undone." = "No s'ha pogut escriure %@ (%@), així que el canvi s'ha desfet.";
+"%@ has no file to read." = "%@ no té cap fitxer per llegir.";
+"%@ is in Latin-1 (ISO 8859-1), which has no “%@”, so it was not written and the change was undone." = "%@ és en Latin-1 (ISO 8859-1), que no té «%@», així que no s'ha escrit i el canvi s'ha desfet.";
+"%@ is no longer there, so it was not written and the change was undone." = "%@ ja no hi és, així que no s'ha escrit i el canvi s'ha desfet.";
+"%@ is read-only, so it was not written and the change was undone." = "%@ és només de lectura, així que no s'ha escrit i el canvi s'ha desfet.";
+"%@ was changed on disk" = "%@ ha canviat al disc";
+"%@ was changed on disk after Niu read it, so it was not written and the change was undone. Connect again to read the file as it is now." = "%@ ha canviat al disc després que Niu el llegís, així que no s'ha escrit i el canvi s'ha desfet. Torna a connectar per llegir el fitxer tal com és ara.";
+"%@ were written, but %@ could not be (%@): the change was undone in the tables, so those files now differ from them." = "S'han escrit %@, però %@ no s'ha pogut escriure (%@): el canvi s'ha desfet a les taules, així que aquests fitxers ara no hi coincideixen.";
+"A change to a CSV table reaches its file when its transaction ends with COMMIT; this one ended another way, so it was undone." = "Un canvi en una taula CSV arriba al seu fitxer quan la seva transacció acaba amb COMMIT; aquesta ha acabat d'una altra manera, així que s'ha desfet.";
+"Another program changed the file after Niu read it, so nothing was saved: the table and the file are as they were. Overwrite the file with the table and your changes, or reload the table from the file and discard your changes to it." = "Un altre programa ha canviat el fitxer després que Niu el llegís, així que no s'ha desat res: la taula i el fitxer són com eren. Sobreescriu el fitxer amb la taula i els teus canvis, o torna a carregar la taula des del fitxer i descarta-hi els teus canvis.";
+"Reload from File" = "Torna a carregar del fitxer";

@@ -239,6 +239,7 @@ final class WorkspaceModel {
             }
             focusedSpaceID = openSpaces.first?.id
             openDefaultTab()
+            openFileTableIfAsked()
         } catch {
             state = .failed(error.localizedDescription)
             if let n = error as? SSHCredentialNeeded { onSSHLogin?(n) }
@@ -250,6 +251,24 @@ final class WorkspaceModel {
         let p = preferred.trimmingCharacters(in: .whitespaces)
         if !p.isEmpty, let match = datasets.first(where: { $0 == p }) ?? datasets.first(where: { $0.caseInsensitiveCompare(p) == .orderedSame }) { return match }
         return datasets.first
+    }
+
+    /// Set by `MainModel.openFile` for a single CSV or TSV file (not a folder): once the connection is up and its
+    /// objects are listed, the tab of its one table opens (or the open one comes forward: never a second copy), then
+    /// `onOpenedFileTable` runs (the sidebar selects its row). Kept until it is done; a connection that fails opens
+    /// nothing (its error shows as it does).
+    var opensFileTable = false
+    var onOpenedFileTable: (() -> Void)?
+
+    /// Called when the flag is set (a connection already up and listed opens it at once) and at the end of `connect()`,
+    /// where the objects have just been listed. No timer: a connection still connecting is handled by the latter.
+    func openFileTableIfAsked() {
+        guard opensFileTable, state == .ready, kind == .csv, space.itemsLoaded else { return }
+        opensFileTable = false
+        let tables = space.items.filter { $0.kind == .table }
+        guard tables.count == 1 else { return }
+        openTable(tables[0], in: space)
+        onOpenedFileTable?()
     }
 
     private func openDefaultTab() {
@@ -896,6 +915,7 @@ final class WorkspaceModel {
             var anySaved = false
             var savedDatabases: [String] = []
             var failure: (changeID: String?, message: String)?
+            var csvConflict: (table: String, space: DatabaseSpace, driver: CSVDriver)?
             for key in order {
                 let group = groups[key] ?? []
                 // MongoDB: one write per document, no transaction; what was written before a failure stays saved.
@@ -943,13 +963,17 @@ final class WorkspaceModel {
                     }
                 }
                 failure = (out.failedIndex.flatMap { $0 < group.count ? group[$0].id : nil }, text)
+                if let csv = d as? CSVDriver, let t = try? await s.session.perform(origin: .user, { csv.takeConflict() }) {
+                    csvConflict = (t, s, csv)
+                }
                 break
             }
             if anySaved { for o in owners { o.pendingSaveFinished() } }
             applying = false
             if let failure {
                 applyFailure = failure
-                if !reviewing { message = failure.message }
+                if let c = csvConflict { askCSVConflict(c.table, in: c.space, driver: c.driver) }
+                else if !reviewing { message = failure.message }
                 done?(false)
                 return
             }
@@ -1043,13 +1067,37 @@ final class WorkspaceModel {
         }
     }
 
-    func saveCSV(_ t: TableRef) {
-        guard let d = session.sql as? CSVDriver else { return }
+    /// A CSV table's file changed on disk after it was read (or last written), so nothing was saved. Overwrite: the
+    /// file is replaced by the table with the unsaved changes (saved again). Reload: the table is read from the file
+    /// again and its unsaved changes are discarded.
+    private func askCSVConflict(_ table: String, in s: DatabaseSpace, driver d: CSVDriver) {
+        let file = d.files[table]?.lastPathComponent ?? table
+        confirm(Confirmation(
+            title: String(format: L("%@ was changed on disk"), file),
+            message: L("Another program changed the file after Niu read it, so nothing was saved: the table and the file are as they were. Overwrite the file with the table and your changes, or reload the table from the file and discard your changes to it."),
+            button: L("Overwrite"),
+            secondary: (L("Reload from File"), { [weak self] in self?.reloadCSV(table, in: s, driver: d) }),
+            action: { [weak self] in
+                Task { @MainActor in
+                    _ = try? await s.session.perform(origin: .user) { d.allowOverwrite(table) }
+                    self?.applyPending()
+                }
+            }))
+    }
+
+    /// Reads a CSV table's file again; its open tab drops its unsaved changes and shows the file's rows.
+    func reloadCSV(_ table: String, in s: DatabaseSpace, driver d: CSVDriver) {
         Task {
-            do {
-                try await session.perform(origin: .user) { try d.save(table: t.name) }
-                message = String(format: L("Saved %@ back to its CSV file."), t.name)
-            } catch { message = error.localizedDescription }
+            do { try await s.session.perform(origin: .user) { try d.reload(table: table) } } catch {
+                message = error.localizedDescription
+                return
+            }
+            for tab in tabs(of: s) {
+                if case .table(let m) = tab.content, m.table.name == table {
+                    m.discardAll()
+                    m.reload()
+                }
+            }
         }
     }
 }

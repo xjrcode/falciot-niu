@@ -1495,24 +1495,52 @@ struct TableTabView: View {
         return String(format: L("Filtered: %@"), conditions) + (n > 1 ? " (\(a.combine.rawValue))" : "")
     }
 
-    /// The tab's name, and Save / Discard while there are unsaved changes.
+    /// The tab's name, Save / Discard while there are unsaved changes, and at the trailing end the sections (Data /
+    /// Structure / Definition for a view / Info). Short of room the title gives way first (`TabHeader`); then the
+    /// "Unsaved changes" note, then the sections become a pop-up: every control keeps its natural width, so none is
+    /// drawn over another or cut at the edge.
     private var header: some View {
         TabHeader(title: model.table.name, subtitle: subtitle) {
             if model.loading { ProgressView().controlSize(.small) }
-            if model.hasAnyChanges {
-                Text("Unsaved changes").font(.callout).foregroundStyle(.orange)
-                Button("Discard") { model.discardAll() }
-                if let review = model.review { Button("Review…") { review() } }
-                Button("Save Changes") { model.commit() }.keyboardShortcut("s", modifiers: .command).primaryButton()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { changes(note: true); sectionPicker }
+                HStack(spacing: 10) { changes(note: false); sectionPicker }
+                HStack(spacing: 10) { changes(note: false); sectionMenu }
             }
         }
     }
 
-    /// The one bar under the grid: Data / Structure (/ Definition for a view), the filter, add and delete row, the rows shown, paging, page size
-    /// and the row detail. Export and Import are in the File menu and the grid's menu.
+    @ViewBuilder private func changes(note: Bool) -> some View {
+        if model.hasAnyChanges {
+            if note { Text("Unsaved changes").font(.callout).foregroundStyle(.orange) }
+            Button("Discard") { model.discardAll() }
+            if let review = model.review { Button("Review…") { review() } }
+            Button("Save Changes") { model.commit() }.keyboardShortcut("s", modifiers: .command).primaryButton()
+        }
+    }
+
+    /// The tab's sections, in the header (`sectionsID` names it for accessibility checks).
+    private var sectionPicker: some View {
+        SegmentedPicker(selection: $model.mode, options: model.modes.map { ($0, L($0.rawValue)) })
+            .accessibilityIdentifier(Self.sectionsID)
+    }
+
+    /// The sections as a pop-up, for when the segmented control does not fit.
+    private var sectionMenu: some View {
+        Picker("", selection: $model.mode) {
+            ForEach(model.modes, id: \.self) { Text(verbatim: L($0.rawValue)).tag($0) }
+        }.valuePopUp()
+        .pickerStyle(.menu).labelsHidden().fixedSize()
+        .accessibilityIdentifier(Self.sectionsID)
+    }
+
+    static let sectionsID = "table-sections"
+
+    /// The one bar under the grid: the filter, add and delete row, the rows shown, paging, page size and the row detail
+    /// (Data); Revert and Reload (Definition); read again (Info). Export and Import are in the File menu and the grid's
+    /// menu.
     private var bottomBar: some View {
         BottomBar {
-            SegmentedPicker(selection: $model.mode, options: model.modes.map { ($0, L($0.rawValue)) })
             if model.mode == .definition {
                 Spacer()
                 ViewDefinitionPane.barButtons(model)
@@ -1542,7 +1570,10 @@ struct TableTabView: View {
                 Button { model.info.load() } label: { Image(systemName: "arrow.clockwise") }
                     .disabled(model.info.loading).iconControl(L("Read the information again"))
             } else {
-                Spacer()
+                // Structure: nothing of its own here (its sections and actions are in its own bar above); the bar stays,
+                // as tall as with a control in it, so the band under the tab lines up with the sidebar's footer and the
+                // content does not change height between sections.
+                Spacer().frame(height: 20)
             }
         }
     }
