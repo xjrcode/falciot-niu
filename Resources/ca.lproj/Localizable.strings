@@ -163,6 +163,7 @@
 "Saved passwords are encrypted with this Mac's key (Settings › General)." = "Les contrasenyes desades es xifren amb la clau d'aquest Mac (Configuració › General).";
 "Copy Rows as CSV" = "Copia les files com a CSV";
 "Copy All Column Values" = "Copia tots els valors de la columna";
+"Copy Column Values" = "Copia els valors de la columna";
 "Copy Rows as JSON" = "Copia les files com a JSON";
 "Copy Rows as INSERT" = "Copia les files com a INSERT";
 "Set NULL" = "Posa NULL";

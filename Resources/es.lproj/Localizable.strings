@@ -163,6 +163,7 @@
 "Saved passwords are encrypted with this Mac's key (Settings › General)." = "Las contraseñas guardadas se cifran con la clave de este Mac (Ajustes › General).";
 "Copy Rows as CSV" = "Copiar filas como CSV";
 "Copy All Column Values" = "Copiar todos los valores de la columna";
+"Copy Column Values" = "Copiar los valores de la columna";
 "Copy Rows as JSON" = "Copiar filas como JSON";
 "Copy Rows as INSERT" = "Copiar filas como INSERT";
 "Set NULL" = "Poner NULL";

@@ -197,7 +197,8 @@ struct GridCallbacks {
 /// A fast spreadsheet-like grid built on NSTableView (cells are reused, so large results
 /// stay light on memory).
 struct DataGrid: NSViewRepresentable {
-    /// Copy All Column Values: one line per row in the grid's order, a NULL as "NULL" (as Copy writes a cell), no header.
+    /// Copy All Column Values (and Copy Column Values, the selected rows only, offered instead when several rows are
+    /// selected): one line per row in the grid's order, a NULL as "NULL" (as Copy writes a cell), no header.
     /// Where Copy All Column Values writes: the general pasteboard; the self-test puts a private one here.
     @MainActor static var copyPasteboard = NSPasteboard.general
 
@@ -1035,7 +1036,9 @@ struct DataGrid: NSViewRepresentable {
             m.addItem(item("Copy", #selector(copyCells)))
             if let table, column >= 0, column < table.tableColumns.count, let ci = Int(table.tableColumns[column].identifier.rawValue.dropFirst()),
                table.tableColumns[column].identifier.rawValue != "#" {
-                let all = item("Copy All Column Values", #selector(copyColumn(_:)))
+                // Several rows selected: the column's values of those rows only; otherwise of every row the grid holds.
+                let several = targetRows.count > 1
+                let all = several ? item("Copy Column Values", #selector(copySelectedColumn(_:))) : item("Copy All Column Values", #selector(copyColumn(_:)))
                 all.representedObject = ci
                 m.addItem(all)
             }
@@ -1136,6 +1139,15 @@ struct DataGrid: NSViewRepresentable {
             let pb = DataGrid.copyPasteboard
             pb.clearContents()
             pb.setString(DataGrid.columnText(data.rows, column: c), forType: .string)
+        }
+
+        /// Copy Column Values: the column's value in each selected row, in the grid's order, written as `copyColumn` does.
+        @objc func copySelectedColumn(_ sender: NSMenuItem) {
+            guard let c = sender.representedObject as? Int else { return }
+            let rows = targetRows.filter { $0 < data.rows.count }.map { data.rows[$0] }
+            let pb = DataGrid.copyPasteboard
+            pb.clearContents()
+            pb.setString(DataGrid.columnText(rows, column: c), forType: .string)
         }
 
         @objc func copyCSV() {
@@ -1276,6 +1288,9 @@ final class GridTableView: NSTableView {
         guard r >= 0, let c = coordinator else { return nil }
         // Let clickedRow/clickedColumn reflect the right-click.
         _ = super.menu(for: event)
+        // A right-click on a row outside the selection selects that row, so the menu is plainly about the row under
+        // the pointer; inside the selection it keeps the selection and the menu is about all of it.
+        if !selectedRowIndexes.contains(r) { selectRowIndexes([r], byExtendingSelection: false) }
         return c.menu(for: r, column: column(at: p))
     }
 
