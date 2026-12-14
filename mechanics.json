@@ -911,28 +911,28 @@
       "unit": "pt"
     },
     {
-      "name": "sidebar_compact_chevron_gap",
+      "name": "sidebar_chevron_gap",
       "group": "window",
-      "value": 3,
-      "unit": "pt"
+      "value": 5,
+      "unit": "pt, from the chevron slot to the icon slot, every density (the text gap less 1)"
     },
     {
-      "name": "sidebar_icon_ink_width",
+      "name": "sidebar_icon_slot_width",
       "group": "window",
-      "value": {"comfortable": 19, "cosy": 17, "compact": 15},
-      "unit": "pt, every row icon's ink (the badge's side; each symbol drawn at the size that makes it this wide, SidebarSymbol), its right edge on the icon slot's trailing edge"
+      "value": {"comfortable": 17.5, "cosy": 15.5, "compact": 13.5},
+      "unit": "pt, the median ink width of the sidebar's symbols (SidebarSymbol) at the symbol size, to the nearest half point; the badge's side; every icon's ink centred in it"
     },
     {
-      "name": "sidebar_icon_ink_max_height",
+      "name": "sidebar_icon_symbol_size",
       "group": "window",
       "value": {"comfortable": 17, "cosy": 15, "compact": 13},
-      "unit": "pt, a tall symbol stops at this height and stays narrower"
+      "unit": "pt, the font size every sidebar symbol is drawn at"
     },
     {
       "name": "sidebar_icon_text_gap",
       "group": "window",
-      "value": 7,
-      "unit": "pt, from the icon's ink to the row's text frame, every row and density"
+      "value": 6,
+      "unit": "pt, from the icon slot to the row's text frame, every row and density"
     },
     {
       "name": "sidebar_compact_row_leading",

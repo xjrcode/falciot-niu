@@ -12,8 +12,8 @@ import SwiftUI
 ///   cylinder, a table, Roles' wider symbol, a spinner), with and without a chevron, drawn by the rows' own label style
 ///   in the sidebar list: every icon ending on the same x and every text starting on the same x, `iconGap` after it;
 /// - the symbols' ink (`SidebarSymbol`): every object kind's symbol is in the table; every symbol of the table drawn
-///   as a row draws it (`SidebarSymbolIcon`) at each density, rasterised: its ink `iconWidth` wide (or, a tall one,
-///   `iconHeight` tall and no wider), its right edge on the slot's trailing edge, within 0.5 pt; the badge likewise.
+///   as a row draws it (`SidebarSymbolIcon`) at each density, rasterised: its ink the width the table gives
+///   at `iconHeight`, within 0.5 pt, and centred in the `iconWidth` slot, within 0.75 pt; the badge fills the slot.
 enum SelfTestSidebarDensity {
     @MainActor
     static func run(_ check: (Bool, String) -> Void) {
@@ -89,7 +89,7 @@ enum SelfTestSidebarDensity {
                     Text(verbatim: "row \(row.0)")
                         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { probe.text[row.0] = $0 }
                 } icon: {
-                    row.1.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxX }) { probe.icon[row.0] = $0 }
+                    row.1.onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).midX }) { probe.icon[row.0] = $0 }
                 }
                 .sidebarIndent(level: 2)
                 .environment(\.sidebarDisclosure, row.2 ? SidebarDisclosureState(open: false, toggle: {}) : nil)
@@ -112,9 +112,9 @@ enum SelfTestSidebarDensity {
         let textSpread = (texts.max() ?? 0) - (texts.min() ?? 0), endSpread = (ends.max() ?? 0) - (ends.min() ?? 0)
         let gap = (texts.first ?? 0) - (ends.first ?? 0)
         let named = icons.indices.map { k in "\(icons[k].0) \(probe.text[k * 2].map { String(format: "%.1f", $0) } ?? "-")" }
-        print("INFO sidebar icon slot, \(d.rawValue): text starts \(named.joined(separator: ", ")); icon ends spread \(endSpread) pt")
-        check(texts.count == rows.count && ends.count == rows.count && textSpread < 0.5 && endSpread < 0.5 && abs(gap - d.iconGap) < 0.5,
-              "sidebar icon slot, \(d.rawValue): on one level every kind of icon (badge, folder, cylinder, table, Roles, spinner), with or without a chevron, ends on the same x (spread \(endSpread) pt) and its text starts on the same x (spread \(textSpread) pt), \(d.iconGap) pt after it (\(gap))")
+        print("INFO sidebar icon slot, \(d.rawValue): text starts \(named.joined(separator: ", ")); icon centres spread \(endSpread) pt")
+        check(texts.count == rows.count && ends.count == rows.count && textSpread < 0.5 && endSpread < 0.5 && abs(gap - d.iconGap - d.iconWidth / 2) < 0.5,
+              "sidebar icon slot, \(d.rawValue): on one level every kind of icon (badge, folder, cylinder, table, Roles, spinner), with or without a chevron, is centred on the same x (spread \(endSpread) pt) and its text starts on the same x (spread \(textSpread) pt), \(d.iconGap) pt after the \(d.iconWidth) pt slot (\(gap) from its middle)")
     }
 
     /// The ink box of `view` drawn at 4x, in points from its own top left: left, right, top, bottom.
@@ -140,7 +140,7 @@ enum SelfTestSidebarDensity {
     }
 
     /// Every symbol of `SidebarSymbol` (and the badge) as a row draws it at density `d`: the ink's width or height, and
-    /// its right edge on the slot's trailing edge (see the type's comment).
+    /// its centre on the slot's (see the type's comment).
     @MainActor
     static func symbolInk(_ d: SidebarDensity, _ check: (Bool, String) -> Void) {
         if d == .comfortable {
@@ -152,20 +152,20 @@ enum SelfTestSidebarDensity {
         for symbol in SidebarSymbol.allCases {
             let view = SidebarSymbolIcon(symbol).foregroundStyle(Color.black).padding(pad).environment(\.sidebarDensity, d)
             guard let (size, ink) = inkBox(view) else { bad.append("\(symbol.rawValue) not drawn"); continue }
-            let tall = d.iconWidth / symbol.ink.width > d.iconHeight / symbol.ink.height
-            let right = ink.maxX - (size.width - pad)
-            let sizeOK = tall ? abs(ink.height - d.iconHeight) <= 0.5 && ink.width <= d.iconWidth + 0.5 : abs(ink.width - d.iconWidth) <= 0.5
+            let want = symbol.ink.width * d.iconHeight
+            let right = ink.midX - size.width / 2
+            let sizeOK = abs(ink.width - want) <= 0.5
             let fmt = { (v: CGFloat) in String(format: "%.2f", v) }
-            rows.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height))\(tall ? " (height)" : "") right \(fmt(right))")
-            if !sizeOK || abs(right) > 0.5 { bad.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height)), right edge \(fmt(right))") }
+            rows.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height)) centre \(fmt(right))")
+            if !sizeOK || abs(right) > 0.75 { bad.append("\(symbol.rawValue) \(fmt(ink.width))x\(fmt(ink.height)), centre \(fmt(right)) off the slot's") }
         }
         if let (size, ink) = inkBox(KindBadge(kind: .postgres, size: d.iconWidth).padding(pad)) {
-            if abs(ink.width - d.iconWidth) > 0.5 || abs(ink.maxX - (size.width - pad)) > 0.5 { bad.append("badge \(ink.width) wide") }
+            if abs(ink.width - d.iconWidth) > 0.5 || abs(ink.midX - size.width / 2) > 0.5 { bad.append("badge \(ink.width) wide") }
         } else {
             bad.append("badge not drawn")
         }
-        print("INFO sidebar symbols, \(d.rawValue) (ink w x h, right edge from the slot's): \(rows.joined(separator: "; "))")
-        check(bad.isEmpty, "sidebar symbols, \(d.rawValue): every symbol's ink is \(d.iconWidth) pt wide (or, a tall one, \(d.iconHeight) pt tall and no wider) and ends on the slot's trailing edge, within 0.5 pt, and the badge is \(d.iconWidth) pt (off: \(bad))")
+        print("INFO sidebar symbols, \(d.rawValue) (ink w x h, its centre from the slot's): \(rows.joined(separator: "; "))")
+        check(bad.isEmpty, "sidebar symbols, \(d.rawValue): every symbol is drawn at \(d.iconHeight) pt, its ink the width the table gives within 0.5 pt, and centred in the \(d.iconWidth) pt slot within 0.75 pt, and the badge is \(d.iconWidth) pt (off: \(bad))")
     }
 
     /// The height most rows have, and how many rows fit in 1400 pt from the top.

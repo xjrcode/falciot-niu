@@ -2,20 +2,17 @@ import SwiftUI
 
 /// Every SF Symbol a sidebar row shows as its icon, with the ink it draws: the one table of the sidebar's symbols.
 ///
-/// A symbol's nominal size says little about the ink it draws: at the same font size the Roles symbol is 1.6 times as
-/// wide as the database cylinder, so with the text on a common x the visible space around each icon differed from row
-/// to row. Each symbol is therefore drawn at the font size that makes its ink `SidebarDensity.iconWidth` wide (as wide
-/// as the connection's badge), unless that would make it taller than `iconHeight`: a tall narrow symbol (the cylinder,
-/// a key, a bookmark) stops at that height and stays narrower. Every icon's ink ends `iconGap` before the text, so
-/// the space between icon and text is the same on every row; a narrower icon leaves its extra space on the chevron's
-/// side (`SidebarSymbolIcon`).
+/// A symbol's nominal size says little about the ink it draws: at one font size the widest symbol's ink is well over
+/// twice the narrowest's. Every symbol is drawn at the density's one size (`SidebarDensity.iconHeight`) and its ink is
+/// centred in the icon slot, which is as wide as the median of these ink widths (`medianInkWidth`,
+/// `SidebarDensity.iconWidth`): a narrower symbol has more space on both sides, a wider one less (`SidebarSymbolIcon`).
 ///
 /// `ink` is measured, not nominal: SwiftUI's `Image(systemName:)` at `.system(size: 100)` drawn by `ImageRenderer` at
-/// 4x, the box of its pixels at least half opaque, in points per point of font size: the ink's width and height,
-/// and the space between the ink's right edge and the image's own trailing edge. The self-test draws every case
-/// through `SidebarSymbolIcon` at every density and fails if its ink is not the width (or height) and position it
-/// should be, so a system update that redraws a symbol is caught; a symbol added to the sidebar needs a case here
-/// (the rows take a `SidebarSymbol`, and `SidebarObjectKind.symbol` is a case's name).
+/// 4x, the box of its pixels at least half opaque, in points per point of font size: the ink's width and height, and
+/// the space between the ink's right edge and the image's own trailing edge. The self-test draws every case through
+/// `SidebarSymbolIcon` at every density and fails if its ink is not the width the table gives or not centred in the
+/// slot, so a system update that redraws a symbol is caught; a symbol added to the sidebar needs a case here (the rows
+/// take a `SidebarSymbol`).
 enum SidebarSymbol: String, CaseIterable, Sendable {
     case table = "tablecells"
     case view = "rectangle.on.rectangle.dashed"
@@ -72,15 +69,17 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
         }
     }
 
-    /// The font size that draws the symbol `iconWidth` wide, or `iconHeight` tall if that is reached first.
-    func fontSize(_ d: SidebarDensity) -> CGFloat {
-        min(d.iconWidth / ink.width, d.iconHeight / ink.height)
-    }
+    /// The median of the symbols' ink widths, per point of font size: the icon slot's width (`SidebarDensity.iconWidth`).
+    static let medianInkWidth: CGFloat = {
+        let widths = allCases.map(\.ink.width).sorted()
+        let mid = widths.count / 2
+        return widths.count % 2 == 1 ? widths[mid] : (widths[mid - 1] + widths[mid]) / 2
+    }()
 }
 
-/// A sidebar row's symbol at its size for the density (`SidebarSymbol.fontSize`), in a frame `iconWidth` wide whose
-/// trailing edge is the ink's right edge: the text after it (`SidebarLabelStyle`) is then `iconGap` from the ink
-/// whatever the symbol, and a narrower symbol's extra space is on the chevron's side.
+/// A sidebar row's symbol, at the density's one symbol size (`iconHeight`), its ink centred in the icon slot
+/// (`iconWidth`, the median ink width): a symbol narrower than the slot has the same space on both sides, a wider one
+/// reaches the same distance out of it on both sides.
 struct SidebarSymbolIcon: View {
     @Environment(\.sidebarDensity) private var density
     let symbol: SidebarSymbol
@@ -88,10 +87,12 @@ struct SidebarSymbolIcon: View {
     init(_ symbol: SidebarSymbol) { self.symbol = symbol }
 
     var body: some View {
-        let size = symbol.fontSize(density)
+        let size = density.iconHeight
+        let slot = density.iconWidth
+        // The image's own margins are not even: set its ink's right edge where a centred ink ends.
         Image(systemName: symbol.rawValue)
             .font(.system(size: size))
-            .frame(width: density.iconWidth, alignment: .trailing)
-            .offset(x: symbol.ink.trailing * size)
+            .frame(width: slot, alignment: .trailing)
+            .offset(x: symbol.ink.trailing * size + (symbol.ink.width * size - slot) / 2)
     }
 }

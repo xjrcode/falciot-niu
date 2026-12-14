@@ -83,25 +83,17 @@ enum SidebarDensity: String, CaseIterable, Sendable {
     /// chevron first.
     var indentStep: CGFloat { plain ? 10 : 12.5 }
     var chevronSlot: CGFloat { 10 }
-    /// The chevron's size, and the space between the chevron slot and the row's icon.
+    /// The chevron's size, and the space between the chevron slot and the row's icon slot: `iconGap` less 1, as an open
+    /// chevron's ink fills its slot and a closed one's leaves about 2 pt in it.
     var chevronSize: CGFloat { plain ? 9 : 10 }
-    var chevronGap: CGFloat { plain ? 3 : 1.5 }
-    /// Every row's icon (a connection's badge, an object's or folder's symbol, a spinner) is drawn in a slot this
-    /// wide after the chevron slot, and the row's text starts `iconGap` after the slot: on one level every row's text
-    /// starts on the same x. What is equal from row to row is the ink, not the slot: the badge is `iconWidth` square,
-    /// and each symbol is drawn at the size that makes its ink `iconWidth` wide, or `iconHeight` tall when that comes
-    /// first, its ink's right edge on the slot's trailing edge (`SidebarSymbol`, `SidebarSymbolIcon`). So the space
-    /// from an icon's ink to its text is `iconGap` on every row, and from the chevron to the icon the same on every row
-    /// but those whose symbol stops at `iconHeight` (narrower: the extra space is on the chevron's side). The width is
-    /// about the table symbol's at the size the system's sidebar list drew it (17 pt, 19.5 pt wide, measured); the
-    /// height that size.
-    var iconWidth: CGFloat {
-        switch self {
-        case .comfortable: return 19
-        case .cosy: return 17
-        case .compact: return 15
-        }
-    }
+    var chevronGap: CGFloat { iconGap - 1 }
+    /// Every row's icon (a badge, a symbol, a spinner) is centred in a slot this wide after the chevron slot, with as
+    /// much space before the slot as after it: the slot starts `chevronGap` after the chevron slot and the row's text
+    /// `iconGap` after the slot, so on one level every row's text starts on the same x. The slot is as wide as the
+    /// median ink width of the sidebar's symbols (`SidebarSymbol.medianInkWidth`) at the one size they are all drawn
+    /// at (`iconHeight`), to the nearest half point: a narrower symbol has more space on both sides, a wider one
+    /// less, the same on each side (`SidebarSymbolIcon`). The owner's rule (2026-12-14).
+    var iconWidth: CGFloat { (SidebarSymbol.medianInkWidth * iconHeight * 2).rounded() / 2 }
     var iconHeight: CGFloat {
         switch self {
         case .comfortable: return 17
@@ -109,7 +101,7 @@ enum SidebarDensity: String, CaseIterable, Sendable {
         case .compact: return 13
         }
     }
-    var iconGap: CGFloat { 7 }
+    var iconGap: CGFloat { 6 }
     /// The level drawn flush with the row's leading inset: Compact its headers (with their chevron), the others the
     /// connections (their headers have no chevron there).
     var firstLevel: Int { plain ? 0 : 1 }
@@ -298,7 +290,7 @@ struct SidebarIndent: ViewModifier {
 }
 
 /// A sidebar row's icon and text (every `Label` of a row, set by `SidebarIndent`): the icon in the density's
-/// `iconWidth` slot, against its trailing edge, the text `iconGap` after it. The system's sidebar label put each symbol
+/// `iconWidth` slot, centred, the text `iconGap` after it. The system's sidebar label put each symbol
 /// in a wider slot of its own and the connection's badge was not in one, so the space around the icons differed from
 /// row to row.
 struct SidebarLabelStyle: LabelStyle {
@@ -321,7 +313,7 @@ private struct SidebarLabelRow<Icon: View, Title: View>: View {
 }
 
 /// The icon slot of a sidebar row (`SidebarDensity.iconWidth`), for a row that is not a `Label` (a menu's label). The
-/// icon is set against the slot's trailing edge: a `SidebarSymbolIcon` or the badge fills it, a spinner ends there.
+/// icon is centred in the slot: a `SidebarSymbolIcon`'s ink, the badge (as wide as the slot), a spinner.
 struct SidebarIconSlot<Icon: View>: View {
     @Environment(\.sidebarDensity) private var density
     @ViewBuilder var icon: () -> Icon
@@ -329,7 +321,7 @@ struct SidebarIconSlot<Icon: View>: View {
     var body: some View {
         icon()
             .font(.system(size: density.iconHeight))
-            .frame(width: density.iconWidth, alignment: .trailing)
+            .frame(width: density.iconWidth)
     }
 }
 

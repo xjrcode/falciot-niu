@@ -514,43 +514,40 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     never reached the rows: they drew 13 pt; 13 pt fits 20 pt rows), 15 pt badges, tags 9 pt, section headers at
     least 22 pt (11 pt semibold header text). Its hierarchy is drawn by the app, not by the list: every row is a row
     of the list at the top level, indented 10 pt per level (section header level 0, connection 1, database or folder
-    2, object 3, …), with a 10 pt chevron slot (9 pt chevron) 3 pt before its own icon; rows start 14 pt from the
+    2, object 3, …), with a 10 pt chevron slot (9 pt chevron) 5 pt before its icon's slot; rows start 14 pt from the
     list's edges. A click on a section header (anywhere on it) or on any chevron folds or unfolds it through the model
     (`MainModel.toggle`), as VoiceOver's Expand / Collapse action does. Comfortable and Cosy draw their hierarchy the
     same way (see the outline above): 12.5 pt per level from the connection (the system outline's steps, measured on
-    its stills), a 10 pt chevron 1.5 pt before the icon, a section header's dot where it was and its chevron at the
+    its stills), a 10 pt chevron 5 pt before the icon's slot, a section header's dot where it was and its chevron at the
     trailing end (shown on hover or while closed). A section header is now a row of the list, so it is as tall as the
     other rows (32 pt Comfortable, 24 pt Cosy; the system's section headers were 19 pt): a sidebar list draws no row
     shorter than its row size. Grey icons (folders, closed databases) are
     given the grey itself, which the plain list would tint with the accent colour.
-  - Icon ink, at every density (`SidebarDensity.iconWidth`, `iconHeight`, `iconGap`; `SidebarLabelStyle`, set on
-    every row by `SidebarIndent`; the table of symbols `SidebarSymbol`, drawn by `SidebarSymbolIcon`; the same rule as
-    the owner's other app): what is equal from row to row is the icon's ink, not a slot. Every row's icon (a
-    connection's badge, a database, folder, object or server row's symbol, a spinner) is set in a slot after the
-    chevron slot, 19 pt wide Comfortable, 17 pt Cosy, 15 pt Compact, against its trailing edge, and the text starts
-    7 pt after the slot; the badge is that wide (and square). Each symbol is drawn at the font size that makes its ink
-    exactly that wide, unless it would then be taller than 17 / 15 / 13 pt: a tall narrow symbol stops at that height
-    and stays narrower. Its ink's right edge is put on the slot's edge (each symbol's image has its own margin). So on
-    one level every row's text starts on the same x, the icon's ink ends 7 pt before it on every row (the visible gap
-    is that plus the first letter's own margin, measured 7–8.5 pt on every row), and from the chevron to the icon's
-    ink it is the same on every row whose icon is full width (measured 3–3.5 pt Comfortable and Cosy, 5–5.5 pt
-    Compact); a narrower one leaves the rest on the chevron's side. The narrower ones, at Comfortable: the database
-    cylinders 14 pt wide, collection's `doc.text` 13.25, `sum` 10.75, `number` 15.75, `key` 9, `bookmark` 10.75,
-    `gearshape` and `pause.circle` 17, the warning triangle 18.75, the schema switcher's `square.stack.3d.up` 15.75.
-    The width is about the table symbol's at the size the system's sidebar list drew it (17 pt, 19.5 pt wide,
-    measured); the height that size. The table holds each symbol's ink measured, not its nominal size (SwiftUI's
-    image at 100 pt rasterised at 4x: ink width, height and its margin on the right, per point): at one font size the
-    Roles symbol is 1.6 times as wide as the cylinder. Before (symbols at 17 / 15 / 13 pt centred in a 20 / 18 / 16 pt
-    slot), measured at Comfortable on the `sidebar-icons` screenshot scene, the icon to text distance went from
-    4.5 pt (`function`, the Shell's `</>`) through 5–5.5 (Roles), 7.5 (badge), 9 (cylinder, `#`) to 11.5 (`sum`),
-    and the chevron to icon from 2 to 8.5 pt. A section header's dot is not an icon of the outline: its text is 6 pt
-    after it (and in Compact the dot 3 pt after the chevron slot).
+  - Icon slot, at every density (`SidebarDensity.iconWidth`, `iconHeight`, `iconGap`, `chevronGap`;
+    `SidebarLabelStyle`, set on every row by `SidebarIndent`; the table of symbols `SidebarSymbol`, drawn by
+    `SidebarSymbolIcon`; the same rule as the owner's other app; the owner's rule, 2026-12-14): every row's icon (a
+    connection's badge, a database, folder, object or server row's symbol, a spinner) is centred in a slot after the
+    chevron slot, and there is as much space from the chevron to the slot as from the slot to the text. Every symbol
+    is drawn at one font size, 17 pt Comfortable, 15 pt Cosy, 13 pt Compact (`iconHeight`). The slot is as wide as the
+    median of the table's ink widths at that size, to the nearest half point: 17.5 / 15.5 / 13.5 pt (the median is
+    the warning triangle's, 1.0225 pt of ink per point of font size); the badge is that wide (and square). The text
+    starts 6 pt after the slot (`iconGap`) and the slot 5 pt after the 10 pt chevron slot (`chevronGap`, one less:
+    an open chevron's ink fills its slot, a closed one's leaves about 2 pt in it, so the space from the chevron's ink
+    is 5 or about 7 pt). On one level every row's text starts on the same x. A symbol narrower than the median has
+    more space on both sides, the same on each (`sum`, 9.5 pt wide at Comfortable, 4 pt more a side); a wider one
+    less (the Shell's `</>` and Roles, 23 pt wide, about 3 pt less a side). Each symbol's ink is centred, not its
+    image: the image's own margins are not even, so the table holds each symbol's ink measured (SwiftUI's image at
+    100 pt rasterised at 4x: ink width, height and its margin on the right, per point). Before this rule each symbol
+    was drawn at the size that made its ink one width, against the slot's trailing edge with the text 7 pt after
+    it and the chevron 1.5 pt before (3 pt Compact): the chevron nearly touched the icon and the text was far from it.
+    A section header's dot is not an icon of the outline: its text is 6 pt after it (and in Compact the dot 5 pt after
+    the chevron slot).
     The `SelfTestSidebarDensity` self-test draws, at each density in the sidebar list, rows with every kind of icon
-    (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons end on
-    one x and their texts start on one x, 7 pt after it; it checks that every object kind's symbol is in the table;
-    and it rasterises every symbol of the table as a row draws it, at each density, and fails if its ink is not
-    19 / 17 / 15 pt wide (or, a tall one, 17 / 15 / 13 pt tall and no wider) with its right edge on the slot's edge,
-    within 0.5 pt, or the badge not that wide. A symbol added to the sidebar needs a case in the table (the rows take
+    (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons are
+    centred on one x and their texts start on one x, 6 pt after the slot; it checks that every object kind's symbol
+    is in the table; and it rasterises every symbol of the table as a row draws it, at each density, and fails if
+    its ink is not the width the table gives (within 0.5 pt) or not centred in the slot (within 0.75 pt), or the
+    badge not the slot's width. A symbol added to the sidebar needs a case in the table (the rows take
     a `SidebarSymbol`). The `sidebar-icons` screenshot view draws one row per icon (or, with
     `NIU_SIDEBAR_ICONS=tree`, a connection's tree) with invented names and no server, at the density of
     `NIU_SCREENSHOT_SIDEBAR_DENSITY`.
