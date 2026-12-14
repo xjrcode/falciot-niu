@@ -2,6 +2,10 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.1
+
+- **Clearer zones.** The tab strip, a tab's header, the filter bar, the row panel's header and the bottom bar sit on a light grey band, apart from the grid and the fields, and the buttons and pop-ups on it are drawn as light keys.
+
 ## 0.3.0
 
 ### Tables
