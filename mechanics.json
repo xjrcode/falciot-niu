@@ -344,6 +344,21 @@
       "unit": "ms"
     },
     {
+      "name": "queue_board_card_width",
+      "group": "queues",
+      "value": [
+        300,
+        330
+      ],
+      "unit": "pt, each card of the queue board (as many columns as fit)"
+    },
+    {
+      "name": "queue_board_bar_min_part",
+      "group": "queues",
+      "value": 3,
+      "unit": "pt, the least width of a part of a card's bar that has jobs"
+    },
+    {
       "name": "bigquery_row_cap",
       "group": "bigquery",
       "value": 10000,

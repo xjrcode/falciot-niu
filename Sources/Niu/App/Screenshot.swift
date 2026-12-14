@@ -14,7 +14,8 @@ import AppKit
 /// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), sidebar-icons
 /// (ScreenshotSidebarIcons.swift), settings-fonts,
 /// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
-/// struct-enum-add, struct-review, history, saved-queries, save-query, table-bar, table-narrow (ScreenshotStructure.swift), and the development aids mongo:host:port[/db],
+/// struct-enum-add, struct-review, history, saved-queries, save-query, table-bar, table-narrow (ScreenshotStructure.swift), queue-board,
+/// bull-jobs (ScreenshotQueueBoard.swift, invented queues and no server), and the development aids mongo:host:port[/db],
 /// redis:host:port, redis-keys:host:port.
 /// Extra flags: `--appearance light|dark`, `--lang en|es|ca`.
 @MainActor
@@ -310,6 +311,9 @@ enum ScreenshotRunner {
         case _ where structureViews.contains(view):
             structureScene(app: app, view: view)
             frames = 600
+        case _ where bullViews.contains(view):
+            bullScene(app: app, view: view)
+            frames = 300
         case _ where redisInfoViews.contains(view):
             redisKeyInfoScene(app: app, view: view)
             frames = 420

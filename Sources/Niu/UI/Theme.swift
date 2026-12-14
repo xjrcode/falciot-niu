@@ -51,6 +51,24 @@ enum Theme {
         }
     }
 
+    /// The queue board's cards (`QueueBoardView`): the card, the bar's grey track, and the bar's two parts with the
+    /// "FAILED n" mark. Green and red are the completed and failed states' colours (`bullColor`) in the shades the
+    /// system gives them with Increase Contrast where the plain shade is too faint on a light card (its green is
+    /// 2.1:1 there, its red text 3.3:1): each part is at least 3:1 on the card and on the track, the red text at least
+    /// 4.5:1 on the card, light and dark (checked by the self-test, `SelfTestQueueBoard`).
+    static let bullCardHex: (light: UInt32, dark: UInt32) = (0xF7F7F8, 0x262628)
+    static let bullTrackHex: (light: UInt32, dark: UInt32) = (0xE3E3E6, 0x3E3E42)
+    static let bullHealthyHex: (light: UInt32, dark: UInt32) = (0x248A3D, 0x30D158)
+    static let bullFailedHex: (light: UInt32, dark: UInt32) = (0xD70015, 0xFF6961)
+    static let bullActiveHex: (light: UInt32, dark: UInt32) = (0xC93400, 0xFFB340)
+    static let bullPendingHex: (light: UInt32, dark: UInt32) = (0x0040DD, 0x409CFF)
+    static var bullCard: Color { Color(nsColor: Palette.dynamic(bullCardHex.light, bullCardHex.dark)) }
+    static var bullTrack: Color { Color(nsColor: Palette.dynamic(bullTrackHex.light, bullTrackHex.dark)) }
+    static var bullHealthy: Color { Color(nsColor: Palette.dynamic(bullHealthyHex.light, bullHealthyHex.dark)) }
+    static var bullFailed: Color { Color(nsColor: Palette.dynamic(bullFailedHex.light, bullFailedHex.dark)) }
+    static var bullActive: Color { Color(nsColor: Palette.dynamic(bullActiveHex.light, bullActiveHex.dark)) }
+    static var bullPending: Color { Color(nsColor: Palette.dynamic(bullPendingHex.light, bullPendingHex.dark)) }
+
     /// Database text in tables and fields (Settings › Appearance › Tables and fields), at its size.
     static var tableMono: Font { CodeFont.ui(.table) }
     static var nsTableMono: NSFont { CodeFont.ns(.table) }

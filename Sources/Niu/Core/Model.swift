@@ -20,6 +20,10 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// A server the kind also connects to, named under the kind in the connection editor's kind picker: Valkey speaks
+    /// Redis's protocol, so the Redis kind covers it (nothing else is renamed or stored for it).
+    var alsoCovers: String? { self == .redis ? "Valkey" : nil }
+
     var short: String {
         switch self {
         case .postgres: return "Pg"

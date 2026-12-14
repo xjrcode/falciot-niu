@@ -826,12 +826,27 @@ private struct SpaceItems: View {
         case .empty, .items: EmptyView()
         }
         let queues = query.isEmpty ? space.queues : space.queues.filter { $0.name.lowercased().contains(query) }
-        if !queues.isEmpty {
-            if grouped {
-                folder("queues", L("Queues"), queues.count) { ForEach(queues) { queueRow($0) } }
-            } else {
-                ForEach(queues.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { queueRow($0) }
+        if !queues.isEmpty { bullParent(queues) }
+    }
+
+    /// Every queue of the database under one row, grouped by type or not: "Bull" ("BullMQ" when every queue found is
+    /// BullMQ), with its own chevron (its open state kept as a folder's, under the key the Queues folder had) and the
+    /// count; choosing it opens the board of the queues (`QueueBoardView`).
+    private func bullParent(_ queues: [BullQueueInfo]) -> some View {
+        let key = folderKey("queues")
+        let open = !query.isEmpty || main.isOpen(key)   // read while the body runs: see SidebarView
+        return SidebarDisclosure(open: open, toggle: { main.toggle(key) }) {
+            ForEach(queues) { queueRow($0) }.environment(\.sidebarPath, path + [key])
+        } label: {
+            HStack {
+                Label { Text(verbatim: QueueBoard.title(space.queues)).lineLimit(1) } icon: {
+                    SidebarSymbolIcon(.queues).foregroundStyle(Color.paletteIcon)
+                }
+                Spacer()
+                Text(verbatim: "\(queues.count)").font(.caption).foregroundStyle(.sidebarTertiary)
             }
+            .help("Every queue of the database on one board")
+            .sidebarRow(tag(WorkspaceModel.queueBoardKey))
         }
     }
 
@@ -1022,7 +1037,7 @@ private struct ItemMenu: View {
                                                  message: L("Every document and index in the collection is removed."),
                                                  button: L("Drop")) { model.dropItem(t, in: space) }
             }
-        } else if local.hasPrefix("queue:") {
+        } else if local.hasPrefix("queue:") || local == WorkspaceModel.queueBoardKey {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Reload Queues") { Task { await space.loadItems() } }
         } else if local.hasPrefix("routine:"), let r = space.routines.first(where: { "routine:\($0.id)" == local }) {

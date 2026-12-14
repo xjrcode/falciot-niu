@@ -9,6 +9,7 @@ enum TabContent {
     case redisKeys(RedisKeysModel)
     case redisConsole(RedisConsoleModel)
     case queue(BullQueueModel)
+    case queueBoard(QueueBoardModel)
     case routine(RoutineTabModel)
     case roles(RolesTabModel)
     case slots(SlotsTabModel)
@@ -55,6 +56,15 @@ struct WorkspaceTab: Identifiable {
         return (id, String(key[key.index(after: bar)...]))
     }
 
+    /// A queue tab's or the queue board's auto refresh stops (the tab is leaving the window).
+    @MainActor func stopAutoRefresh() {
+        switch content {
+        case .queue(let m): m.stopAutoRefresh()
+        case .queueBoard(let m): m.stopAutoRefresh()
+        default: break
+        }
+    }
+
     /// Unsaved changes of a table tab (for the mark in the tab).
     @MainActor var unsaved: Int {
         switch content {
@@ -86,14 +96,12 @@ final class WorkspaceModel {
     /// The space new query tabs, the footer picker and the menu commands act on: the one of the tab on screen, or the
     /// section last chosen in the sidebar.
     var focusedSpaceID: UUID?
-    /// However a tab leaves the list (closed, or removed with its database or table), a queue tab's auto refresh
-    /// stops with it.
+    /// However a tab leaves the list (closed, or removed with its database or table), a queue tab's (or the Bull
+    /// board's) auto refresh stops with it.
     var tabs: [WorkspaceTab] = [] {
         didSet {
             let kept = Set(tabs.map(\.id))
-            for t in oldValue where !kept.contains(t.id) {
-                if case .queue(let m) = t.content { m.stopAutoRefresh() }
-            }
+            for t in oldValue where !kept.contains(t.id) { t.stopAutoRefresh() }
         }
     }
     var selectedTab: UUID? {
@@ -354,7 +362,7 @@ final class WorkspaceModel {
 
     /// Disconnect: every database's connection closes, then the window's.
     func closeAll() {
-        for t in tabs { if case .queue(let m) = t.content { m.stopAutoRefresh() } }
+        for t in tabs { t.stopAutoRefresh() }
         for s in allSessions { s.close() }
     }
 
@@ -426,6 +434,7 @@ final class WorkspaceModel {
         case .mongoCollection(let m): m.userRun()
         case .redisKeys(let m): m.scan(reset: true)
         case .queue(let m): m.refresh()
+        case .queueBoard(let m): m.refresh()
         case .routine(let m): m.reload()
         case .roles(let m): m.reload()
         case .slots(let m): m.reload()
@@ -492,6 +501,7 @@ final class WorkspaceModel {
             else if local.hasPrefix("routine:"), let r = s.routines.first(where: { "routine:\($0.id)" == local }) { openRoutine(r, in: s) }
             else if local.hasPrefix("coll:"), let t = s.items.first(where: { "coll:\($0.name)" == local }) { openCollection(t.name, in: s) }
             else if local.hasPrefix("queue:"), let q = s.queues.first(where: { "queue:\($0.id)" == local }) { openQueue(q, in: s) }
+            else if local == Self.queueBoardKey, !s.queues.isEmpty { openQueueBoard(in: s) }
             else { return false }
         }
         return true
@@ -509,6 +519,7 @@ final class WorkspaceModel {
         if local.hasPrefix("routine:") { return s.routines.contains { "routine:\($0.id)" == local } }
         if local.hasPrefix("coll:") { return s.items.contains { "coll:\($0.name)" == local } }
         if local.hasPrefix("queue:") { return s.queues.contains { "queue:\($0.id)" == local } }
+        if local == Self.queueBoardKey { return !s.queues.isEmpty }
         return false
     }
 
@@ -729,6 +740,25 @@ final class WorkspaceModel {
             let m = BullQueueModel(session: s.session, driver: d, queue: q)
             m.onQueueChange = { [weak s] info in s?.updateQueue(info) }
             return .queue(m)
+        }
+    }
+
+    /// The local key of a database's queue board: its tab, and the sidebar row its queues are under.
+    nonisolated static let queueBoardKey = "queues:board"
+
+    /// The board of a database's queues (one tab per database); a card opens its queue as the queue's row does.
+    /// `read`: how a queue's counts are read (the self-test and the screenshot scenes give their own; by default
+    /// `BullService.counts` on the database's session).
+    func openQueueBoard(in space: DatabaseSpace? = nil, read: (@MainActor (BullQueueInfo) async throws -> [BullState: Int])? = nil) {
+        let s = target(space)
+        guard s.session.redis != nil else { return }
+        open(Self.queueBoardKey, in: s, title: QueueBoard.title(s.queues), icon: SidebarSymbol.queues.rawValue) {
+            let m = QueueBoardModel(space: s, read: read)
+            m.open = { [weak self, weak s] q in
+                guard let self, let s else { return }
+                self.openItem(s.key("queue:\(q.id)"))
+            }
+            return .queueBoard(m)
         }
     }
 
