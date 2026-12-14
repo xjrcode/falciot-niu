@@ -161,6 +161,10 @@ final class QueueBoardModel {
                     guard g == generation else { return }
                     counts[q.id] = c
                     errors[q.id] = nil
+                    // The sidebar's row of the queue shows the same numbers (as a queue's own tab does).
+                    var info = q
+                    info.counts = c
+                    space.updateQueue(info)
                 } catch {
                     guard g == generation else { return }
                     errors[q.id] = error.localizedDescription
