@@ -237,7 +237,7 @@ struct SQLPopover: View {
 /// A pop-up of a filter row (its column, its operator): a menu drawn as the app's push buttons are (variant A: their
 /// fill and text, at least 4.5:1, the fill apart from the bar's background, the chrome surface, in light and dark),
 /// the title cut at the end, the pop-up chevron at the right, as wide as given. A row left out of Apply All (its
-/// checkbox off) draws its pop-ups with the disabled buttons' colours (on the surface, `disabledFillOnChrome`); they
+/// checkbox off) draws its pop-ups with the disabled buttons' colours (on the surface, a slot of the surface's colour); they
 /// still open (the row can be changed and applied alone).
 struct FilterPopup<Choices: View>: View {
     let title: String
@@ -356,7 +356,7 @@ private struct FilterPopupStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         typealias S = SecondaryButtonStyle
-        let fill: NSColor = !included ? (onChrome ? S.disabledFillOnChrome : S.disabledFill) : configuration.isPressed ? S.pressedFill : hovering ? S.hoverFill : S.fill
+        let fill = S.fill(onChrome: onChrome, enabled: included, pressed: configuration.isPressed, hover: hovering)
         let text: NSColor = included ? S.text : S.disabledText
         return HStack(spacing: 4) {
             Text(verbatim: title).lineLimit(1).truncationMode(.tail)
@@ -366,7 +366,7 @@ private struct FilterPopupStyle: ButtonStyle {
         .foregroundStyle(Color(nsColor: text))
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 22)
-        .background(Color(nsColor: fill), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .pushFill(fill, radius: 6, onChrome: onChrome, raised: included && !configuration.isPressed)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }

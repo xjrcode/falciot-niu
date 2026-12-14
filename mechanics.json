@@ -713,9 +713,24 @@
         "pressed_light": "#D0D0D5",
         "pressed_dark": "#2E2E31",
         "disabled_light": "#F3F3F5",
-        "disabled_dark": "#2A2A2C",
-        "disabled_on_chrome_light": "#FFFFFF",
-        "disabled_on_chrome_dark": "#1C1C1E"
+        "disabled_dark": "#2A2A2C"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "chrome_key_fill",
+      "group": "window",
+      "value": {
+        "light": "#FFFFFF",
+        "dark": "#3A3A3D",
+        "hover_light": "#F2F2F5",
+        "hover_dark": "#444448",
+        "pressed_light": "#E4E4E8",
+        "pressed_dark": "#303033",
+        "edge_light": "#D2D2D7",
+        "edge_dark": "#505054",
+        "disabled_light": "#F5F5F7",
+        "disabled_dark": "#262628"
       },
       "unit": "sRGB"
     },

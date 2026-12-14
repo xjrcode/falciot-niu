@@ -90,8 +90,8 @@ extension EnvironmentValues {
     @Entry var forcedButtonLook: ButtonLook? = nil
     /// Set by `iconControl`: the button shows only a glyph, which the push-button style draws bare.
     @Entry var iconOnlyButton: Bool = false
-    /// Set by `chromeSurface()`: the view is on the chrome surface, where a disabled push button takes
-    /// `SecondaryButtonStyle.disabledFillOnChrome` (the plain disabled fill is too close to the surface to show).
+    /// Set by `chromeSurface()`: the view is on the chrome surface, where push buttons and the filter pop-ups are drawn
+    /// as keys (`SecondaryButtonStyle.keyFill`, a hairline edge) instead of the grey fill, which would sink into it.
     @Entry var onChromeSurface: Bool = false
 }
 
@@ -115,7 +115,8 @@ struct PrimaryButtonStyle: ButtonStyle {
 /// Every other push button (Close, Cancel, Discard All…, Review…), drawn by the app instead of the system's bordered
 /// style, whose look depends on the window being key and on the tint. Enabled: a soft opaque grey fill without an
 /// outline and primary text (destructive ones red), at least 4.5:1 in every state, light and dark; darker under the
-/// pointer and pressed in light mode, lighter under the pointer and darker pressed in dark mode. Icon-only buttons (`iconControl`): a bare glyph, with the fill only under the pointer or pressed. Disabled:
+/// pointer and pressed in light mode, lighter under the pointer and darker pressed in dark mode; on the chrome surface a
+/// key instead (`keyFill`, below). Icon-only buttons (`iconControl`): a bare glyph, with the fill only under the pointer or pressed. Disabled:
 /// a fainter fill and grey text, clearly different (checked by the self-test). Set once at the roots of the windows;
 /// buttons that ask for `.borderless`, `.plain` or the primary style keep theirs.
 struct SecondaryButtonStyle: ButtonStyle {
@@ -125,9 +126,14 @@ struct SecondaryButtonStyle: ButtonStyle {
     static let text = Palette.dynamic(0x1D1D1F, 0xF2F2F4)
     static let destructiveText = Palette.dynamic(0xA3221B, 0xFF9A91)
     static let disabledFill = Palette.dynamic(0xF3F3F5, 0x2A2A2C)
-    /// On the chrome surface: the content's own white (dark: a step darker than the surface), apart from the surface and
-    /// from the enabled fill.
-    static let disabledFillOnChrome = Palette.dynamic(0xFFFFFF, 0x1C1C1E)
+    /// On the chrome surface, a push button or filter pop-up is a key raised off it: white (dark: a step lighter than
+    /// the surface) with a hairline edge and a faint shadow; darker under the pointer and darker still pressed in light
+    /// mode, lighter under the pointer and darker (still above the surface) pressed in dark mode. Disabled: the surface's
+    /// own colour inside the hairline, with the disabled text, so it reads as a slot, not a key.
+    static let keyFill = Palette.dynamic(0xFFFFFF, 0x3A3A3D)
+    static let keyHoverFill = Palette.dynamic(0xF2F2F5, 0x444448)
+    static let keyPressedFill = Palette.dynamic(0xE4E4E8, 0x303033)
+    static let keyEdge = Palette.dynamic(0xD2D2D7, 0x505054)
     static let disabledText = Palette.dynamic(0xA1A1A6, 0x6E6E73)
     /// Icon-only: the glyph, its band under the pointer and pressed, and the disabled glyph (no band).
     static let glyph = Palette.dynamic(0x55555A, 0xB8B8BE)
@@ -136,6 +142,30 @@ struct SecondaryButtonStyle: ButtonStyle {
     static let glyphDisabled = Palette.dynamic(0xBDBDC2, 0x58585D)
 
     func makeBody(configuration: Configuration) -> some View { PushButtonBody(configuration: configuration, primary: false) }
+
+    /// The fill of a push button or a filter pop-up that is not icon-only, on the chrome surface (a key) or elsewhere.
+    static func fill(onChrome: Bool, enabled: Bool, pressed: Bool, hover: Bool) -> NSColor {
+        if !enabled { return onChrome ? Theme.nsChromeSurface : disabledFill }
+        if onChrome { return pressed ? keyPressedFill : hover ? keyHoverFill : keyFill }
+        return pressed ? pressedFill : hover ? hoverFill : fill
+    }
+}
+
+extension View {
+    /// The background of a push button or filter pop-up: its fill, and on the chrome surface the key's hairline edge,
+    /// with the faint shadow of a selected segment while it is enabled and not pressed.
+    func pushFill(_ fill: NSColor, radius: CGFloat, onChrome: Bool, raised: Bool) -> some View {
+        background {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            if onChrome {
+                shape.fill(Color(nsColor: fill))
+                    .overlay(shape.strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(raised ? 0.08 : 0), radius: 0.5, y: 0.5)
+            } else {
+                shape.fill(Color(nsColor: fill))
+            }
+        }
+    }
 }
 
 /// The drawing both push-button styles share. No focus ring of its own: macOS draws its ring around the button when
@@ -158,7 +188,7 @@ private struct PushButtonBody: View {
         let hover = enabled && (hovering || forced == .hover)
         let fill: NSColor, text: NSColor
         if !enabled {
-            fill = icon ? .clear : onChrome ? S.disabledFillOnChrome : S.disabledFill
+            fill = icon ? .clear : S.fill(onChrome: onChrome, enabled: false, pressed: false, hover: false)
             text = icon ? S.glyphDisabled : S.disabledText
         } else if primary {
             fill = pressed ? Palette.actionPressed : hover ? Palette.actionHover : Palette.action
@@ -167,7 +197,7 @@ private struct PushButtonBody: View {
             fill = pressed ? S.glyphPressed : hover ? S.glyphHover : .clear
             text = S.glyph
         } else {
-            fill = pressed ? S.pressedFill : hover ? S.hoverFill : S.fill
+            fill = S.fill(onChrome: onChrome, enabled: true, pressed: pressed, hover: hover)
             text = configuration.role == .destructive ? S.destructiveText : S.text
         }
         return configuration.label
@@ -176,7 +206,7 @@ private struct PushButtonBody: View {
             .lineLimit(1)
             .padding(.horizontal, icon ? (small ? 5 : 7) : (small ? 8 : 12))
             .frame(minWidth: icon ? (small ? 22 : 26) : nil, minHeight: small ? 20 : 24)
-            .background(Color(nsColor: fill), in: RoundedRectangle(cornerRadius: small ? 5 : 7, style: .continuous))
+            .pushFill(fill, radius: small ? 5 : 7, onChrome: onChrome && !icon && (!primary || !enabled), raised: enabled && !pressed)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }
