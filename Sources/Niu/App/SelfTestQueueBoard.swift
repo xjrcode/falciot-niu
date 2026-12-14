@@ -152,6 +152,8 @@ enum SelfTestQueueBoard {
         pump(3) { !m.loading }
         check(!m.loading && m.cards.first { $0.queue.name == "reports-nightly" }?.counts == [.completed: 999],
               "queue board: the slow queue's counts arrive in the end")
+        check(m.space.queues.first { $0.name == "reports-nightly" }?.counts == [.completed: 999],
+              "queue board: the counts the board reads reach the sidebar's rows of the queues")
 
         // The default reader on a closed session: every queue fails at once, nothing is sent.
         let real = QueueBoardModel(space: s)

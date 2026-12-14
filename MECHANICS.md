@@ -922,6 +922,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - Connections are pinged every 30 s while idle so servers do not drop them. The timer starts with the connect, on the
   connection's own queue; Disconnect stops it even while Connect is still running, and nothing runs on a connection
   after its Disconnect.
+- A tab's title and the line under it (`TabHeader`: a table's name and "Table · primary key …", and the same header
+  on every other kind of tab) are selectable text: drag or double-click to select, ⌘C copies. Not checked: what is copied
+  when the name is cut in the middle for lack of room.
 
 ## Foreign keys
 
@@ -1942,6 +1945,7 @@ structure, the sidebar and the completion catalog.
 - The sidebar's row of a queue shows the counts its open tab last read: each refresh of the tab (and so each job
   removed, retried, promoted, cleaned or added there, and the 3 s auto refresh) and Pause/Resume pass the queue's
   counts and paused state to the sidebar's copy (`BullQueueModel.onQueueChange` → `DatabaseSpace.updateQueue`).
+  The board's reads do the same for every queue.
   Before, the row kept the numbers read when the queues were listed until Reload Queues. A queue without an open
   tab is still only read when the queues are listed.
 
