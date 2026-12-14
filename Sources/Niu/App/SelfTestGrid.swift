@@ -53,7 +53,21 @@ enum SelfTestGrid {
             NSApp.sendAction(action, to: item.target, from: item)
             let expected = rows.map { $0[1] ?? "NULL" }.joined(separator: "\n")
             check(pb.string(forType: .string) == expected,
-                  "grid: Copy All Column Values copies the clicked column of all 25 loaded rows in order, whatever is selected")
+                  "grid: Copy All Column Values copies the clicked column of all 25 loaded rows in order when one row is selected")
+        }
+        // Row 7 was outside the selection (rows 2 and 3): the right-click selected it alone.
+        check(table.selectedRowIndexes == IndexSet(integer: 7), "grid: a right-click on a row outside the selection selects that row alone (\(Array(table.selectedRowIndexes)))")
+        // A right-click inside a selection of several rows keeps it and offers the column's values of those rows only.
+        table.selectRowIndexes(IndexSet([2, 3, 5]), byExtendingSelection: false)
+        let inside = rightClick(row: 3, column: 2)
+        let some = inside?.items.first { $0.title == L("Copy Column Values") }
+        check(table.selectedRowIndexes == IndexSet([2, 3, 5]) && some != nil && inside?.items.contains { $0.title == title } == false,
+              "grid: a right-click inside a selection of several rows keeps it and offers Copy Column Values instead of Copy All Column Values")
+        if let some, let action = some.action {
+            pb.clearContents()
+            NSApp.sendAction(action, to: some.target, from: some)
+            check(pb.string(forType: .string) == [2, 3, 5].map { rows[$0][1] ?? "NULL" }.joined(separator: "\n"),
+                  "grid: Copy Column Values copies the clicked column of the selected rows only, in order")
         }
         let numbers = rightClick(row: 7, column: 0)
         check(numbers != nil && numbers?.items.contains { $0.title == title } == false, "grid: the row-number column does not offer Copy All Column Values")

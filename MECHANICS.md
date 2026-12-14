@@ -793,8 +793,11 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Values, Copy Rows as CSV / JSON / INSERT, the special values above, Delete Row. Copy All Column Values (every grid:
   tables, query results, BigQuery, the Mongo Table view; not on the row-number column) copies the right-clicked
   column's values, one per line, for every row the grid holds (the loaded page, in display order; other pages are not
-  fetched), whatever is selected; no header line, NULL as `NULL`, the same text as Copy (a value cut for display, such
-  as a Mongo cell past the display cap, is copied as shown).
+  fetched), when one row is selected; no header line, NULL as `NULL`, the same text as Copy (a value cut for display,
+  such as a Mongo cell past the display cap, is copied as shown). With several rows selected the item is Copy Column
+  Values instead and copies that column of the selected rows only (the owner's rule, 2026-12-14). A right-click on a
+  row outside the selection first selects that row alone, so the menu is about the row under the pointer; inside the
+  selection it keeps it (before, the menu acted on the clicked row while another stayed selected).
 - Column titles are bold (11 pt, the header's own text colour, cut at the end); a column's automatic width measures
   its title in that bold font (`GridMetrics.headerFont`).
 - Scrolling: the grid tells SwiftUI it takes the size it is offered (`DataGrid.sizeThatFits`), so the hosting view
