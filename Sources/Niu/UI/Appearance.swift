@@ -306,9 +306,11 @@ struct TabHeader<Trailing: View>: View {
         // right get their width before it, so they never overlap or run off the edge.
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                // Both can be selected and copied (a table's name is what one pastes into a query or a message).
+                Text(verbatim: title).font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 if let subtitle, !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
                 }
             }
             .frame(minWidth: 48, alignment: .leading)
