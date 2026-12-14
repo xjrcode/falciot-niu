@@ -25,6 +25,7 @@ struct WorkspaceView: View {
                 }
                 .padding(.leading, leadingInset)
                 .frame(height: Self.bandHeight)
+                .chromeSurface()
                 Divider()
                 HStack(spacing: 0) {
                     if showsColumn {
@@ -37,7 +38,7 @@ struct WorkspaceView: View {
                     content
                 }
             } else {
-                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight)
+                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight).chromeSurface()
                 Divider()
                 content
             }

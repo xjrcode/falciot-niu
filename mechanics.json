@@ -713,7 +713,18 @@
         "pressed_light": "#D0D0D5",
         "pressed_dark": "#2E2E31",
         "disabled_light": "#F3F3F5",
-        "disabled_dark": "#2A2A2C"
+        "disabled_dark": "#2A2A2C",
+        "disabled_on_chrome_light": "#FFFFFF",
+        "disabled_on_chrome_dark": "#1C1C1E"
+      },
+      "unit": "sRGB"
+    },
+    {
+      "name": "chrome_surface",
+      "group": "window",
+      "value": {
+        "light": "#F5F5F7",
+        "dark": "#262628"
       },
       "unit": "sRGB"
     },

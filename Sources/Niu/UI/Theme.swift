@@ -69,6 +69,17 @@ enum Theme {
     static var bullActive: Color { Color(nsColor: Palette.dynamic(bullActiveHex.light, bullActiveHex.dark)) }
     static var bullPending: Color { Color(nsColor: Palette.dynamic(bullPendingHex.light, bullPendingHex.dark)) }
 
+    /// The chrome surface: the bands around a tab's content (the tab strip, a tab's header, the table's filter bar,
+    /// the Row panel's header, the bottom bar) on one grey a step apart from the content (the grid, the fields, the
+    /// editors), which keeps the window's white (dark: its near black), with the hairline the bands already have where
+    /// they meet it. Solid, not a material: a material inside the window has only white content under it, so it would
+    /// show nothing through, and it goes flat grey in a background window and with Reduce transparency; one colour is
+    /// the same in all of them. Light: a cool grey 1.09:1 from white that keeps the push buttons' fill apart from it;
+    /// dark: a step lighter than the content (checked by `SelfTestChromeSurface`). Applied with `chromeSurface()`.
+    static let chromeSurfaceHex: (light: UInt32, dark: UInt32) = (0xF5F5F7, 0x262628)
+    static var nsChromeSurface: NSColor { Palette.dynamic(chromeSurfaceHex.light, chromeSurfaceHex.dark) }
+    static var chromeSurface: Color { Color(nsColor: nsChromeSurface) }
+
     /// Database text in tables and fields (Settings › Appearance › Tables and fields), at its size.
     static var tableMono: Font { CodeFont.ui(.table) }
     static var nsTableMono: NSFont { CodeFont.ns(.table) }

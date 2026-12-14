@@ -7,12 +7,15 @@ import AppKit
 /// empty string staged, and a field's value menu drawn open), table-export (the sheet over a filtered table),
 /// table-import (an invented CSV mapped onto customers, upsert by id, dry run done), and table-keys: the filter bar's
 /// shortcuts sent as key events through the application (as typing does), with `filter-keys: <name> ok|FAILED` lines,
-/// then ⌘F in the SQL editor, which must open its find bar and leave the table's filter bar alone.
+/// then ⌘F in the SQL editor, which must open its find bar and leave the table's filter bar alone. surface-filters (two
+/// filter rows, one unticked, the first applied and focused, the Row panel open on a row) and surface-plain (the same
+/// table without the filter bar): the chrome surface around the grid.
 extension ScreenshotRunner {
-    static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys"]
+    static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
+                                          "surface-filters", "surface-plain"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
-        let name = ["table-filters", "table-export", "table-keys"].contains(view) ? "orders" : "customers"
+        let name = ["table-filters", "table-export", "table-keys", "surface-filters", "surface-plain"].contains(view) ? "orders" : "customers"
         // After the tab the demo window opens by itself (orders), or that one would end up in front.
         after({ ws.activeTab != nil }) {
             guard let t = ws.items.first(where: { $0.name == name }) else { return }
@@ -24,6 +27,7 @@ extension ScreenshotRunner {
                 case "table-values": values(m)
                 case "table-export": export(m)
                 case "table-keys": keys(m, ws)
+                case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
                 default: importCSV(m)
                 }
             }
@@ -37,6 +41,21 @@ extension ScreenshotRunner {
         r.value = value
         r.enabled = enabled
         return r
+    }
+
+    private static func surface(_ m: TableTabModel, filters: Bool) {
+        if filters {
+            m.filters = [rule("status", .equal, "paid"), rule("total", .greater, "50", enabled: false)]
+            m.showFilters = true
+            m.applyAll()
+            m.focus(m.filters[0].id)
+        } else {
+            m.showFilters = false
+        }
+        after({ !m.loading }) {
+            m.selection = IndexSet(integer: 0)
+            m.showDetail = true
+        }
     }
 
     private static func filters(_ m: TableTabModel) {

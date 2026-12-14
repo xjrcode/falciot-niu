@@ -188,6 +188,28 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   disabled text under 3:1 and at least 4 apart from enabled, and the disabled fill apart from the enabled one, in
   both appearances. The `buttons` screenshot view shows every kind normal, under the pointer, pressed and disabled
   (`forcedButtonLook`, set only there). Alerts and confirmation dialogs are the system's own and keep its buttons.
+  The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the
+  bands around a tab's content stand on one grey a step apart from the content, which keeps the window's own white
+  (dark: its near black): the tab strip (and, with vertical tabs, the band above them; the column of tabs keeps the
+  content's background), every tab's header (`TabHeader`) and bottom bar (`BottomBar`), the table's filter bar
+  (its rows and the AND/OR and Apply All row) and the Row panel's header block (its title, the search and the field
+  order). The grid, the Row panel's fields, the editors and every other pane keep the content background, and each
+  band meets the content at the hairline `Divider` it already had. Solid, not a material: a material inside the window
+  would only have the white content under it, and it goes flat in a background window and with Reduce transparency;
+  one colour is the same in all of them. Shared, not per tab kind: the header and bottom bar of the query, Mongo,
+  Redis, Bull, roles, routines, schema objects and slots tabs take it through the shared views; the Mongo query
+  fields, the Redis key pattern row and the query editor itself are their own views and keep the content background.
+  On the surface a disabled push button and a filter pop-up of an unticked row take `#FFFFFF` / `#1C1C1E`
+  (`disabledFillOnChrome`; the plain disabled fill is too close to the surface to show), and the focused filter row's
+  band is the primary colour at 6% (5% before). The Row panel's search field is drawn on the content's text background
+  with a hairline edge. `SelfTestChromeSurface` checks, light and dark: the surface at least 1.08:1 from the content
+  and the text fields; text and the buttons' and filter pop-ups' text at least 4.5:1 on their fills, the fill and the
+  fill under the pointer at least 1.1:1 from the surface; bare glyphs at least 3:1; the disabled fill apart from the
+  surface and from the enabled fill (at least 1.05:1 each); the segmented track and the focused row's band apart from
+  it; the secondary captions keep 90% of the contrast they have on the content (both are the system's grey, under
+  4.5:1 in light mode on white as well: 3.88 on the surface, 3.95 on white; dark 5.57 and 5.98); and, drawn off screen
+  on an invented SQLite table, the header, the bottom bar, the filter bar and the Row panel's header painted with the
+  surface and the Row panel's fields not.
   Every segmented choice
   (`SegmentedPicker`: a white segment with primary text on a light grey track in light mode, `#636366` with white-ish
   primary text in dark; an unselected segment `#DCDCDF` / `#3A3A3D` under the pointer, `#CFCFD3` / `#46464A` pressed; the same in a key or background window; segments are buttons, the arrow keys move the choice,

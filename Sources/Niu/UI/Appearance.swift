@@ -90,6 +90,18 @@ extension EnvironmentValues {
     @Entry var forcedButtonLook: ButtonLook? = nil
     /// Set by `iconControl`: the button shows only a glyph, which the push-button style draws bare.
     @Entry var iconOnlyButton: Bool = false
+    /// Set by `chromeSurface()`: the view is on the chrome surface, where a disabled push button takes
+    /// `SecondaryButtonStyle.disabledFillOnChrome` (the plain disabled fill is too close to the surface to show).
+    @Entry var onChromeSurface: Bool = false
+}
+
+extension View {
+    /// The chrome surface (`Theme.chromeSurface`) behind the view, full width; the hairline where it meets the content
+    /// is the `Divider` each band already has. It stays within the view: a colour reaches into the safe areas by
+    /// default, and a tab's header would then paint over the tab strip above it.
+    func chromeSurface() -> some View {
+        background(Theme.chromeSurface, ignoresSafeAreaEdges: []).environment(\.onChromeSurface, true)
+    }
 }
 
 /// The primary button, drawn by the app: the area's default action, the one coloured button (`Palette.action`) with
@@ -113,6 +125,9 @@ struct SecondaryButtonStyle: ButtonStyle {
     static let text = Palette.dynamic(0x1D1D1F, 0xF2F2F4)
     static let destructiveText = Palette.dynamic(0xA3221B, 0xFF9A91)
     static let disabledFill = Palette.dynamic(0xF3F3F5, 0x2A2A2C)
+    /// On the chrome surface: the content's own white (dark: a step darker than the surface), apart from the surface and
+    /// from the enabled fill.
+    static let disabledFillOnChrome = Palette.dynamic(0xFFFFFF, 0x1C1C1E)
     static let disabledText = Palette.dynamic(0xA1A1A6, 0x6E6E73)
     /// Icon-only: the glyph, its band under the pointer and pressed, and the disabled glyph (no band).
     static let glyph = Palette.dynamic(0x55555A, 0xB8B8BE)
@@ -132,6 +147,7 @@ private struct PushButtonBody: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.iconOnlyButton) private var iconOnly
     @Environment(\.forcedButtonLook) private var forced
+    @Environment(\.onChromeSurface) private var onChrome
     @State private var hovering = false
 
     var body: some View {
@@ -142,7 +158,7 @@ private struct PushButtonBody: View {
         let hover = enabled && (hovering || forced == .hover)
         let fill: NSColor, text: NSColor
         if !enabled {
-            fill = icon ? .clear : S.disabledFill
+            fill = icon ? .clear : onChrome ? S.disabledFillOnChrome : S.disabledFill
             text = icon ? S.glyphDisabled : S.disabledText
         } else if primary {
             fill = pressed ? Palette.actionPressed : hover ? Palette.actionHover : Palette.action
@@ -318,6 +334,7 @@ struct TabHeader<Trailing: View>: View {
             HStack(spacing: 10) { trailing() }.layoutPriority(1)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
+        .chromeSurface()
     }
 }
 
@@ -330,6 +347,7 @@ struct BottomBar<Content: View>: View {
             .controlSize(.small)
             .padding(.horizontal, 12).padding(.vertical, 7)
             .frame(maxWidth: .infinity)
+            .chromeSurface()
     }
 }
 

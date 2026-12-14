@@ -27,6 +27,8 @@ struct TableFilterBar: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .chromeSurface()
         .background { shortcuts }
         .onChange(of: focused) { _, id in if let id { model.focusedFilter = id } }
         .onChange(of: model.focusRequest?.token, initial: true) { _, _ in
@@ -93,9 +95,13 @@ struct TableFilterBar: View {
             Button { model.addFilter(after: r.id) } label: { Image(systemName: "plus.circle") }
                 .buttonStyle(.borderless).iconControl(L("Add a filter row below"), help: L("Add a filter row below (⌘I)"))
         }
-        .background(model.focusedFilter == r.id && model.filters.count > 1 ? Color.primary.opacity(0.05) : Color.clear,
+        .background(model.focusedFilter == r.id && model.filters.count > 1 ? Self.focusedRow : Color.clear,
                     in: RoundedRectangle(cornerRadius: 5))
     }
+
+    /// The focused row's band, over the chrome surface: at least 1.1:1 from it, light and dark (`SelfTestChromeSurface`).
+    static let focusedRowOpacity = 0.06
+    static var focusedRow: Color { Color.primary.opacity(focusedRowOpacity) }
 
     private func prompt(_ r: FilterRule) -> String {
         if r.target == .raw { return "price > 10 AND status = 'paid'" }
@@ -229,9 +235,10 @@ struct SQLPopover: View {
 }
 
 /// A pop-up of a filter row (its column, its operator): a menu drawn as the app's push buttons are (variant A: their
-/// fill and text, at least 4.5:1, the fill apart from the bar's background in light and dark), the title cut at the
-/// end, the pop-up chevron at the right, as wide as given. A row left out of Apply All (its checkbox off) draws its
-/// pop-ups with the disabled buttons' colours; they still open (the row can be changed and applied alone).
+/// fill and text, at least 4.5:1, the fill apart from the bar's background, the chrome surface, in light and dark),
+/// the title cut at the end, the pop-up chevron at the right, as wide as given. A row left out of Apply All (its
+/// checkbox off) draws its pop-ups with the disabled buttons' colours (on the surface, `disabledFillOnChrome`); they
+/// still open (the row can be changed and applied alone).
 struct FilterPopup<Choices: View>: View {
     let title: String
     let included: Bool
@@ -344,11 +351,12 @@ struct ColumnChoiceList: View {
 private struct FilterPopupStyle: ButtonStyle {
     let title: String
     let included: Bool
+    @Environment(\.onChromeSurface) private var onChrome
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         typealias S = SecondaryButtonStyle
-        let fill: NSColor = !included ? S.disabledFill : configuration.isPressed ? S.pressedFill : hovering ? S.hoverFill : S.fill
+        let fill: NSColor = !included ? (onChrome ? S.disabledFillOnChrome : S.disabledFill) : configuration.isPressed ? S.pressedFill : hovering ? S.hoverFill : S.fill
         let text: NSColor = included ? S.text : S.disabledText
         return HStack(spacing: 4) {
             Text(verbatim: title).lineLimit(1).truncationMode(.tail)
