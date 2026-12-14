@@ -373,7 +373,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Connection editor
 
-- A sheet: kind (nine buttons), then cards. Connection: name, group (free text with the groups in use as
+- A sheet: kind (nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
+  secondary text under "Redis", `DBKind.alsoCovers`, since the kind connects to both: nothing else is named or stored
+  for it; every tile is 64 pt tall with its badge and name at the same place from the top), then cards. Connection: name, group (free text with the groups in use as
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
   user, password ("Asked when connecting if empty"), database, "Use TLS" and, with TLS on, "Don't check the
   certificate (insecure)" (off by default; see TLS certificates). Kind-specific cards for SQLite (file), CSV (path,
@@ -568,10 +570,11 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   system took it back within 1–2 s in two of three tries), so otherwise they are reported as not judged.
   Group objects by type (on by default; also View › Group Objects by Type, ticked when on), `sidebarGroupObjects` in
   settings.json: on, a database's objects are in folders (Tables, Views, Functions, Collections, Queues…); off, its
-  tables, views, materialized views, system objects and functions (MongoDB: collections and system collections;
-  Redis: queues) are one list in alphabetical order (`localizedStandardCompare`), each with its own icon and colour,
+  tables, views, materialized views, system objects and functions (MongoDB: collections and system collections)
+  are one list in alphabetical order (`localizedStandardCompare`), each with its own icon and colour,
   and the connection's row (a database's own row when several are open) shows how many there are. Sequences, Enum
-  Types, Roles, Replication Slots, Saved Queries and Keys stay rows of their own. Applied at once, at every density;
+  Types, Roles, Replication Slots, Saved Queries and Keys stay rows of their own, and a Redis database's queues stay
+  under their Bull row (see Bull and BullMQ queues). Applied at once, at every density;
   the selection, what is open and the search are kept (checked by the `sidebar-objects` screenshot view).
   MongoDB: Document view (Tree, JSON, Table; default Tree), how a collection tab shows its documents when it opens
   (`mongo.defaultView` in settings.json; an unknown value reads as Tree). Choosing a view in a tab still holds for
@@ -1806,6 +1809,14 @@ structure, the sidebar and the completion catalog.
 - Values: strings (with Format JSON), hashes, lists, sets, sorted sets and streams (last 200 entries); TTL can be set
   or removed (Persist).
 - Console tab: one command per line.
+- Valkey: the Redis kind connects to Valkey too (the kind picker says so). What the app sends is RESP2 only (no
+  HELLO): AUTH (password, or user and password), SELECT, PING for the keep-alive, CONFIG GET databases and INFO
+  keyspace (both optional: a refusal falls back to 16 databases), SCAN with MATCH, COUNT and TYPE, TYPE, PTTL, the
+  value commands (GET, HSCAN, LRANGE, SSCAN, ZRANGE … WITHSCORES, XREVRANGE), MEMORY USAGE and OBJECT for Info, and
+  EVAL for the queues' Lua scripts (`redis.call`, `cjson`, `bit`, LPOS with a fallback). None of these is known to
+  differ on Valkey 7.2 or 8 (Valkey began as a copy of Redis 7.2.4). JSON keys need a JSON module on either, and are
+  recognised by the type name `ReJSON-RL`: whether Valkey's own JSON module reports that name was not checked. Not
+  tried against a Valkey server.
 
 ## Bull and BullMQ queues
 
@@ -1818,8 +1829,46 @@ structure, the sidebar and the completion catalog.
   never on the main thread. BullMQ when `meta` has a version or one of `events`, `marker`, `prioritized`,
   `waiting-children` exists.
 - In the sidebar, under the database's Keys and Console: "Loading…" while the queues are being found, the error with
-  Retry when that failed (it used to leave the Queues folder out without a word), nothing when there are none.
+  Retry when that failed (it used to leave the queues out without a word), nothing when there are none. The queues
+  are under one row, grouped by type or not: "Bull", or "BullMQ" when every queue found is BullMQ
+  (`QueueBoard.title`), with the stack symbol (`SidebarSymbol.queues`, `rectangle.stack`, in the tools' neutral grey;
+  its ink is the median's, so the icon slot is unchanged), its chevron and the count; the queues under it as before
+  (pink tray, paused circle, waiting / active / failed counts). Its open state is kept under the key the Queues
+  folder had (`f:<connection>:[<database>:]queues`), as every folder's; a search opens it and shows the queues whose
+  name matches. Its menu: Open, Reload Queues. Choosing it opens the board.
+- The board (`QueueBoardView`, one tab per database, titled as the row): a card per queue in a grid of as many
+  columns as fit, each 300–330 pt wide. A card: the queue's name on one line (cut in the middle, whole in the
+  tooltip) and "Paused" when it is; a 5 pt bar of its jobs, green for every job not failed and red for the failed
+  ones, in proportion, a 1 pt gap between them and at least 3 pt a part (`QueueBoard.bar`), the grey track alone when
+  it has none; under it "● FAILED n" in red when it has failed jobs and "n Jobs" at the right, counts in the app's
+  language with thousands separated. A click opens the queue, as its row does; its menu: Open, Reload Queues.
+  Above the grid, filters: All, then Active, Waiting, Waiting children, Prioritized, Completed, Failed, Delayed,
+  Paused (only the states the driver counts for one of the queues: a board of Bull queues only has no Waiting
+  children or Prioritized), each with the queue view's state colour and, when not zero, the jobs in it across the
+  queues; one lists the queues with jobs in that state. Not offered: stalled jobs (a worker's bookkeeping set, not a
+  state a job is listed in) and repeatable jobs (schedules, not jobs).
+  Colours: the green and red are the completed and failed states' in the shades the system gives them with
+  Increase Contrast (`#248A3D` / `#30D158`, `#D70015` / `#FF6961`) on a card `#F7F7F8` / `#262628` with a track
+  `#E3E3E6` / `#3E3E42`: each part at least 3:1 on the card and the track, the red text at least 4.5:1 on the card
+  (the self-test computes it).
+  Counts: `BullService.counts` (one LLEN or ZCARD per state, pipelined), one read per queue on the database's session
+  queue, never on the main thread: when the board appears, with Reload (⌘R) and its Refresh button, and every 3 s
+  while its Auto refresh is on (as a queue's tab: off by default, a tick skipped while a read is still running,
+  stopped when the tab leaves). Each card changes when its own read comes back; a queue whose read fails shows "–"
+  with the error in its tooltip, one that takes long keeps its last counts meanwhile (reads on one connection still
+  run one after the other: a very slow one delays the ones queued after it).
+  Checked offline by the `SelfTestQueueBoard` self-test (the parent's name, filters, cards, totals, bar, colours,
+  column widths, reads that fail or take long, the real sidebar's rows) and the `queue-board` and `bull-jobs`
+  screenshot views (twenty invented queues, `QueueBoardDemo`, no server).
 - Jobs per page: 50, by state (waiting, active, delayed, prioritized, waiting children, completed, failed, paused).
+  The job table (every state's): ID, Name, Created and Attempts as wide as their content and no wider
+  (`BullJobColumns`, measured on their fonts and the titles of the app's language: ID a 7-digit id, Name a typical
+  job name of about 24 characters, cut in the middle beyond with the whole name in its tooltip, Created a whole
+  timestamp, Attempts its title), so every point of a wider window goes to the last column (Reason, Runs at or
+  Progress; a failure's whole text in its tooltip): SwiftUI's table spreads its room over the columns that can still
+  grow, and only that one can. A drag still narrows a column, and narrowing the window shrinks every column down to
+  its minimum, as before; widths are kept while the tab's table lives, as before (the job table never used
+  `ColumnWidths`, which the data grids have).
 - Actions: retry, retry all failed, promote, remove, clean (all, or older than 1 hour), pause, resume, add job, edit
   job data. Each runs as one Lua script, so it is atomic.
 - Auto refresh every 3 s when switched on; a tick is skipped while the previous refresh is still running. Closing the

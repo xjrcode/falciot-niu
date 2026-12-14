@@ -72,6 +72,7 @@ struct SidebarIconScene: View {
         (2, false, "Replication Slots", .symbol(.slots, .icon)),
         (2, false, "Shell", .symbol(.code, .icon)),
         (2, false, "Console", .symbol(.terminal, .icon)),
+        (2, false, "Bull", .symbol(.queues, .icon)),
         (2, false, "Could not connect", .symbol(.warning, .warning)),
         (2, false, "public", .schema),
         (2, false, "Loading…", .spinner),

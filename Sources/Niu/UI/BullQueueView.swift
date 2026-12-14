@@ -18,14 +18,15 @@ final class BullQueueModel {
     var autoRefresh = false
     @ObservationIgnored private var timer: Timer?
 
-    init(session: DBSession, driver: RedisDriver, queue: BullQueueInfo) {
+    /// `load` false: nothing is read until asked (the screenshot scenes fill `jobs` themselves).
+    init(session: DBSession, driver: RedisDriver, queue: BullQueueInfo, load: Bool = true) {
         self.session = session
         self.service = BullService(redis: driver)
         self.queue = queue
         // Open on the most interesting state that has jobs.
         let order: [BullState] = [.failed, .active, .waiting, .delayed, .prioritized, .paused, .completed]
         state = order.first { (queue.counts[$0] ?? 0) > 0 } ?? .waiting
-        refresh()
+        if load { refresh() }
     }
 
     var states: [BullState] { BullState.states(for: queue.flavor) }
@@ -227,22 +228,28 @@ struct BullQueueView: View {
     }
 
     private var jobList: some View {
-        VStack(spacing: 0) {
+        let w = BullJobColumns.current
+        return VStack(spacing: 0) {
             Table(model.jobs, selection: Binding(get: { model.selectedIDs }, set: { ids in
                 model.selectedIDs = ids
                 if ids.count == 1 { model.loadDetail(ids.first) }
             })) {
-                TableColumn(L("ID")) { j in Text(verbatim: j.id).font(.system(size: 11, design: .monospaced)) }.width(min: 40, ideal: 60)
-                TableColumn(L("Name")) { j in Text(verbatim: j.name).font(.system(size: 12)) }.width(min: 60, ideal: 130)
-                TableColumn(L("Created")) { j in Text(verbatim: formatMillis(j.timestamp)).font(.system(size: 11)).foregroundStyle(.secondary) }.width(min: 90, ideal: 135)
-                TableColumn(L("Attempts")) { j in Text(verbatim: "\(j.attemptsMade)").font(.system(size: 11)) }.width(min: 40, ideal: 60)
+                TableColumn(L("ID")) { j in Text(verbatim: j.id).font(BullJobColumns.idFont).help(j.id) }
+                    .width(min: w.id.min, ideal: w.id.ideal, max: w.id.max)
+                TableColumn(L("Name")) { j in Text(verbatim: j.name).font(BullJobColumns.nameFont).lineLimit(1).truncationMode(.middle).help(j.name) }
+                    .width(min: w.name.min, ideal: w.name.ideal, max: w.name.max)
+                TableColumn(L("Created")) { j in Text(verbatim: formatMillis(j.timestamp)).font(BullJobColumns.smallFont).foregroundStyle(.secondary) }
+                    .width(min: w.created.min, ideal: w.created.ideal, max: w.created.max)
+                TableColumn(L("Attempts")) { j in Text(verbatim: "\(j.attemptsMade)").font(BullJobColumns.smallFont) }
+                    .width(min: w.attempts.min, ideal: w.attempts.ideal, max: w.attempts.max)
                 TableColumn(model.state == .failed ? L("Reason") : (model.state == .delayed ? L("Runs at") : L("Progress"))) { j in
                     Group {
-                        if model.state == .failed { Text(verbatim: j.failedReason ?? "").foregroundStyle(.red) }
+                        if model.state == .failed { Text(verbatim: j.failedReason ?? "").foregroundStyle(.red).help(j.failedReason ?? "") }
                         else if model.state == .delayed { Text(verbatim: formatMillis(j.timestamp + j.delay)) }
                         else { Text(verbatim: j.progress) }
-                    }.font(.system(size: 11)).lineLimit(1)
+                    }.font(BullJobColumns.smallFont).lineLimit(1)
                 }
+                .width(min: w.restMin, ideal: w.restMin * 2)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 Button("Retry") { model.selectedIDs = ids; model.retry() }.disabled(!(model.state == .failed || model.state == .completed))
@@ -403,5 +410,62 @@ struct AddJobSheet: View {
         }
         .padding(18)
         .frame(width: 460)
+    }
+}
+
+/// The job table's first four columns, just as wide as what they show (in the app's language): ID for a 7-digit id
+/// and its title, Name for a typical job name (about 24 characters; a longer one is cut in the middle, whole in its
+/// tooltip), Created for a whole timestamp, Attempts for its title. Each one's widest is its ideal, so however wide
+/// the window, every point past them goes to the last column (Reason, Runs at or Progress: SwiftUI's table spreads
+/// the room it has over the columns that can still grow, and only that one can). A drag still makes one narrower, as
+/// before; narrowing the window shrinks them all down to their minimums, as before.
+struct BullJobColumns: Equatable {
+    struct Width: Equatable {
+        let min: CGFloat
+        let ideal: CGFloat
+        let max: CGFloat
+    }
+    let id: Width
+    let name: Width
+    let created: Width
+    let attempts: Width
+    /// The last column's minimum (it has no maximum).
+    let restMin: CGFloat
+
+    static let idFont = Font.system(size: 11, design: .monospaced)
+    static let nameFont = Font.system(size: 12)
+    static let smallFont = Font.system(size: 11)
+    /// What the widths are measured on: the cells' fonts, the header's (measured: the table's header cells are
+    /// 11 pt system), the room a header's title needs around it, a typical job name and the timestamp's longest form.
+    static let headerPadding: CGFloat = 12
+    static let typicalName = "send-welcome-email-retry"
+    static let widestTimestamp = "2026-12-28 23:58:58"
+
+    /// The widths for the column titles of the app's language (made once per language).
+    @MainActor static var current: BullJobColumns {
+        let titles = [L("ID"), L("Name"), L("Created"), L("Attempts")]
+        if let c = cache, c.titles == titles { return c.columns }
+        let columns = make(titles: titles)
+        cache = (titles, columns)
+        return columns
+    }
+    @MainActor private static var cache: (titles: [String], columns: BullJobColumns)?
+
+    /// Pure but for the fonts' metrics: tested.
+    static func make(titles: [String]) -> BullJobColumns {
+        func text(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) + 2 }
+        let header = NSFont.systemFont(ofSize: 11)
+        func title(_ i: Int) -> CGFloat { i < titles.count ? text(titles[i], header) + headerPadding : 0 }
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let small = NSFont.systemFont(ofSize: 11)
+        let id = max(title(0), text("8888888", mono))
+        let name = max(title(1), text(typicalName, NSFont.systemFont(ofSize: 12)))
+        let created = max(title(2), text(widestTimestamp, small))
+        let attempts = max(title(3), text("888", small))
+        return BullJobColumns(id: Width(min: min(40, id), ideal: id, max: id),
+                              name: Width(min: min(60, name), ideal: name, max: name),
+                              created: Width(min: min(90, created), ideal: created, max: created),
+                              attempts: Width(min: min(40, attempts), ideal: attempts, max: attempts),
+                              restMin: 160)
     }
 }

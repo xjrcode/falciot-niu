@@ -125,6 +125,7 @@ struct WorkspaceView: View {
         case .redisKeys(let m): RedisKeysView(model: m)
         case .redisConsole(let m): RedisConsoleView(model: m)
         case .queue(let m): BullQueueView(model: m)
+        case .queueBoard(let m): QueueBoardView(model: m)
         case .routine(let m): RoutineTabView(model: m)
         case .roles(let m): RolesTabView(model: m)
         case .slots(let m): SlotsTabView(model: m)

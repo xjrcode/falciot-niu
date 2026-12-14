@@ -367,7 +367,6 @@
 "System" = "Sistema";
 "Shell" = "Shell";
 "No collections" = "No hay colecciones";
-"Queues" = "Colas";
 "Disconnect" = "Desconectar";
 "Reconnect" = "Volver a conectar";
 "Duplicate" = "Duplicar";
@@ -2093,3 +2092,12 @@
 "Looks for it again, also where your login shell finds commands." = "Lo vuelve a buscar, también donde tu shell de inicio de sesión encuentra las órdenes.";
 "Not found in the usual folders for command-line tools." = "No se encuentra en las carpetas habituales de las herramientas de línea de órdenes.";
 "Runs %@'s own command to see whether Niu is added." = "Ejecuta la propia orden de %@ para ver si Niu está añadido.";
+
+/* Queue board: the queues of a Redis database under one sidebar row, and their cards (QueueBoardView.swift) */
+"1 Job" = "1 trabajo";
+"%@ Jobs" = "%@ trabajos";
+"%d queues" = "%d colas";
+"No queues" = "No hay colas";
+"No queue has jobs in this state" = "Ninguna cola tiene trabajos en este estado";
+"Could not read the counts of %@: %@" = "No se han podido leer los recuentos de %@: %@";
+"Every queue of the database on one board" = "Todas las colas de la base de datos en un tablero";

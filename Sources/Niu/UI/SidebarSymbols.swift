@@ -38,6 +38,8 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
     case terminal = "terminal"
     case warning = "exclamationmark.triangle"
     case schemas = "square.stack.3d.up"
+    /// The Bull parent of a Redis database's queues (it opens the board of every queue).
+    case queues = "rectangle.stack"
 
     struct Ink {
         let width: CGFloat
@@ -67,6 +69,7 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
         case .code: return Ink(width: 1.3675, height: 0.9225, trailing: 0.1275)
         case .warning: return Ink(width: 1.0225, height: 0.9275, trailing: 0.1025)
         case .schemas: return Ink(width: 0.9975, height: 1.08, trailing: 0.125)
+        case .queues: return Ink(width: 1.0225, height: 1.08, trailing: 0.125)
         }
     }
 

@@ -132,11 +132,19 @@ struct ConnectionEditor: View {
                     if !k.isFileBased && config.host.isEmpty { config.host = "127.0.0.1" }
                     testState = .idle
                 } label: {
+                    // Every tile's badge and name at the same place from the top; the Redis tile has room under its
+                    // name for "Valkey" (the same protocol: the kind covers both).
                     VStack(spacing: 4) {
                         KindBadge(kind: k, size: 28)
-                        Text(verbatim: k.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(selected ? .primary : .secondary)
+                        VStack(spacing: 0) {
+                            Text(verbatim: k.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(selected ? .primary : .secondary)
+                            if let also = k.alsoCovers {
+                                Text(verbatim: also).font(.system(size: 8.5)).lineLimit(1).foregroundStyle(selected ? .secondary : .tertiary)
+                            }
+                        }
                     }
-                    .padding(.horizontal, 3).frame(width: 62, height: 54)
+                    .padding(.top, 5)
+                    .padding(.horizontal, 3).frame(width: 62, height: 64, alignment: .top)
                     .background(selected ? Color.paletteSelection : .clear, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.paletteTint.opacity(0.7) : .clear, lineWidth: 1.5))
                     .contentShape(Rectangle())

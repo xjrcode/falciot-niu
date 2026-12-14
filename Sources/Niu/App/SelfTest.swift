@@ -342,6 +342,7 @@ enum SelfTest {
         SelfTestSidebarOutline.run(check)
         SelfTestTitleBar.run(check)
         SelfTestBullDiscovery.run(check)
+        SelfTestQueueBoard.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)
         SelfTestMongoStaging.run(check)
