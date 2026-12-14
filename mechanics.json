@@ -913,8 +913,8 @@
     {
       "name": "sidebar_chevron_gap",
       "group": "window",
-      "value": 5,
-      "unit": "pt, from the chevron slot to the icon slot, every density (the text gap less 1)"
+      "value": 7,
+      "unit": "pt, from the chevron slot to the icon slot, every density (the text gap plus 1, the first letter's margin)"
     },
     {
       "name": "sidebar_icon_slot_width",

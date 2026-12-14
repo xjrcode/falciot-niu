@@ -83,10 +83,11 @@ enum SidebarDensity: String, CaseIterable, Sendable {
     /// chevron first.
     var indentStep: CGFloat { plain ? 10 : 12.5 }
     var chevronSlot: CGFloat { 10 }
-    /// The chevron's size, and the space between the chevron slot and the row's icon slot: `iconGap` less 1, as an open
-    /// chevron's ink fills its slot and a closed one's leaves about 2 pt in it.
+    /// The chevron's size, and the space between the chevron slot and the row's icon slot: `iconGap` plus 1, the first letter's
+    /// own margin, so that an open chevron's ink (which fills its slot) is as far from a slot-wide icon as the text's
+    /// ink is (measured 7 pt each side); a closed chevron's ink is narrower and about 2.5 pt further.
     var chevronSize: CGFloat { plain ? 9 : 10 }
-    var chevronGap: CGFloat { iconGap - 1 }
+    var chevronGap: CGFloat { iconGap + 1 }
     /// Every row's icon (a badge, a symbol, a spinner) is centred in a slot this wide after the chevron slot, with as
     /// much space before the slot as after it: the slot starts `chevronGap` after the chevron slot and the row's text
     /// `iconGap` after the slot, so on one level every row's text starts on the same x. The slot is as wide as the

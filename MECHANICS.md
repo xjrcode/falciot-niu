@@ -514,11 +514,11 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     never reached the rows: they drew 13 pt; 13 pt fits 20 pt rows), 15 pt badges, tags 9 pt, section headers at
     least 22 pt (11 pt semibold header text). Its hierarchy is drawn by the app, not by the list: every row is a row
     of the list at the top level, indented 10 pt per level (section header level 0, connection 1, database or folder
-    2, object 3, …), with a 10 pt chevron slot (9 pt chevron) 5 pt before its icon's slot; rows start 14 pt from the
+    2, object 3, …), with a 10 pt chevron slot (9 pt chevron) 7 pt before its icon's slot; rows start 14 pt from the
     list's edges. A click on a section header (anywhere on it) or on any chevron folds or unfolds it through the model
     (`MainModel.toggle`), as VoiceOver's Expand / Collapse action does. Comfortable and Cosy draw their hierarchy the
     same way (see the outline above): 12.5 pt per level from the connection (the system outline's steps, measured on
-    its stills), a 10 pt chevron 5 pt before the icon's slot, a section header's dot where it was and its chevron at the
+    its stills), a 10 pt chevron 7 pt before the icon's slot, a section header's dot where it was and its chevron at the
     trailing end (shown on hover or while closed). A section header is now a row of the list, so it is as tall as the
     other rows (32 pt Comfortable, 24 pt Cosy; the system's section headers were 19 pt): a sidebar list draws no row
     shorter than its row size. Grey icons (folders, closed databases) are
@@ -531,9 +531,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     is drawn at one font size, 17 pt Comfortable, 15 pt Cosy, 13 pt Compact (`iconHeight`). The slot is as wide as the
     median of the table's ink widths at that size, to the nearest half point: 17.5 / 15.5 / 13.5 pt (the median is
     the warning triangle's, 1.0225 pt of ink per point of font size); the badge is that wide (and square). The text
-    starts 6 pt after the slot (`iconGap`) and the slot 5 pt after the 10 pt chevron slot (`chevronGap`, one less:
-    an open chevron's ink fills its slot, a closed one's leaves about 2 pt in it, so the space from the chevron's ink
-    is 5 or about 7 pt). On one level every row's text starts on the same x. A symbol narrower than the median has
+    starts 6 pt after the slot (`iconGap`) and the slot 7 pt after the 10 pt chevron slot (`chevronGap`, one more,
+    the first letter's own margin: measured on a folder's row, an open chevron's ink ends 7 pt before the folder and
+    the text's ink starts 7 pt after it; a closed chevron's ink is narrower, about 9.5 pt before). On one level every row's text starts on the same x. A symbol narrower than the median has
     more space on both sides, the same on each (`sum`, 9.5 pt wide at Comfortable, 4 pt more a side); one that
     would be wider is drawn smaller, exactly as wide as the slot (the table symbol 15 pt instead of 17 at Comfortable,
     `function` 13.5, Roles and the Shell's `</>` 13: none is wider than the median). Each symbol's ink is centred, not its
@@ -541,7 +541,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     100 pt rasterised at 4x: ink width, height and its margin on the right, per point). Before this rule each symbol
     was drawn at the size that made its ink one width, against the slot's trailing edge with the text 7 pt after
     it and the chevron 1.5 pt before (3 pt Compact): the chevron nearly touched the icon and the text was far from it.
-    A section header's dot is not an icon of the outline: its text is 6 pt after it (and in Compact the dot 5 pt after
+    A section header's dot is not an icon of the outline: its text is 6 pt after it (and in Compact the dot 7 pt after
     the chevron slot).
     The `SelfTestSidebarDensity` self-test draws, at each density in the sidebar list, rows with every kind of icon
     (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons are
