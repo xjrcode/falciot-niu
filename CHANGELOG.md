@@ -4,6 +4,9 @@ What changed in each version of Niu. The section of the version being built is p
 
 ## 0.3.1
 
+- **CSV files are saved.** Saving a CSV table's changes now writes them to its file, keeping its delimiter, encoding, line breaks and header. If the file changed on disk meanwhile, Niu asks before overwriting. "Save Back to CSV File" is gone: it is no longer needed.
+- Opening a CSV file (from Finder or with Open File…) opens its table straight away.
+- **Sections in the header.** Data / Structure / Info moved from the bottom bar to the tab's header.
 - **Open With.** Finder offers Niu to open SQLite files (.sqlite, .sqlite3, .db, .db3) and CSV and TSV files.
 - **Clearer zones.** The tab strip, a tab's header, the filter bar, the row panel's header and the bottom bar sit on a light grey band, apart from the grid and the fields, and the buttons and pop-ups on it are drawn as light keys.
 
