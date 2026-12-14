@@ -180,6 +180,13 @@ jobs:
 
           **Updates:** if you allow it (Settings › General), $APP_NAME looks here once a day for a new version.
           NOTES
+          # The changes of this version, from its section of CHANGELOG.md, go first; a version without a section
+          # publishes the notes above alone.
+          awk -v v="$V" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md > changes.md
+          if grep -q '[^[:space:]]' changes.md; then
+            { echo "## What's new"; cat changes.md; echo; echo "---"; echo; cat notes.md; } > notes.all.md
+            mv notes.all.md notes.md
+          fi
           FILES=("$BASE.dmg" "$BASE.dmg.sha256" "$BASE.zip" "$BASE.zip.sha256")
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null
