@@ -5,7 +5,8 @@ import SwiftUI
 /// A symbol's nominal size says little about the ink it draws: at one font size the widest symbol's ink is well over
 /// twice the narrowest's. Every symbol is drawn at the density's one size (`SidebarDensity.iconHeight`) and its ink is
 /// centred in the icon slot, which is as wide as the median of these ink widths (`medianInkWidth`,
-/// `SidebarDensity.iconWidth`): a narrower symbol has more space on both sides, a wider one less (`SidebarSymbolIcon`).
+/// `SidebarDensity.iconWidth`): a narrower symbol has more space on both sides, and one that would be wider is drawn
+/// smaller, exactly as wide as the slot (`fontSize`, `SidebarSymbolIcon`).
 ///
 /// `ink` is measured, not nominal: SwiftUI's `Image(systemName:)` at `.system(size: 100)` drawn by `ImageRenderer` at
 /// 4x, the box of its pixels at least half opaque, in points per point of font size: the ink's width and height, and
@@ -69,6 +70,10 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
         }
     }
 
+    /// The size the symbol is drawn at: the density's symbol size, or smaller for a symbol whose ink would be wider
+    /// than the icon slot (the median ink width): none is drawn wider than the slot.
+    func fontSize(_ d: SidebarDensity) -> CGFloat { min(d.iconHeight, d.iconWidth / ink.width) }
+
     /// The median of the symbols' ink widths, per point of font size: the icon slot's width (`SidebarDensity.iconWidth`).
     static let medianInkWidth: CGFloat = {
         let widths = allCases.map(\.ink.width).sorted()
@@ -78,8 +83,8 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
 }
 
 /// A sidebar row's symbol, at the density's one symbol size (`iconHeight`), its ink centred in the icon slot
-/// (`iconWidth`, the median ink width): a symbol narrower than the slot has the same space on both sides, a wider one
-/// reaches the same distance out of it on both sides.
+/// (`iconWidth`, the median ink width): a symbol narrower than the slot has the same space on both sides; one that
+/// would be wider is drawn smaller, as wide as the slot (`SidebarSymbol.fontSize`).
 struct SidebarSymbolIcon: View {
     @Environment(\.sidebarDensity) private var density
     let symbol: SidebarSymbol
@@ -87,7 +92,7 @@ struct SidebarSymbolIcon: View {
     init(_ symbol: SidebarSymbol) { self.symbol = symbol }
 
     var body: some View {
-        let size = density.iconHeight
+        let size = symbol.fontSize(density)
         let slot = density.iconWidth
         // The image's own margins are not even: set its ink's right edge where a centred ink ends.
         Image(systemName: symbol.rawValue)

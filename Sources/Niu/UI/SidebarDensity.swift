@@ -91,8 +91,8 @@ enum SidebarDensity: String, CaseIterable, Sendable {
     /// much space before the slot as after it: the slot starts `chevronGap` after the chevron slot and the row's text
     /// `iconGap` after the slot, so on one level every row's text starts on the same x. The slot is as wide as the
     /// median ink width of the sidebar's symbols (`SidebarSymbol.medianInkWidth`) at the one size they are all drawn
-    /// at (`iconHeight`), to the nearest half point: a narrower symbol has more space on both sides, a wider one
-    /// less, the same on each side (`SidebarSymbolIcon`). The owner's rule (2026-12-14).
+    /// at (`iconHeight`), to the nearest half point: a narrower symbol has more space on both sides, the same on each,
+    /// and one that would be wider is drawn smaller, as wide as the slot (`SidebarSymbol.fontSize`). The owner's rule (2026-12-14).
     var iconWidth: CGFloat { (SidebarSymbol.medianInkWidth * iconHeight * 2).rounded() / 2 }
     var iconHeight: CGFloat {
         switch self {

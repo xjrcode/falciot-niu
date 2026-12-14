@@ -926,7 +926,7 @@
       "name": "sidebar_icon_symbol_size",
       "group": "window",
       "value": {"comfortable": 17, "cosy": 15, "compact": 13},
-      "unit": "pt, the font size every sidebar symbol is drawn at"
+      "unit": "pt, the font size a sidebar symbol is drawn at; smaller for one whose ink would be wider than the slot, which is drawn as wide as the slot"
     },
     {
       "name": "sidebar_icon_text_gap",

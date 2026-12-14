@@ -534,8 +534,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     starts 6 pt after the slot (`iconGap`) and the slot 5 pt after the 10 pt chevron slot (`chevronGap`, one less:
     an open chevron's ink fills its slot, a closed one's leaves about 2 pt in it, so the space from the chevron's ink
     is 5 or about 7 pt). On one level every row's text starts on the same x. A symbol narrower than the median has
-    more space on both sides, the same on each (`sum`, 9.5 pt wide at Comfortable, 4 pt more a side); a wider one
-    less (the Shell's `</>` and Roles, 23 pt wide, about 3 pt less a side). Each symbol's ink is centred, not its
+    more space on both sides, the same on each (`sum`, 9.5 pt wide at Comfortable, 4 pt more a side); one that
+    would be wider is drawn smaller, exactly as wide as the slot (the table symbol 15 pt instead of 17 at Comfortable,
+    `function` 13.5, Roles and the Shell's `</>` 13: none is wider than the median). Each symbol's ink is centred, not its
     image: the image's own margins are not even, so the table holds each symbol's ink measured (SwiftUI's image at
     100 pt rasterised at 4x: ink width, height and its margin on the right, per point). Before this rule each symbol
     was drawn at the size that made its ink one width, against the slot's trailing edge with the text 7 pt after
@@ -546,7 +547,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     (badge, folder, cylinder, table, Roles, spinner), with and without a chevron, and checks that their icons are
     centred on one x and their texts start on one x, 6 pt after the slot; it checks that every object kind's symbol
     is in the table; and it rasterises every symbol of the table as a row draws it, at each density, and fails if
-    its ink is not the width the table gives (within 0.5 pt) or not centred in the slot (within 0.75 pt), or the
+    its ink is not the width the table gives at its size (within 0.5 pt), is wider than the slot or not centred in the slot (within 0.75 pt), or the
     badge not the slot's width. A symbol added to the sidebar needs a case in the table (the rows take
     a `SidebarSymbol`). The `sidebar-icons` screenshot view draws one row per icon (or, with
     `NIU_SIDEBAR_ICONS=tree`, a connection's tree) with invented names and no server, at the density of

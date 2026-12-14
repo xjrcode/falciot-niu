@@ -152,7 +152,7 @@ enum SelfTestSidebarDensity {
         for symbol in SidebarSymbol.allCases {
             let view = SidebarSymbolIcon(symbol).foregroundStyle(Color.black).padding(pad).environment(\.sidebarDensity, d)
             guard let (size, ink) = inkBox(view) else { bad.append("\(symbol.rawValue) not drawn"); continue }
-            let want = symbol.ink.width * d.iconHeight
+            let want = symbol.ink.width * symbol.fontSize(d)
             let right = ink.midX - size.width / 2
             let sizeOK = abs(ink.width - want) <= 0.5
             let fmt = { (v: CGFloat) in String(format: "%.2f", v) }
@@ -165,7 +165,7 @@ enum SelfTestSidebarDensity {
             bad.append("badge not drawn")
         }
         print("INFO sidebar symbols, \(d.rawValue) (ink w x h, its centre from the slot's): \(rows.joined(separator: "; "))")
-        check(bad.isEmpty, "sidebar symbols, \(d.rawValue): every symbol is drawn at \(d.iconHeight) pt, its ink the width the table gives within 0.5 pt, and centred in the \(d.iconWidth) pt slot within 0.75 pt, and the badge is \(d.iconWidth) pt (off: \(bad))")
+        check(bad.isEmpty, "sidebar symbols, \(d.rawValue): every symbol is drawn at \(d.iconHeight) pt, or smaller so that its ink is no wider than the slot, its ink the width the table gives within 0.5 pt, and centred in the \(d.iconWidth) pt slot within 0.75 pt, and the badge is \(d.iconWidth) pt (off: \(bad))")
     }
 
     /// The height most rows have, and how many rows fit in 1400 pt from the top.
