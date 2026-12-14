@@ -201,21 +201,21 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   fields, the Redis key pattern row and the query editor itself are their own views and keep the content background.
   On the surface the push buttons and the filter pop-ups are keys raised off it (the grey fill would sink into it):
   `#FFFFFF` / `#3A3A3D` with a hairline edge `#D2D2D7` / `#505054` and the faint shadow of a selected segment;
-  `#F2F2F5` / `#444448` under the pointer, `#E4E4E8` / `#303033` pressed (no shadow); disabled, and a filter pop-up of
+  unchanged under the pointer, `#E4E4E8` / `#303033` pressed (no shadow); disabled, and a filter pop-up of
   an unticked row, a slot of the surface's own colour inside the hairline with the disabled text, so an enabled key and
   a disabled one never look alike (`SecondaryButtonStyle.fill(onChrome:…)`, `pushFill`). The same buttons on the
   content, in sheets, popovers and Settings keep the grey fill. The blue primary button stays as it is (disabled, it
   takes the slot too). Icon-only buttons (the gear, − and +, the header's and the strip's glyphs) stay bare glyphs, and
   the segmented choices keep their look: a track a step darker than the surface with the selected segment white. The
-  focused filter row's band is the primary colour at 6% (5% before). The Row panel's search field is drawn on the
+  focused filter row has no band of its own: the field's focus ring marks it. The Row panel's search field is drawn on the
   content's text background with a hairline edge. `SelfTestChromeSurface` checks, light and dark: the surface at least
   1.08:1 from the content and the text fields; text at least 4.5:1; the keys' text (and destructive text) at least
-  4.5:1 at rest, under the pointer and pressed; the key at rest at least 1.08:1 from the surface (white on `#F5F5F7` is
+  4.5:1 at rest and pressed; the key at rest at least 1.08:1 from the surface (white on `#F5F5F7` is
   1.09:1, so the hairline carries the shape: at least 1.3:1 from the surface and 1.15:1 from the key's fill in every
-  state); rest, pointer and pressed apart (light 1.12, 1.27 and 1.14:1 between them; dark 1.17, 1.16 and 1.36); a
+  state); the key the same under the pointer and at least 1.1:1 darker pressed; a
   disabled key exactly the surface's colour, at least 1.08:1 from an enabled one, its text under 3:1 and at least 4
   below the enabled text's ratio; keys only on the surface, the grey fill elsewhere; bare glyphs at least 3:1; the
-  segmented track and the focused row's band apart from it; the secondary captions keep 90% of the contrast they have
+  segmented track apart from it; the secondary captions keep 90% of the contrast they have
   on the content (both are the system's grey, under 4.5:1 in light mode on white as well: 3.88 on the surface, 3.95 on
   white; dark 5.57 and 5.98); and, drawn off screen on an invented SQLite table, the header, the bottom bar, the filter
   bar and the Row panel's header painted with the surface and the Row panel's fields not, and a push button drawn as a

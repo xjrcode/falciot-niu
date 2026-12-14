@@ -95,13 +95,8 @@ struct TableFilterBar: View {
             Button { model.addFilter(after: r.id) } label: { Image(systemName: "plus.circle") }
                 .buttonStyle(.borderless).iconControl(L("Add a filter row below"), help: L("Add a filter row below (⌘I)"))
         }
-        .background(model.focusedFilter == r.id && model.filters.count > 1 ? Self.focusedRow : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 5))
     }
 
-    /// The focused row's band, over the chrome surface: at least 1.1:1 from it, light and dark (`SelfTestChromeSurface`).
-    static let focusedRowOpacity = 0.06
-    static var focusedRow: Color { Color.primary.opacity(focusedRowOpacity) }
 
     private func prompt(_ r: FilterRule) -> String {
         if r.target == .raw { return "price > 10 AND status = 'paid'" }

@@ -131,7 +131,6 @@ struct SecondaryButtonStyle: ButtonStyle {
     /// mode, lighter under the pointer and darker (still above the surface) pressed in dark mode. Disabled: the surface's
     /// own colour inside the hairline, with the disabled text, so it reads as a slot, not a key.
     static let keyFill = Palette.dynamic(0xFFFFFF, 0x3A3A3D)
-    static let keyHoverFill = Palette.dynamic(0xF2F2F5, 0x444448)
     static let keyPressedFill = Palette.dynamic(0xE4E4E8, 0x303033)
     static let keyEdge = Palette.dynamic(0xD2D2D7, 0x505054)
     static let disabledText = Palette.dynamic(0xA1A1A6, 0x6E6E73)
@@ -146,7 +145,8 @@ struct SecondaryButtonStyle: ButtonStyle {
     /// The fill of a push button or a filter pop-up that is not icon-only, on the chrome surface (a key) or elsewhere.
     static func fill(onChrome: Bool, enabled: Bool, pressed: Bool, hover: Bool) -> NSColor {
         if !enabled { return onChrome ? Theme.nsChromeSurface : disabledFill }
-        if onChrome { return pressed ? keyPressedFill : hover ? keyHoverFill : keyFill }
+        // A key does not change under the pointer: only a press darkens it.
+        if onChrome { return pressed ? keyPressedFill : keyFill }
         return pressed ? pressedFill : hover ? hoverFill : fill
     }
 }

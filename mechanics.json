@@ -723,8 +723,6 @@
       "value": {
         "light": "#FFFFFF",
         "dark": "#3A3A3D",
-        "hover_light": "#F2F2F5",
-        "hover_dark": "#444448",
         "pressed_light": "#E4E4E8",
         "pressed_dark": "#303033",
         "edge_light": "#D2D2D7",

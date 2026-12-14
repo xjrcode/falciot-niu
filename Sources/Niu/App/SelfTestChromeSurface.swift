@@ -5,7 +5,7 @@ import SwiftUI
 /// - as colours: the surface apart from the content (the grid and text fields' white, dark their near black); text,
 ///   the push buttons and filter pop-ups drawn as keys: their text at least 4.5:1 in every state, the fill a step apart
 ///   from the surface and the hairline edge clearly apart from both, rest, pointer and pressed apart, disabled a slot of
-///   the surface's colour with fainter text, keys only on the surface; the bare glyphs at least 3:1; the segmented track and the focused filter row's band apart from it; the secondary captions measured on it and on white;
+///   the surface's colour with fainter text, keys only on the surface; the bare glyphs at least 3:1; the segmented track apart from it; the secondary captions measured on it and on white;
 /// - as drawn: `TabHeader`, `BottomBar`, the table's filter bar and the Row panel's header block hosted off screen,
 ///   each painted with the surface (a pixel of its padding), the Row panel's fields below the header not, a push button
 ///   in the bottom bar drawn as a key and the same button on the content with the grey fill, and the views
@@ -53,10 +53,10 @@ enum SelfTestChromeSurface {
             check(ratio(text, surface) >= 4.5, "chrome surface \(label): text \(String(format: "%.1f", ratio(text, surface))):1")
             // Keys: push buttons and filter pop-ups on the surface. White on #F5F5F7 is only 1.09:1, so the hairline edge
             // carries the shape (at least 1.3:1 from the surface and from the key); the fill only has to be a step apart.
-            let key = rgb(S.keyFill, name), hover = rgb(S.keyHoverFill, name), pressed = rgb(S.keyPressedFill, name)
+            let key = rgb(S.keyFill, name), pressed = rgb(S.keyPressedFill, name)
             let edge = rgb(S.keyEdge, name), btext = rgb(S.text, name), red = rgb(S.destructiveText, name)
             func f(_ v: Double) -> String { String(format: "%.3f", v) }
-            for (what, c) in [("at rest", key), ("under the pointer", hover), ("pressed", pressed)] {
+            for (what, c) in [("at rest", key), ("pressed", pressed)] {
                 check(ratio(btext, c) >= 4.5 && ratio(red, c) >= 4.5,
                       "chrome surface \(label): key text \(what) \(String(format: "%.1f", ratio(btext, c))):1, destructive \(String(format: "%.1f", ratio(red, c))):1")
                 check(ratio(edge, c) >= 1.15, "chrome surface \(label): the key's hairline apart from its fill \(what) (\(f(ratio(edge, c))):1)")
@@ -65,8 +65,9 @@ enum SelfTestChromeSurface {
             // may come near the surface: the hairline keeps the key's shape and the state is told apart from rest.
             check(ratio(key, surface) >= 1.08, "chrome surface \(label): the key at rest apart from the surface (\(f(ratio(key, surface))):1, at least 1.08)")
             check(ratio(edge, surface) >= 1.3, "chrome surface \(label): the key's hairline apart from the surface (\(f(ratio(edge, surface))):1, at least 1.3)")
-            check(ratio(hover, key) >= 1.08 && ratio(pressed, key) >= 1.1 && ratio(pressed, hover) >= 1.1,
-                  "chrome surface \(label): rest, pointer and pressed apart (\(f(ratio(hover, key))), \(f(ratio(pressed, key))), \(f(ratio(pressed, hover))))")
+            check(ratio(pressed, key) >= 1.1
+                  && rgb(S.fill(onChrome: true, enabled: true, pressed: false, hover: true), name) == key,
+                  "chrome surface \(label): a key is the same under the pointer and darker pressed (\(f(ratio(pressed, key))))")
             check(rgb(S.fill(onChrome: true, enabled: true, pressed: false, hover: false), name) == key
                   && rgb(S.fill(onChrome: false, enabled: true, pressed: false, hover: false), name) == rgb(S.fill, name),
                   "chrome surface \(label): keys only on the surface, the grey fill elsewhere")
@@ -80,9 +81,6 @@ enum SelfTestChromeSurface {
             check(ratio(glyph, surface) >= 3, "chrome surface \(label): bare glyph \(String(format: "%.1f", ratio(glyph, surface))):1")
             let track = rgb(Palette.segmentTrack, name)
             check(ratio(track, surface) >= 1.05, "chrome surface \(label): segmented track apart from it (\(String(format: "%.3f", ratio(track, surface)))))")
-            // `Color.primary` is the label colour (its own alpha resolved over the surface), at the band's opacity.
-            let focused = blend(rgb(.labelColor, name, over: surface), surface, TableFilterBar.focusedRowOpacity)
-            check(ratio(focused, surface) >= 1.1, "chrome surface \(label): the focused filter row's band \(String(format: "%.3f", ratio(focused, surface))):1")
             let secondary = rgb(.secondaryLabelColor, name, over: surface), onWhite = rgb(.secondaryLabelColor, name, over: content[0])
             print("INFO chrome surface \(label): secondary captions \(String(format: "%.2f", ratio(secondary, surface))):1 on it, \(String(format: "%.2f", ratio(onWhite, content[0]))):1 on the content")
             check(ratio(secondary, surface) >= 0.9 * ratio(onWhite, content[0]), "chrome surface \(label): secondary captions keep at least 90% of their contrast on the content")
