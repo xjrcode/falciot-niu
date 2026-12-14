@@ -1569,7 +1569,6 @@
 "Rows that reference this one (⇧⌘J)" = "Filas que hacen referencia a esta (⇧⌘J)";
 "Show Referencing Rows" = "Mostrar las filas que hacen referencia";
 "Show Referencing Rows in %@" = "Mostrar las filas que hacen referencia en %@";
-"This column is in several foreign keys: choose where to go." = "Esta columna está en varias claves foráneas: elige adónde ir.";
 "Can't reach %@ through the SSH tunnel (%@)" = "No se puede llegar a %@ a través del túnel SSH (%@)";
 
 /* Several open databases; the document editor's close button */

@@ -10,7 +10,7 @@ import AppKit
 /// applied, the person's own row kept unticked), bulk-panel (three orders selected, status staged for all, the other
 /// fields "Multiple values" or common) and bulk-review (Review Changes: one UPDATE of one column for the three rows).
 extension ScreenshotRunner {
-    static let foreignKeyViews: Set<String> = ["fk-grid", "fk-menu", "fk-referenced", "fk-follow", "bulk-panel", "bulk-review"]
+    static let foreignKeyViews: Set<String> = ["fk-grid", "fk-menu", "fk-referenced", "fk-follow", "bulk-panel", "bulk-review", "fk-panel"]
 
     static let foreignKeyDemoSQL = """
         CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY, order_id INTEGER UNIQUE REFERENCES orders(id), number TEXT, issued_at TEXT);
@@ -37,6 +37,13 @@ extension ScreenshotRunner {
             case "fk-referenced": open(ws, "orders") { m in menu(m, row: 0, col: "id", .incoming) }
             case "fk-follow": follow(ws)
             case "bulk-panel", "bulk-review": bulk(ws, review: view == "bulk-review")
+            case "fk-panel": open(ws, "orders") { m in
+                // The Row panel's marks: id (referenced by invoices and refunds) live, customer_id (a key) drawn.
+                m.selection = IndexSet(integer: 0)
+                m.showDetail = true
+                var waited = 0
+                after({ waited += 1; return waited > 20 }) { RowPanelLive.lastMade?.activate(col(m, "id"), .typeText) }
+            }
             default: open(ws, "orders") { m in
                 m.selection = IndexSet(integer: 0)
                 m.showDetail = true

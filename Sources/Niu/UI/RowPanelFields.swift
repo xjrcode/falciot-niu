@@ -110,6 +110,8 @@ struct FieldSummary: View {
     var mixed = false
     let editable: Bool
     var links: [GridMenuItem] = []
+    /// The rows that reference this one through the column (the grid's "referenced by" mark).
+    var incoming: [GridMenuItem] = []
     var choices: [ValueChoice]? = nil
     var isBoolean = false
     var hasMenu = false
@@ -123,8 +125,10 @@ struct FieldSummary: View {
                 Text(verbatim: name).font(.callout.weight(.medium))
                 Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
                 Spacer()
-                linkMark
-                if editable && hasMenu { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
+                FieldLinkMarks(outgoing: links, incoming: incoming)
+                if editable && hasMenu {
+                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).frame(width: FieldEditor.menuWidth)
+                }
             }
             .frame(height: FieldEditor.headerHeight)
             valueArea
@@ -138,10 +142,12 @@ struct FieldSummary: View {
         .accessibilityAction { activate(firstActivation) }
         .accessibilityActions {
             if realLinks.count == 1 { Button(L("Go to Referenced Row")) { realLinks[0].action() } }
+            if realIncoming.count == 1 { Button(GridMark.incoming.label) { realIncoming[0].action() } }
         }
     }
 
-    private var realLinks: [GridMenuItem] { links.filter { !$0.isHeader && !$0.title.isEmpty } }
+    private var realLinks: [GridMenuItem] { FieldLinkMarks.real(links) }
+    private var realIncoming: [GridMenuItem] { FieldLinkMarks.real(incoming) }
 
     private var hasChoices: Bool { (choices.map { !$0.isEmpty } ?? false) && editable }
     private var showsBadge: Bool { !hasChoices && (isDefault || value == nil) && !mixed }
@@ -163,14 +169,6 @@ struct FieldSummary: View {
         guard let v = value else { return "NULL" }
         if isBoolean { return BoolColumn.display(v) ?? v }
         return v.isEmpty ? L("empty string") : v
-    }
-
-    @ViewBuilder private var linkMark: some View {
-        if !realLinks.isEmpty {
-            Image(systemName: GridCell.outSymbol).foregroundStyle(Color.paletteIcon)
-                .contentShape(Rectangle())
-                .onTapGesture { if realLinks.count == 1 { realLinks[0].action() } else { activate(.look) } }
-        }
     }
 
     @ViewBuilder private var valueArea: some View {
@@ -345,4 +343,82 @@ struct ScrollPositionTap: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func isAccessibilityElement() -> Bool { false }
     }
+}
+
+/// A Row panel field's link marks, the grid's own (`GridMark`): the teal "referenced by" mark when rows of other tables
+/// point at the value, then the grey foreign-key arrow when the value points at a row, just left of the field's value
+/// menu, the same in the field's summary and its editor. One place to go: a click goes there; several: the grid's menu
+/// (incoming ones under "Referenced by"). Tooltip and accessibility label as in the grid (the tooltip also names the
+/// place when there is one). The items are the grid's for that cell (`TableTabModel.linkItems`): none for NULL, and
+/// no "referenced by" on a new row.
+struct FieldLinkMarks: View {
+    let outgoing: [GridMenuItem]
+    let incoming: [GridMenuItem]
+
+    /// The items that go somewhere (no section title, no separator).
+    static func real(_ items: [GridMenuItem]) -> [GridMenuItem] { items.filter { !$0.isHeader && !$0.title.isEmpty } }
+
+    /// The marks shown, left to right.
+    static func shown(outgoing: [GridMenuItem], incoming: [GridMenuItem]) -> [GridMark] {
+        (real(incoming).isEmpty ? [] : [.incoming]) + (real(outgoing).isEmpty ? [] : [.out])
+    }
+
+    var body: some View {
+        mark(.incoming, incoming)
+        mark(.out, outgoing)
+    }
+
+    @ViewBuilder private func mark(_ m: GridMark, _ items: [GridMenuItem]) -> some View {
+        let go = Self.real(items)
+        if go.count == 1 {
+            Button { go[0].action() } label: { image(m) }
+                .buttonStyle(.borderless)
+                .background(FieldLinkMarkAnchor(mark: m))
+                .iconControl(m.label, help: m.label + "\n" + go[0].title)
+        } else if go.count > 1 {
+            // A button that pops the menu up (a SwiftUI Menu draws its label as a template: the teal would be lost).
+            Button { Self.popUp(items) } label: { image(m) }
+                .buttonStyle(.borderless)
+                .background(FieldLinkMarkAnchor(mark: m))
+                .iconControl(m.label)
+        }
+    }
+
+    /// The grid's link menu (section titles, separators, places) under the pointer.
+    private static func popUp(_ items: [GridMenuItem]) {
+        let menu = NSMenu()
+        for g in items {
+            if g.title.isEmpty { menu.addItem(.separator()); continue }
+            let i = NSMenuItem(title: g.title, action: g.isHeader ? nil : #selector(FieldLinkMenuTarget.run(_:)), keyEquivalent: "")
+            i.isEnabled = !g.isHeader
+            if !g.isHeader { i.target = FieldLinkMenuTarget.shared; i.representedObject = MenuAction(g.action) }
+            menu.addItem(i)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    private func image(_ m: GridMark) -> some View {
+        Image(systemName: m == .out ? GridCell.outSymbol : GridCell.inSymbol)
+            .foregroundStyle(m == .out ? Color.paletteIcon : Color(nsColor: GridMark.incoming.tint))
+    }
+}
+
+/// An empty AppKit view behind a field's link mark that says which mark it is: UI checks find the marks by it (SwiftUI
+/// buttons are not AppKit views). Draws nothing, takes no clicks, hidden from accessibility.
+final class FieldLinkMarkAnchorView: NSView {
+    var mark: GridMark = .out
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+}
+
+private struct FieldLinkMarkAnchor: NSViewRepresentable {
+    let mark: GridMark
+    func makeNSView(context: Context) -> FieldLinkMarkAnchorView { FieldLinkMarkAnchorView() }
+    func updateNSView(_ v: FieldLinkMarkAnchorView, context: Context) { v.mark = mark }
+}
+
+/// Runs a Row panel link menu's item (`FieldLinkMarks`).
+final class FieldLinkMenuTarget: NSObject {
+    @MainActor static let shared = FieldLinkMenuTarget()
+    @MainActor @objc func run(_ sender: NSMenuItem) { (sender.representedObject as? MenuAction)?.run() }
 }

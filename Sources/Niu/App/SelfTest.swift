@@ -33,6 +33,7 @@ enum SelfTest {
         // NIU_SELFTEST_ONLY=rowpanel: the Row panel's fields alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "rowpanel" {
             SelfTestRowPanel.run(root, check)
+            SelfTestRowPanelLinks.run(root, check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -40,6 +41,7 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "filtercolumns" {
             SelfTestFilterColumns.run(root, check)
             SelfTestGridColumns.run(root, check)
+            SelfTestTableFilterMemory.run(root, check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -379,6 +381,7 @@ enum SelfTest {
         SelfTestTable.run(root, check)
         SelfTestFilterColumns.run(root, check)
         SelfTestGridColumns.run(root, check)
+        SelfTestTableFilterMemory.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
@@ -389,6 +392,7 @@ enum SelfTest {
         SelfTestSealed.run(root, check)
         SelfTestLocalization.run(check)
         SelfTestRowPanel.run(root, check)
+        SelfTestRowPanelLinks.run(root, check)
         SelfTestTabMemory.run(root, check)
         SelfTestSecurity.run(root, check)
         SelfTestUpdates.run(check)

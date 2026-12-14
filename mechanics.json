@@ -1316,6 +1316,24 @@
       "unit": "tables"
     },
     {
+      "name": "table_filters_max_tables",
+      "group": "browsing",
+      "value": 400,
+      "unit": "tables"
+    },
+    {
+      "name": "table_filters_save_delay",
+      "group": "browsing",
+      "value": 500,
+      "unit": "ms"
+    },
+    {
+      "name": "row_panel_value_menu_width",
+      "group": "browsing",
+      "value": 22,
+      "unit": "pt"
+    },
+    {
       "name": "update_check_interval",
       "group": "updates",
       "value": 86400,

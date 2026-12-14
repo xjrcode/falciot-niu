@@ -65,13 +65,21 @@ final class TableTabModel: PendingSource {
     /// Bumped to put the focus in the row detail's search field (⌥⌘F).
     var detailSearchFocus = 0
 
-    // Filters: the rows of the bar (kept while the tab is open, never saved), how ticked rows combine, and what runs.
-    var filters: [FilterRule] = []
-    var combine = FilterCombine.and
-    var applied: AppliedFilter?
+    // Filters: the rows of the bar, how ticked rows combine, what runs and whether the bar is shown. Kept per table
+    // between launches (`TableFilterMemory`) at every change, once the remembered ones are back (see `restoreFilters`).
+    var filters: [FilterRule] = [] { didSet { filtersChanged() } }
+    var combine = FilterCombine.and { didSet { filtersChanged() } }
+    var applied: AppliedFilter? { didSet { filtersChanged() } }
     /// Why a row could not be applied, by row id (shown under the row).
     var filterErrors: [UUID: String] = [:]
-    var showFilters = false
+    var showFilters = false { didSet { filtersChanged() } }
+    /// The remembered filter has been read back (or there was none): from then on changes are kept.
+    @ObservationIgnored private var filterMemoryOn = false
+    /// A followed link set the filter and the person has not changed it since: what is remembered stays as it was
+    /// before the link (its rows are the link's, for this visit), until the person's next change of the filter.
+    @ObservationIgnored private(set) var linkHolds = false
+    /// While above zero, filter changes are the app's own (restoring, a link): not kept.
+    @ObservationIgnored private var quietFilters = 0
     /// The row whose value field has (or last had) the focus: ⌘B and ⇧⌘⌫ act on it.
     var focusedFilter: UUID?
     /// Asks the bar to focus a row's value field (a new value each time).
@@ -298,6 +306,8 @@ final class TableTabModel: PendingSource {
                     loadEnumLabels()
                     pagePhase = L("Reading the rows…")
                 }
+                // The remembered filter, now that the columns' types are known (and the database is set).
+                if !filterMemoryOn { restoreFilters() }
                 // A tab opened by following a link: its filter, now that the columns' types are known.
                 if let link = pendingLink {
                     pendingLink = nil
@@ -579,6 +589,47 @@ final class TableTabModel: PendingSource {
 
     // MARK: filters
 
+    /// The filter as kept for the table.
+    var filterState: TableFilterState {
+        TableFilterState(rules: filters, combine: combine, showBar: showFilters, running: applied?.rules,
+                         runningCombine: applied?.combine ?? .and)
+    }
+
+    private func filtersChanged() {
+        guard filterMemoryOn, quietFilters == 0 else { return }
+        linkHolds = false
+        TableFilterMemory.set(widthKey, filterState)
+    }
+
+    /// Runs `change` as the app's own change of the filter (not kept).
+    private func quietly(_ change: () -> Void) {
+        quietFilters += 1
+        change()
+        quietFilters -= 1
+    }
+
+    /// The first load, once the columns are read: the remembered rows, combination and bar, and the filter that was
+    /// running, so the first page is already filtered. A running filter that no longer reads (a column the table lost)
+    /// does not run: its error shows under its row, as Apply would show it, and the page is the whole table.
+    private func restoreFilters() {
+        filterMemoryOn = true
+        guard filters.isEmpty, let st = TableFilterMemory.state(widthKey) else { return }
+        quietly {
+            filters = st.rules
+            combine = st.combine
+            showFilters = st.showBar
+            guard let run = st.running else { return }
+            do {
+                applied = try FilterSQL.build(run, combine: st.runningCombine, columns: filterColumns, dialect: dialect)
+                    .map { AppliedFilter(rules: run, combine: st.runningCombine, sql: $0) }
+                offset = 0
+            } catch let e as FilterError {
+                filterErrors = [e.rule: e.message]
+                showFilters = true
+            } catch {}
+        }
+    }
+
     /// A choice in a row's Column list: the row's column becomes `target` (what the pop-up's menu did) and the list
     /// closes. Nothing else follows the column: the operator, the values and the focus stay as they are.
     func chooseTarget(_ target: FilterTarget, for id: UUID) {
@@ -698,18 +749,22 @@ final class TableTabModel: PendingSource {
         let m = ForeignKeyCatalog.merge(conds, into: filters, marks: linkMarks)
         let sql: String?
         do { sql = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
-            filters = m.filters; linkMarks = m.marks; showFilters = true
+            quietly { filters = m.filters; linkMarks = m.marks; showFilters = true }
+            linkHolds = true
             filterErrors = [e.rule: e.message]
             return
         } catch { self.error = error.localizedDescription; return }
         guarded { [weak self] in
             guard let self else { return }
-            filters = m.filters
-            linkMarks = m.marks
-            if m.applied.count > 1 { combine = .and }
-            filterErrors = [:]
-            showFilters = true
-            applied = sql.map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            quietly {
+                filters = m.filters
+                linkMarks = m.marks
+                if m.applied.count > 1 { combine = .and }
+                filterErrors = [:]
+                showFilters = true
+                applied = sql.map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            }
+            linkHolds = true
             reload(keepPage: false)
         }
     }
@@ -717,15 +772,18 @@ final class TableTabModel: PendingSource {
     /// A tab opened by a link, before its first page: the same, without asking (nothing is unsaved yet).
     private func installLink(_ conds: [LinkFilter.Condition]) {
         let m = ForeignKeyCatalog.merge(conds, into: filters, marks: linkMarks)
-        filters = m.filters
-        linkMarks = m.marks
-        if m.applied.count > 1 { combine = .and }
-        showFilters = true
-        offset = 0
-        do {
-            applied = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
-                .map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
-        } catch let e as FilterError { filterErrors = [e.rule: e.message] } catch { self.error = error.localizedDescription }
+        linkHolds = true
+        quietly {
+            filters = m.filters
+            linkMarks = m.marks
+            if m.applied.count > 1 { combine = .and }
+            showFilters = true
+            offset = 0
+            do {
+                applied = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
+                    .map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
+            } catch let e as FilterError { filterErrors = [e.rule: e.message] } catch { self.error = error.localizedDescription }
+        }
     }
 
     /// A cell of row `row`, by column name (the value shown: an unsaved edit included).
@@ -1558,18 +1616,19 @@ struct RowDetail: View {
                                 let value = model.grid.rows[r][i], isDefault = model.isDefault(row: r, col: i)
                                 let editable = !model.isView && !model.grid.deleted.contains(r)
                                 let links = model.grid.outLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .outgoing) : []
+                                let incoming = model.grid.inLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .incoming) : []
                                 let choices = model.valueChoices(row: r, col: i), isBoolean = model.grid.boolColumns.contains(i)
                                 let menu = { [at = Self.target(model, row: r, col: i)] in
                                     at().map { CellValueMenu.items(model, rows: IndexSet(integer: $0.row), col: $0.col) } ?? []
                                 }
                                 LiveField(index: i, live: live) {
                                     FieldSummary(name: c.name, type: c.typeName, value: value, isDefault: isDefault, editable: editable,
-                                                 links: links, choices: choices, isBoolean: isBoolean,
+                                                 links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                  hasMenu: editable && CellValueMenu.hasItems(model, rows: IndexSet(integer: r), col: i),
                                                  heightKey: model.widthKey) { live.activate(i, $0) }
                                 } editor: {
                                     FieldEditor(name: c.name, type: c.typeName, value: value, isDefault: isDefault,
-                                                row: r, editable: editable, links: links, choices: choices, isBoolean: isBoolean,
+                                                row: r, editable: editable, links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                 onChoose: { [at = Self.target(model, row: r, col: i)] ch in
                                                     if let p = at() { model.choose(row: p.row, col: p.col, ch) }
                                                 }, heightKey: model.widthKey, menu: menu, onChange: Self.commit(model, row: r, col: i),
@@ -1795,8 +1854,10 @@ struct FieldEditor: View {
     /// typed and not staged.
     var row: Int? = nil
     let editable: Bool
-    /// The column's foreign keys from this row: an arrow beside the name (a menu when there are several).
+    /// The column's foreign keys from this row, and the keys of other tables pointing at its value: the grid's marks
+    /// beside the value menu (`FieldLinkMarks`).
     var links: [GridMenuItem] = []
+    var incoming: [GridMenuItem] = []
     /// An enum's or a boolean's value list (`ValueChoices`): the field is a dropdown of it instead of free text.
     var choices: [ValueChoice]? = nil
     var isBoolean = false
@@ -1824,6 +1885,8 @@ struct FieldEditor: View {
     static var screenshotMenu: String?
     /// The name line's height, the same in the summary (`FieldSummary`).
     static let headerHeight: CGFloat = 20
+    /// The value menu's width, the same in the summary: the marks left of it stay put when a field goes live.
+    static let menuWidth: CGFloat = 22
     /// The text field's height at most: 8 lines as AppKit sets them, and the field's insets (measured: SwiftUI's
     /// rounded field stops there at every size of the code font).
     static var textCap: CGFloat {
@@ -1850,7 +1913,7 @@ struct FieldEditor: View {
                 Text(verbatim: name).font(.callout.weight(.medium))
                 Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
                 Spacer()
-                linkButton
+                FieldLinkMarks(outgoing: links, incoming: incoming)
                 if editable {
                     let items = menu()
                     if !items.isEmpty {
@@ -1860,6 +1923,7 @@ struct FieldEditor: View {
                             }
                         } label: { Image(systemName: "ellipsis.circle") }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .frame(width: Self.menuWidth)
                         .iconControl(String(format: L("Values for %@"), name))
                         .overlay(alignment: .topTrailing) {
                             if Self.screenshotMenu == name { MenuPicture(items: items).offset(y: 20).fixedSize() }
@@ -1974,21 +2038,6 @@ struct FieldEditor: View {
                         onChoose(ch)
                     }
                 }
-        }
-    }
-
-    @ViewBuilder private var linkButton: some View {
-        let real = links.filter { !$0.isHeader && !$0.title.isEmpty }
-        if real.count == 1 {
-            Button { real[0].action() } label: { Image(systemName: GridCell.outSymbol).foregroundStyle(Color.paletteIcon) }
-                .buttonStyle(.borderless)
-                .iconControl(L("Go to Referenced Row"), help: L("Go to the referenced row (⌘J)") + "\n" + real[0].title)
-        } else if real.count > 1 {
-            Menu {
-                ForEach(Array(real.enumerated()), id: \.offset) { _, it in Button(it.title) { it.action() } }
-            } label: { Image(systemName: GridCell.outSymbol) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .iconControl(L("Go to Referenced Row"), help: L("This column is in several foreign keys: choose where to go."))
         }
     }
 

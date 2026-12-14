@@ -723,6 +723,25 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   runs is a snapshot taken at Apply: editing rows afterwards changes nothing until the next Apply. Applying goes back
   to the first page and keeps the sort; the WHERE comes before ORDER BY (the sort, then the primary key) and
   the engine's paging clause.
+- Kept between launches, per table of a connection (`TableFilterMemory`; the key of the column widths: connection,
+  database, schema, table): the rows (column, Any column or Raw SQL; operator; values; tick), Match all / Match any,
+  whether the bar is shown, and the filter that runs (the rows as applied, alone or with Apply All, and how they
+  combined; or none). In `table-filters.json` in the app's folder (or `--profile`'s) and nowhere else: values can be
+  private (a customer's e-mail), they reach the server and the connection's query log only as the statements always
+  did. Every change is kept in memory at once (a value being typed included), written 0.5 s after the last change and
+  when the app quits (as the column widths). Opening the table again (a new tab, another window, after a launch) puts
+  the rows, the choice and the bar back and runs the filter that ran: its first page is already filtered (one page
+  query). A row whose operator or column kind the app does not know (a later version's), or that does not read, is
+  left out alone; a running filter with such a row is not run. A remembered row on a column the table no longer has
+  stays in the bar with its red line and is not sent; when it was part of what ran, nothing runs (as Apply All refuses
+  a row that does not read) and the page is the whole table. Show All remembers that nothing runs, the rows kept;
+  removing every row forgets the table (its entry leaves the file). At most 400 tables, the least recently changed
+  first. There is no command that forgets every table's filters, nor any other per-table state (widths, columns read):
+  the way to forget one table's is to remove its rows. A tab opened by following a link (see Foreign keys) gets the
+  remembered rows first and the link's rows merged in as for an open tab (the others unticked, kept); that is not
+  remembered: the table keeps what it had before the link until the person changes the filter in that tab (a tick, a
+  value, Apply, Show All, the bar…), and from then on the tab's filter, the link's rows included, is what is kept.
+  MongoDB collections (filter, projection, sort) and Redis key patterns are not remembered.
 - Keys: ⌘F shows or hides the bar (adding a row when there is none; in the SQL editor, the JSON views and other text
   views ⌘F is Find); Esc hides it and keeps the filter; ⌘I adds a row below the focused one; ⇧⌘⌫ removes the focused
   row; ⌘B ticks or unticks it; ⌘↩ is Apply All; Return in a value field applies that row. The bar lists these keys.
@@ -954,8 +973,15 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   column, `column = value`, joined with AND and applied. Existing filter rows are never removed: rows that already say
   the same are reused and ticked, every other row is unticked (as Show All leaves them), and a row a previous link
   added is reused for the next one while the person has not changed it (no pile of rows). A link does not change the
-  "last used" column or operator. Unsaved changes in the target tab are asked about first, as any filter.
-- Row panel: a key field has the same arrow beside its name. Below the fields, "Referenced by" lists each key pointing
+  "last used" column or operator. Unsaved changes in the target tab are asked about first, as any filter. The filter
+  a link sets is not remembered for the table until the person changes it there (see the filter bar).
+- Row panel: a field has the grid's marks for its cell, just left of its value menu (⋯), drawn or live alike and at
+  the same place (`FieldLinkMarks`; the value menu is 22 pt wide in both): the teal "referenced by" mark when keys of
+  other tables point at the column, then the grey arrow when the column is in one of the table's keys. As in the grid:
+  none for a NULL, no "referenced by" on a new row; one place to go: a click goes; several: the grid's menu (incoming
+  ones under "Referenced by"). Tooltip and accessibility label are the grid's ("Go to the referenced row (⌘J)",
+  "Rows that reference this one (⇧⌘J)"), the tooltip with the place on a second line when there is one. With several
+  rows selected no field has marks (the grid offers no link for several rows either). Below the fields, "Referenced by" lists each key pointing
   at the row (`table(column)`, constraint name) with how many rows it finds, and opens them on click. Counts are read
   250 ms after the row is shown, one key at a time on the connection's queue (`SELECT COUNT(*)` of at most 1001 rows:
   "1000+"), so moving through rows sends nothing; showing another row stops the rest. BigQuery: no counts (every

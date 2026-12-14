@@ -1569,7 +1569,6 @@
 "Rows that reference this one (⇧⌘J)" = "Files que fan referència a aquesta (⇧⌘J)";
 "Show Referencing Rows" = "Mostra les files que hi fan referència";
 "Show Referencing Rows in %@" = "Mostra les files que hi fan referència a %@";
-"This column is in several foreign keys: choose where to go." = "Aquesta columna és en diverses claus foranes: tria on vols anar.";
 "Can't reach %@ through the SSH tunnel (%@)" = "No es pot arribar a %@ a través del túnel SSH (%@)";
 
 /* Several open databases; the document editor's close button */
