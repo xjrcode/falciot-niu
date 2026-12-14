@@ -46,7 +46,10 @@ enum SelfTestHeaderSections {
             check(anchors(content).allSatisfy { $0.minY > 60 }, "header sections: \(name): no segmented control in the bar under the content")
             var dataHeight: CGFloat?
             // Each section by a click on its segment, then Data again.
-            for (i, mode) in m.modes.enumerated() + [(0, .data)] {
+            var steps: [(Int, TableTabModel.Mode)] = []
+            for (i, mode) in m.modes.enumerated() { steps.append((i, mode)) }
+            steps.append((0, TableTabModel.Mode.data))
+            for (i, mode) in steps {
                 click(header(content)[i], w)
                 settle(w, 0.3)
                 check(m.mode == mode, "header sections: \(name): a click on «\(L(mode.rawValue))» shows it (now \(m.mode.rawValue))")
