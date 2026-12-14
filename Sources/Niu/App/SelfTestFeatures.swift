@@ -178,7 +178,7 @@ enum SelfTestFeatures {
         let alias = at("SELECT c.| FROM customers c")
         check(texts(alias) == ["id", "name", "email", "city"] && alias?.qualified == true && alias?.range.length == 0,
               "complete: after alias. the alias's columns (\(texts(alias)))")
-        check(texts(at("SELECT o.to| FROM orders o JOIN customers c ON c.id = o.customer_id")) == ["total"], "complete: a column prefix after alias.")
+        check(texts(at("SELECT o.to| FROM orders o JOIN customers c ON c.id = o.customer_id")) .first == "total", "complete: a column prefix after alias.")
         check(texts(at("SELECT orders.cu| FROM orders")) == ["customer_id"], "complete: after table. its columns")
         let cols = texts(at("SELECT | FROM orders"))
         check(cols.prefix(4).allSatisfy { ["id", "customer_id", "total", "status"].contains($0) }, "complete: columns of the statement's tables first (\(cols.prefix(6)))")
@@ -188,13 +188,35 @@ enum SelfTestFeatures {
         check(texts(at("SELECT * FROM sales.|", .mysql)) == ["`Order Items`"], "complete: MySQL quotes with backticks")
         check(texts(at("SELECT i.| FROM sales.\"Order Items\" i")) == ["qty", "\"Unit Price\""], "complete: alias of a quoted table, quoted column")
         check(texts(at("SELECT [Order Items].| FROM sales.[Order Items]", .sqlserver)).contains("[Unit Price]"), "complete: SQL Server brackets")
-        check(texts(at("UPDATE orders SET st|")) == ["status"], "complete: a column after UPDATE … SET")
+        check(texts(at("UPDATE orders SET st|")).first == "status", "complete: a column after UPDATE … SET")
         check(texts(at("INSERT INTO o|")).contains("orders") && texts(at("INSERT INTO o|")).contains("order_summary"), "complete: tables after INTO")
         check(texts(at("sel|")).contains { $0.caseInsensitiveCompare("SELECT") == .orderedSame }, "complete: keywords")
         check(texts(at("select * fr|")).first == "from", "complete: keywords in the case being typed (\(texts(at("select * fr|"))))")
         check(at("SELECT 'cu|'") == nil && at("SELECT 1 -- cu|") == nil && at("/* cu| */") == nil, "complete: nothing inside a string or a comment")
         check(texts(at("SELECT 1 FROM customers; SELECT x.| FROM orders x")) == ["id", "customer_id", "total", "status"], "complete: only the statement under the cursor")
         check(texts(at("SELECT * FROM public.ord|")).contains("orders"), "complete: schema.prefix")
+        // Matching beyond the start of the name, and only the statement's tables.
+        var wide = cat
+        wide.tables.append(.init(schema: "public", name: "invoices", isView: false,
+                                 columns: ["id", "recorded", "extCollectionNo", "ext_order_type", "ordinal"]))
+        wide.tables.append(.init(schema: "public", name: "collectors", isView: false, columns: ["id", "collectorName"]))
+        func wideAt(_ s: String) -> SQLCompletion.Result? {
+            let parts = s.components(separatedBy: "|")
+            return SQLCompletion.suggest(text: parts.joined(), cursor: (parts[0] as NSString).length, catalog: wide, dialect: .postgres)
+        }
+        let hump = wideAt("select * from invoices where coll| like 'x%'")
+        check(texts(hump).first == "\"extCollectionNo\"", "complete: a word inside a camel-case column name (\(texts(hump).prefix(3)))")
+        check(hump?.items.contains { $0.kind == .column && $0.detail != "invoices" } == false,
+              "complete: no columns of tables the statement does not name")
+        check(texts(wideAt("select coll|")).contains("\"collectorName\""), "complete: with no table named, any table's columns")
+        let order = texts(wideAt("select * from invoices where ord|"))
+        check(Array(order.prefix(3)) == ["ordinal", "ext_order_type", "recorded"],
+              "complete: start of the name, then start of a word, then inside (\(order.prefix(4)))")
+        check(texts(wideAt("select * from invoices where ecn|")).first == "\"extCollectionNo\"", "complete: letters in order, in the statement's tables")
+        check(texts(wideAt("select i.xcn| from invoices i")) == ["\"extCollectionNo\""], "complete: letters in order after alias.")
+        check(SQLCompletion.matchTier("ext_order_type", typed: Array("x".utf16), loose: true) == 2
+              && SQLCompletion.matchTier("ordinal", typed: Array("oa".utf16), loose: false) == nil, "complete: one letter is not matched loosely")
+
         let big = String(repeating: "SELECT a, b, c FROM customers WHERE id = 1;\n", count: 3000) + "SELECT c. FROM customers c"
         let t0 = Date()
         let r = SQLCompletion.suggest(text: big, cursor: (big as NSString).length - 17, catalog: cat, dialect: .postgres)

@@ -1244,6 +1244,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   View › Query History, View › Saved Queries, File › Save Query… (enabled for a ready SQL connection).
 - ⌘↩ runs the selection or the statement under the cursor; Run All runs every statement. Each statement that
   returns rows gets a result tab; the bottom bar shows rows and time.
+  With several statements in the editor and nothing selected, the statement ⌘↩ would run sits on a band (`Theme.
+  statementBand`, #EDF2FA light / #2B313A dark) as wide as the text, which follows the cursor; with a selection or a
+  single statement there is none. After Format the cursor is left after the formatted text, with nothing selected.
 - Format (the header button, or ⌘I in the editor) lays out the selection, else the statement under the cursor; ⇧⌘I
   puts it on one line instead. Reserved keywords are upper-cased; each clause (SELECT, FROM, WHERE, GROUP BY, ORDER
   BY, HAVING, LIMIT, UNION…, WITH, INSERT, UPDATE, SET, VALUES, DELETE, RETURNING) starts a line; the select list,

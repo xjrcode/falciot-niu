@@ -27,25 +27,30 @@ final class EditorHandle {
     /// Where `currentStatement` is in the text (one statement: the whole text without its outer whitespace).
     var currentStatementRange: NSRange? {
         guard let tv = textView else { return nil }
-        let s = tv.string as NSString
-        let cursor = tv.selectedRange().location
-        let parts = SQLSplitter.split(tv.string)
+        return Self.statementRange(in: tv.string, cursor: tv.selectedRange().location).range
+    }
+
+    /// The statement of `text` the cursor is in or just after, and how many statements the text has.
+    static func statementRange(in text: String, cursor: Int) -> (range: NSRange?, count: Int) {
+        let s = text as NSString
+        let parts = SQLSplitter.split(text)
         guard parts.count > 1 else {
-            let t = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : s.range(of: t)
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (t.isEmpty ? nil : s.range(of: t), parts.count)
         }
         var searchFrom = 0, last: NSRange?
         for p in parts {
             let r = s.range(of: p, options: [], range: NSRange(location: searchFrom, length: s.length - searchFrom))
             if r.location == NSNotFound { continue }
-            if cursor <= r.location + r.length + 1 { return r }
+            if cursor <= r.location + r.length + 1 { return (r, parts.count) }
             searchFrom = r.location + r.length
             last = r
         }
-        return last
+        return (last, parts.count)
     }
 
-    /// Replaces `range` as one edit: one Undo puts the old text back. The new text is selected.
+    /// Replaces `range` as one edit: one Undo puts the old text back. The cursor is left after the new text, with
+    /// nothing selected, so typing goes on from there.
     @discardableResult
     func replace(_ range: NSRange, with text: String) -> Bool {
         guard let tv = textView, NSMaxRange(range) <= (tv.string as NSString).length else { return false }
@@ -57,7 +62,7 @@ final class EditorHandle {
         tv.didChangeText()
         tv.breakUndoCoalescing()
         tv.undoManager?.setActionName(L("Format SQL"))
-        tv.setSelectedRange(NSRange(location: range.location, length: (text as NSString).length))
+        tv.setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
         return true
     }
 
@@ -126,6 +131,7 @@ struct CodeEditor: NSViewRepresentable {
         context.coordinator.textView = tv
         handle?.textView = tv
         context.coordinator.highlight()
+        context.coordinator.markStatement()
         return scroll
     }
 
@@ -139,6 +145,7 @@ struct CodeEditor: NSViewRepresentable {
         if tv.string != text {
             tv.string = text
             context.coordinator.highlight()
+            context.coordinator.markStatement()
         }
         context.coordinator.reportHeight()
     }
@@ -153,7 +160,23 @@ struct CodeEditor: NSViewRepresentable {
             guard let tv = textView else { return }
             parent.text = tv.string
             highlight()
+            markStatement()
             reportHeight()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) { markStatement() }
+
+        /// In an editor that runs SQL with more than one statement and nothing selected: the band behind the
+        /// statement Run would send (`CompletingTextView.statementBand`). Not in a text over the colouring limit.
+        func markStatement() {
+            guard let tv = textView as? CompletingTextView else { return }
+            var band: NSRange?
+            if parent.onRun != nil, parent.language == .sql, tv.selectedRange().length == 0,
+               (tv.string as NSString).length <= Self.fullHighlightLimit {
+                let s = EditorHandle.statementRange(in: tv.string, cursor: tv.selectedRange().location)
+                if s.count > 1 { band = s.range }
+            }
+            if tv.statementBand != band { tv.statementBand = band }
         }
 
         func textDidEndEditing(_ notification: Notification) { parent.onEndEditing?() }

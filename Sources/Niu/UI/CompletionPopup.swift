@@ -34,6 +34,28 @@ final class CompletingTextView: NSTextView {
     /// SwiftUI shortcuts do, so the editor takes it here.
     var onFormat: ((Bool) -> Void)?
 
+    /// The statement Run would send, drawn on a band as wide as the text (set by the editor's coordinator); nil: none.
+    var statementBand: NSRange? { didSet { needsDisplay = true } }
+
+    /// The band's rectangle in the view: the statement's lines, edge to edge of the text container.
+    var statementBandRect: NSRect? {
+        guard let range = statementBand, let lm = layoutManager, let tc = textContainer,
+              NSMaxRange(range) <= (string as NSString).length, range.length > 0 else { return nil }
+        let glyphs = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        var r = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+        r.origin.x = 2
+        r.size.width = max(0, bounds.width - 4)
+        r.origin.y += textContainerOrigin.y
+        return r.insetBy(dx: 0, dy: -2)
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let r = statementBandRect, r.intersects(rect) else { return }
+        Theme.nsStatementBand.setFill()
+        NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let onFormat, window?.firstResponder === self, event.keyCode == 34, mods == .command || mods == [.command, .shift] {

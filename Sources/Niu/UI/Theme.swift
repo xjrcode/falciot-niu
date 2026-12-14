@@ -80,6 +80,10 @@ enum Theme {
     static var nsChromeSurface: NSColor { Palette.dynamic(chromeSurfaceHex.light, chromeSurfaceHex.dark) }
     static var chromeSurface: Color { Color(nsColor: nsChromeSurface) }
 
+    /// Behind the statement Run would send, in a SQL editor with several statements.
+    static let statementBandHex: (light: UInt32, dark: UInt32) = (0xEDF2FA, 0x2B313A)
+    static var nsStatementBand: NSColor { Palette.dynamic(statementBandHex.light, statementBandHex.dark) }
+
     /// Database text in tables and fields (Settings › Appearance › Tables and fields), at its size.
     static var tableMono: Font { CodeFont.ui(.table) }
     static var nsTableMono: NSFont { CodeFont.ns(.table) }

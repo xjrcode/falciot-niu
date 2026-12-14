@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 
 /// SQL that formatters get wrong: dollar quoting, nested subqueries, CTEs, CASE, window functions, backticks,
 /// brackets, comments in awkward places, escapes, operators glued to their operands, parameters.
@@ -106,8 +107,46 @@ enum SelfTestFormat {
         let formatted = SQLFormatter.format(second, dialect: .sqlite)
         h.replace(r, with: formatted)
         check(tv.string == first + formatted, "format: only the statement under the cursor is replaced")
+        check(tv.selectedRange() == NSRange(location: (tv.string as NSString).length, length: 0),
+              "format: the cursor is left after the formatted text, nothing selected (\(tv.selectedRange()))")
         tv.undoManager?.undo()
         check(tv.string == first + second, "format: one Undo restores the original (\(tv.undoManager == nil ? "no undo manager" : "undone"))")
         w.close()
+
+        // The band behind the statement Run would send.
+        let two = "select 1;\n\nselect 2;"
+        let at = { (c: Int) in EditorHandle.statementRange(in: two, cursor: c) }
+        check(at(3).range == NSRange(location: 0, length: 8) && at(3).count == 2, "run band: the first statement (\(String(describing: at(3).range)))")
+        check(at(9).range == NSRange(location: 0, length: 8), "run band: just after its semicolon, still the first")
+        check(at(20).range.map { (two as NSString).substring(with: $0) } == "select 2", "run band: the second statement")
+        check(EditorHandle.statementRange(in: "select 1", cursor: 2).count == 1, "run band: one statement, no band needed")
+        let bw = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        bw.isReleasedWhenClosed = false
+        var text = two
+        let host = NSHostingView(rootView: CodeEditor(text: Binding(get: { text }, set: { text = $0 }), onRun: {}))
+        host.frame = bw.contentLayoutRect
+        bw.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func find(_ v: NSView) -> CompletingTextView? {
+            if let t = v as? CompletingTextView { return t }
+            for s in v.subviews { if let t = find(s) { return t } }
+            return nil
+        }
+        if let ed = find(host) {
+            ed.setSelectedRange(NSRange(location: 3, length: 0))
+            let firstBand = ed.statementBandRect
+            check(ed.statementBand == NSRange(location: 0, length: 8) && (firstBand?.width ?? 0) > 300,
+                  "run band: drawn behind the statement under the cursor, as wide as the text (\(String(describing: firstBand)))")
+            ed.setSelectedRange(NSRange(location: 20, length: 0))
+            check((ed.statementBandRect?.minY ?? 0) > (firstBand?.maxY ?? .infinity), "run band: follows the cursor to the next statement")
+            ed.setSelectedRange(NSRange(location: 0, length: 6))
+            check(ed.statementBand == nil, "run band: none while there is a selection (the selection runs)")
+            ed.string = "select 1"
+            ed.didChangeText()
+            check(ed.statementBand == nil, "run band: none with a single statement")
+        } else {
+            check(false, "run band: the editor's text view")
+        }
+        bw.close()
     }
 }

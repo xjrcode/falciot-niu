@@ -7,8 +7,11 @@ import Foundation
 /// Context rules: after `schema.` its tables; after `table.` or `alias.` (aliases come from FROM/JOIN/UPDATE/INTO of the
 /// statement under the cursor) that table's columns; after FROM, JOIN, INTO, UPDATE, TABLE (and a comma in a FROM list)
 /// tables first; elsewhere the columns of the tables the statement names first, then aliases, keywords, tables,
-/// functions (once a letter is typed), schemas and the columns of other tables. Prefix match, case-insensitive. Identifiers that need quoting are offered
-/// quoted for the dialect; keywords follow the case of what was typed.
+/// functions (once a letter is typed) and schemas. The columns of tables the statement does not name are offered only
+/// when it names none the catalog knows. Names match what was typed, case-insensitive, at their start, at the start
+/// of one of their words (`customer_name`, `customerName`), anywhere inside, or (columns of the named tables only)
+/// as letters in order; within a kind the closer match comes first. Keywords match at their start only. Identifiers
+/// that need quoting are offered quoted for the dialect; keywords follow the case of what was typed.
 enum SQLCompletion {
     enum Kind: Int, Sendable { case column, alias, table, view, schema, keyword, function, value }
 
@@ -303,12 +306,16 @@ enum SQLCompletion {
             return candidates.first { $0.schema == nil || $0.schema == catalog.defaultSchema } ?? candidates.first
         }
 
-        var items: [(Suggestion, rank: Int)] = []
+        var items: [(Suggestion, rank: Int, tier: Int)] = []
         let lp = prefix.lowercased()
-        func matches(_ s: String) -> Bool { lp.isEmpty || s.lowercased().hasPrefix(lp) }
+        let typedUnits = Array(prefix.utf16)
+        func tier(_ s: String, loose: Bool = false) -> Int? { matchTier(s, typed: typedUnits, loose: loose) }
         func ident(_ s: String) -> String { openQuote || needsQuote(s, d) ? d.quoteIdent(s) : s }
-        func addColumns(_ t: SchemaCatalog.Table, rank: Int) {
-            for c in t.columns where matches(c) { items.append((Suggestion(text: ident(c), kind: .column, detail: t.name), rank)) }
+        func addColumns(_ t: SchemaCatalog.Table, rank: Int, loose: Bool = false) {
+            for c in t.columns {
+                guard let m = tier(c, loose: loose) else { continue }
+                items.append((Suggestion(text: ident(c), kind: .column, detail: t.name), rank, m))
+            }
         }
         func addTables(schema: String?, rank: Int, qualifyOthers: Bool) {
             for t in catalog.tables {
@@ -316,41 +323,45 @@ enum SQLCompletion {
                 if let schema, t.schema?.lowercased() != schema.lowercased() { continue }
                 if schema == nil && !inDefault && !qualifyOthers { continue }
                 if schema == nil && !inDefault {
-                    guard let s = t.schema, matches(s + "." + t.name) || matches(t.name) else { continue }
-                    items.append((Suggestion(text: ident(s) + "." + ident(t.name), kind: t.isView ? .view : .table, detail: s), rank + 1))
-                } else if matches(t.name) {
-                    items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: t.schema ?? ""), rank))
+                    guard let s = t.schema else { continue }
+                    let both = [tier(s + "." + t.name), tier(t.name)].compactMap { $0 }
+                    guard let m = both.min() else { continue }
+                    items.append((Suggestion(text: ident(s) + "." + ident(t.name), kind: t.isView ? .view : .table, detail: s), rank + 1, m))
+                } else if let m = tier(t.name) {
+                    items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: t.schema ?? ""), rank, m))
                 }
             }
         }
         func addSchemas(rank: Int) {
-            for s in catalog.schemas where matches(s) { items.append((Suggestion(text: ident(s), kind: .schema), rank)) }
+            for s in catalog.schemas { if let m = tier(s) { items.append((Suggestion(text: ident(s), kind: .schema), rank, m)) } }
         }
         /// Routines of `schema`, or of the default one (only once something is typed: there can be many).
         func addRoutines(schema: String?, rank: Int) {
             guard !lp.isEmpty || schema != nil else { return }
-            for r in catalog.routines where matches(r.name) {
+            for r in catalog.routines {
+                guard let m = tier(r.name) else { continue }
                 if let schema { guard r.schema?.lowercased() == schema.lowercased() else { continue } }
                 else if !(r.schema == nil || r.schema == catalog.defaultSchema) { continue }
-                items.append((Suggestion(text: ident(r.name), kind: .function, detail: r.schema ?? ""), rank))
+                items.append((Suggestion(text: ident(r.name), kind: .function, detail: r.schema ?? ""), rank, m))
             }
         }
         func addKeywords(rank: Int) {
             guard !lp.isEmpty, !openQuote else { return }
             let lower = prefix == prefix.lowercased()
-            for k in keywords where k.lowercased().hasPrefix(lp) { items.append((Suggestion(text: lower ? k.lowercased() : k, kind: .keyword), rank)) }
+            for k in keywords where k.lowercased().hasPrefix(lp) { items.append((Suggestion(text: lower ? k.lowercased() : k, kind: .keyword), rank, 0)) }
         }
 
         if !quals.isEmpty {
             if quals.count >= 2 {
-                if let t = findTable(schema: quals[quals.count - 2], quals[quals.count - 1]) { addColumns(t, rank: 0) }
+                if let t = findTable(schema: quals[quals.count - 2], quals[quals.count - 1]) { addColumns(t, rank: 0, loose: true) }
             } else {
                 let q = quals[0]
-                if let m = byAlias[q.lowercased()], let t = findTable(schema: m.schema, m.table) { addColumns(t, rank: 0) }
-                else if let t = findTable(schema: nil, q) { addColumns(t, rank: 0) }
+                if let m = byAlias[q.lowercased()], let t = findTable(schema: m.schema, m.table) { addColumns(t, rank: 0, loose: true) }
+                else if let t = findTable(schema: nil, q) { addColumns(t, rank: 0, loose: true) }
                 if catalog.schemas.contains(where: { $0.lowercased() == q.lowercased() }) || catalog.tables.contains(where: { $0.schema?.lowercased() == q.lowercased() }) {
-                    for t in catalog.tables where t.schema?.lowercased() == q.lowercased() && matches(t.name) {
-                        items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: q), 1))
+                    for t in catalog.tables where t.schema?.lowercased() == q.lowercased() {
+                        guard let m = tier(t.name) else { continue }
+                        items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: q), 1, m))
                     }
                 }
                 if catalog.routines.contains(where: { $0.schema?.lowercased() == q.lowercased() }) { addRoutines(schema: q, rank: 2) }
@@ -370,20 +381,22 @@ enum SQLCompletion {
                 for m in mentions {
                     guard let t = findTable(schema: m.schema, m.table) else { continue }
                     let key = (t.schema ?? "") + "." + t.name
-                    if named.insert(key).inserted { addColumns(t, rank: 0) }
+                    if named.insert(key).inserted { addColumns(t, rank: 0, loose: true) }
                 }
                 for m in mentions {
-                    if let a = m.alias, matches(a) { items.append((Suggestion(text: ident(a), kind: .alias, detail: m.table), 1)) }
+                    if let a = m.alias, let mt = tier(a) { items.append((Suggestion(text: ident(a), kind: .alias, detail: m.table), 1, mt)) }
                 }
                 addKeywords(rank: 2)
                 addTables(schema: nil, rank: 3, qualifyOthers: false)
                 addRoutines(schema: nil, rank: 4)
                 addSchemas(rank: 5)
-                if !lp.isEmpty {
+                // The statement names no table the catalog knows: any table's columns, so a column can be typed first.
+                if !lp.isEmpty, named.isEmpty {
                     var seen = Set<String>()
-                    for t in catalog.tables where !named.contains((t.schema ?? "") + "." + t.name) {
-                        for c in t.columns where matches(c) && seen.insert(c.lowercased()).inserted {
-                            items.append((Suggestion(text: ident(c), kind: .column, detail: t.name), 6))
+                    for t in catalog.tables {
+                        for c in t.columns {
+                            guard let m = tier(c), seen.insert(c.lowercased()).inserted else { continue }
+                            items.append((Suggestion(text: ident(c), kind: .column, detail: t.name), 6, m))
                         }
                         if seen.count > 400 { break }
                     }
@@ -393,11 +406,13 @@ enum SQLCompletion {
 
         let typed = String(decoding: u[replaceFrom..<cursor], as: UTF16.self)
         var seenText = Set<String>()
-        // Within a rank: columns in table order (as the table defines them), the rest alphabetically.
+        // Within a rank: the closer match first; then columns in table order (as the table defines them), the rest
+        // alphabetically.
         let ranked = items.enumerated()
             .sorted { x, y in
                 let (a, b) = (x.element, y.element)
                 if a.rank != b.rank { return a.rank < b.rank }
+                if a.tier != b.tier { return a.tier < b.tier }
                 let ac = a.0.kind == .column, bc = b.0.kind == .column
                 if ac != bc { return ac }
                 return ac ? x.offset < y.offset : a.0.text.lowercased() < b.0.text.lowercased()
@@ -407,6 +422,37 @@ enum SQLCompletion {
         guard !ranked.isEmpty else { return nil }
         return Result(range: NSRange(location: replaceFrom, length: cursor - replaceFrom), items: Array(ranked.prefix(maxItems)),
                       prefix: prefix, qualified: !quals.isEmpty)
+    }
+
+    /// How well `name` matches what was typed, lower is closer; nil: it does not. 0 at its start, 1 at the start of
+    /// one of its words (after `_`, `-`, `.`, a space, or a capital after a small letter or digit), 2 anywhere
+    /// inside, 3 (`loose` only, from two letters typed) its letters in order. Case-insensitive.
+    static func matchTier(_ name: String, typed: [UInt16], loose: Bool) -> Int? {
+        guard !typed.isEmpty else { return 0 }
+        func lower(_ c: UInt16) -> UInt16 { c >= 65 && c <= 90 ? c + 32 : c }
+        let raw = Array(name.utf16)
+        let n = raw.map(lower), t = typed.map(lower)
+        guard t.count <= n.count else { return nil }
+        func at(_ i: Int) -> Bool {
+            for k in 0..<t.count where n[i + k] != t[k] { return false }
+            return true
+        }
+        if at(0) { return 0 }
+        var inside = false
+        if n.count > t.count {
+            for i in 1...(n.count - t.count) where at(i) {
+                let p = raw[i - 1], c = raw[i]
+                let separator = p == 95 || p == 45 || p == 46 || p == 32
+                let hump = c >= 65 && c <= 90 && ((p >= 97 && p <= 122) || (p >= 48 && p <= 57))
+                if separator || hump { return 1 }
+                inside = true
+            }
+        }
+        if inside { return 2 }
+        guard loose, t.count >= 2 else { return nil }
+        var k = 0
+        for c in n where c == t[k] { k += 1; if k == t.count { return 3 } }
+        return nil
     }
 
     /// The last clause keyword before token `i`, at the same parenthesis depth.

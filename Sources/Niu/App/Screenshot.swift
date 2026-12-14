@@ -17,7 +17,7 @@ import AppKit
 /// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
 /// struct-enum-add, struct-review, history, saved-queries, save-query, table-bar, table-narrow (ScreenshotStructure.swift), queue-board,
 /// bull-jobs (ScreenshotQueueBoard.swift, invented queues and no server), and the development aids mongo:host:port[/db],
-/// redis:host:port, redis-keys:host:port.
+/// redis:host:port, redis-keys:host:port. Also run-band (two statements, the band behind the one Run would send).
 /// Extra flags: `--appearance light|dark`, `--lang en|es|ca`.
 @MainActor
 enum ScreenshotRunner {
@@ -99,6 +99,24 @@ enum ScreenshotRunner {
                 LIMIT 20;
                 """)
                 if case .query(let m)? = ws.activeTab?.content { m.run(all: false) }
+            }
+        case "run-band":
+            // Two statements, the cursor in the second: the band behind the statement Run would send.
+            connectDemo()
+            whenReady { ws in
+                ws.openQueryTab("""
+                SELECT c.name, c.city
+                FROM customers c
+                WHERE c.city LIKE 'B%';
+
+                select * from orders;
+                """)
+                if case .query(let m)? = ws.activeTab?.content {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        guard let tv = m.editor.textView else { return }
+                        tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+                    }
+                }
             }
         case "csv":
             if let c = app.store.connections.first(where: { $0.kind == .csv }) {
