@@ -217,6 +217,23 @@ enum SelfTestFeatures {
         check(SQLCompletion.matchTier("ext_order_type", typed: Array("x".utf16), loose: true) == 2
               && SQLCompletion.matchTier("ordinal", typed: Array("oa".utf16), loose: false) == nil, "complete: one letter is not matched loosely")
 
+        // WITH queries and query blocks.
+        let cte = texts(wideAt("WITH recent AS (SELECT o.id, total AS amount, c.name, count(*) FROM orders o JOIN customers c ON c.id = o.customer_id) SELECT | FROM recent"))
+        check(Array(cte.prefix(3)) == ["id", "amount", "name"] && !cte.contains("status") && !cte.contains("email"),
+              "complete: a WITH query's columns, not those of the tables inside it (\(cte.prefix(5)))")
+        check(texts(wideAt("WITH r AS (SELECT * FROM customers) SELECT r.| FROM r")) == ["id", "name", "email", "city"], "complete: a WITH query that selects *")
+        check(Array(texts(wideAt("WITH r (a, b) AS (SELECT 1, 2) SELECT | FROM r")).prefix(2)) == ["a", "b"], "complete: a WITH query's written column list")
+        check(texts(wideAt("WITH r AS (SELECT id FROM orders) SELECT * FROM |")).first == "r", "complete: a WITH query's name after FROM")
+        let inner = texts(wideAt("SELECT * FROM orders WHERE customer_id IN (SELECT | FROM customers)"))
+        check(Array(inner.prefix(4)) == ["id", "name", "email", "city"] && inner.contains("status"),
+              "complete: the subquery's tables first, then those of the query around it (\(inner.prefix(6)))")
+        let outer = texts(wideAt("SELECT | FROM orders WHERE customer_id IN (SELECT id FROM customers)"))
+        check(outer.contains("status") && !outer.contains("email"), "complete: not the tables of a subquery the cursor is outside of")
+        check(EditorHandle.statementInsertion("select 1", before: "") == "select 1;\n"
+              && EditorHandle.statementInsertion(" select 1; \n", before: "select 0;") == "\nselect 1;\n"
+              && EditorHandle.statementInsertion("select 1", before: "select 0;\n") == "select 1;\n",
+              "history: an inserted statement ends in ; on a line of its own")
+
         let big = String(repeating: "SELECT a, b, c FROM customers WHERE id = 1;\n", count: 3000) + "SELECT c. FROM customers c"
         let t0 = Date()
         let r = SQLCompletion.suggest(text: big, cursor: (big as NSString).length - 17, catalog: cat, dialect: .postgres)

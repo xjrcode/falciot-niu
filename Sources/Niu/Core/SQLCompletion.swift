@@ -7,7 +7,10 @@ import Foundation
 /// Context rules: after `schema.` its tables; after `table.` or `alias.` (aliases come from FROM/JOIN/UPDATE/INTO of the
 /// statement under the cursor) that table's columns; after FROM, JOIN, INTO, UPDATE, TABLE (and a comma in a FROM list)
 /// tables first; elsewhere the columns of the tables the statement names first, then aliases, keywords, tables,
-/// functions (once a letter is typed) and schemas. The columns of tables the statement does not name are offered only
+/// functions (once a letter is typed) and schemas. The statement's tables are those of the query the cursor is in
+/// (its parenthesis block) and of the queries around it, not those of a query beside or inside it. A WITH query is a
+/// table by its name, with the columns its SELECT list names (aliases, plain columns, `*` of its tables) or the
+/// column list written after its name. The columns of tables the statement does not name are offered only
 /// when it names none the catalog knows. Names match what was typed, case-insensitive, at their start, at the start
 /// of one of their words (`customer_name`, `customerName`), anywhere inside, or (columns of the named tables only)
 /// as letters in order; within a kind the closer match comes first. Keywords match at their start only. Identifiers
@@ -292,18 +295,131 @@ enum SQLCompletion {
         let prev = qualStart - 1 >= 0 ? toks[qualStart - 1] : nil
         let prevWord = prev.flatMap { $0.k == .word ? str($0).uppercased() : nil }
 
-        // Tables named in the statement, and their aliases.
-        let mentions = Self.mentions(toks, partial: partialIndex, str: str, name: name, u: u)
+        // Parenthesis blocks: for each token the "(" that encloses it (-1: none), and each "(" its own.
+        var block = [Int](repeating: -1, count: toks.count)
+        var parent: [Int: Int] = [:]
+        var open: [Int] = []
+        var cursorBlock = -1
+        for (i, t) in toks.enumerated() {
+            let c: UInt16 = t.k == .punct ? u[t.start] : 0
+            if c == 41, !open.isEmpty { open.removeLast() }
+            block[i] = open.last ?? -1
+            if c == 40 { parent[i] = open.last ?? -1; open.append(i) }
+            if t.end <= cursor, i != partialIndex { cursorBlock = open.last ?? -1 }
+        }
+
+        // Tables named in the statement, and their aliases. Those that count where the cursor is: the ones of its
+        // own query (its parenthesis block) first, then of the queries around it; not those of a query beside it
+        // or inside it (a WITH query's own tables, a subquery's).
+        let allMentions = Self.mentionsAt(toks, partial: partialIndex, str: str, name: name, u: u)
+        let mentions = allMentions.map(\.mention)
+        var scoped: [Mention] = []
+        var at = cursorBlock
+        while true {
+            for m in allMentions where block[m.at] == at { scoped.append(m.mention) }
+            guard at != -1 else { break }
+            at = parent[at] ?? -1
+        }
+        if scoped.isEmpty { scoped = mentions }
         var byAlias: [String: (schema: String?, table: String)] = [:]
-        for m in mentions {
+        for m in mentions + scoped.reversed() {
             byAlias[m.table.lowercased()] = (m.schema, m.table)
             if let a = m.alias { byAlias[a.lowercased()] = (m.schema, m.table) }
         }
+        // WITH queries: their names, and the columns their SELECT list gives (filled below).
+        var ctes: [String: [String]] = [:]
+        var cteNames: [String] = []
         func findTable(schema: String?, _ t: String) -> SchemaCatalog.Table? {
             let lt = t.lowercased()
+            if schema == nil, let cols = ctes[lt] { return SchemaCatalog.Table(schema: nil, name: t, isView: false, columns: cols) }
             let candidates = catalog.tables.filter { $0.name.lowercased() == lt }
             if let s = schema?.lowercased() { return candidates.first { $0.schema?.lowercased() == s } }
             return candidates.first { $0.schema == nil || $0.schema == catalog.defaultSchema } ?? candidates.first
+        }
+
+        func isPunct(_ i: Int, _ c: UInt16) -> Bool { i >= 0 && i < toks.count && toks[i].k == .punct && u[toks[i].start] == c }
+        func upper(_ i: Int) -> String? { i >= 0 && i < toks.count && toks[i].k == .word ? str(toks[i]).uppercased() : nil }
+        func isName(_ i: Int) -> Bool {
+            guard i >= 0, i < toks.count, i != partialIndex else { return false }
+            return toks[i].k == .word || (toks[i].k == .quoted && toks[i].closed)
+        }
+        /// The ")" that closes the "(" at `i` (the end of the tokens if it is not closed).
+        func closing(_ i: Int) -> Int {
+            var depth = 0
+            var k = i
+            while k < toks.count {
+                if isPunct(k, 40) { depth += 1 } else if isPunct(k, 41) { depth -= 1; if depth == 0 { return k } }
+                k += 1
+            }
+            return toks.count
+        }
+        /// The names a query's SELECT list gives its columns, for the query between tokens `a` and `b` (inside the
+        /// parenthesis at `a - 1`): an alias, a plain or dotted column's own name; `*` and `t.*` are the columns of
+        /// the query's tables. An expression without an alias has no name to offer.
+        func selectColumns(from a: Int, to b: Int) -> [String] {
+            guard a < b, upper(a) == "SELECT" else { return [] }
+            var k = a + 1
+            if upper(k) == "DISTINCT" || upper(k) == "ALL" { k += 1 }
+            var cols: [String] = []
+            var item: [Int] = []
+            var depth = 0
+            func flush() {
+                defer { item = [] }
+                guard let last = item.last else { return }
+                let t = toks[last]
+                if isPunct(last, 42) {
+                    var qualifier: String?
+                    if item.count >= 3, isPunct(item[item.count - 2], 46) { qualifier = name(toks[item[item.count - 3]]).lowercased() }
+                    guard item.count == 1 || qualifier != nil else { return }
+                    for m in allMentions where m.at >= a && m.at < b && block[m.at] == a - 1 {
+                        if let q = qualifier, m.mention.alias?.lowercased() != q, m.mention.table.lowercased() != q { continue }
+                        if let source = findTable(schema: m.mention.schema, m.mention.table) { cols.append(contentsOf: source.columns) }
+                    }
+                    return
+                }
+                guard isName(last) else { return }
+                if t.k == .word, reserved.contains(str(t).uppercased()) { return }
+                cols.append(name(t))
+            }
+            while k < b {
+                if isPunct(k, 40) { depth += 1 } else if isPunct(k, 41) { depth -= 1 }
+                else if isPunct(k, 44), depth == 0 { flush(); k += 1; continue }
+                else if depth == 0, upper(k) == "FROM" { break }
+                item.append(k)
+                k += 1
+            }
+            flush()
+            return cols
+        }
+        // WITH [RECURSIVE] name [(columns)] AS [[NOT] MATERIALIZED] ( query ) [, …]
+        var scan = 0
+        while scan < toks.count {
+            guard upper(scan) == "WITH" else { scan += 1; continue }
+            var k = scan + 1
+            if upper(k) == "RECURSIVE" { k += 1 }
+            while isName(k) {
+                let cteName = name(toks[k])
+                k += 1
+                var explicit: [String] = []
+                if isPunct(k, 40) {
+                    let e = closing(k)
+                    var j = k + 1
+                    while j < min(e, toks.count) { if isName(j) { explicit.append(name(toks[j])) }; j += 1 }
+                    k = e + 1
+                }
+                guard upper(k) == "AS" else { break }
+                k += 1
+                if upper(k) == "NOT" { k += 1 }
+                if upper(k) == "MATERIALIZED" { k += 1 }
+                guard isPunct(k, 40) else { break }
+                let e = closing(k)
+                ctes[cteName.lowercased()] = explicit.isEmpty ? selectColumns(from: k + 1, to: min(e, toks.count)) : explicit
+                cteNames.append(cteName)
+                k = e + 1
+                guard isPunct(k, 44) else { break }
+                k += 1
+            }
+            scan = max(k, scan + 1)
         }
 
         var items: [(Suggestion, rank: Int, tier: Int)] = []
@@ -373,17 +489,18 @@ enum SQLCompletion {
                 tableContext = clause(before: qualStart - 1, toks, str: str) == "FROM"
             }
             if tableContext {
+                for c in cteNames { if let m = tier(c) { items.append((Suggestion(text: ident(c), kind: .table, detail: "WITH"), -1, m)) } }
                 addTables(schema: nil, rank: 0, qualifyOthers: true)
                 addSchemas(rank: 2)
                 addKeywords(rank: 3)
             } else {
                 var named = Set<String>()
-                for m in mentions {
+                for m in scoped {
                     guard let t = findTable(schema: m.schema, m.table) else { continue }
                     let key = (t.schema ?? "") + "." + t.name
                     if named.insert(key).inserted { addColumns(t, rank: 0, loose: true) }
                 }
-                for m in mentions {
+                for m in scoped {
                     if let a = m.alias, let mt = tier(a) { items.append((Suggestion(text: ident(a), kind: .alias, detail: m.table), 1, mt)) }
                 }
                 addKeywords(rank: 2)
@@ -478,10 +595,16 @@ enum SQLCompletion {
 
     /// Tables after FROM, JOIN, UPDATE and INTO (and after commas in a FROM list), with their aliases.
     static func mentions(_ toks: [Token], partial: Int?, str: (Token) -> String, name: (Token) -> String, u: [UInt16]) -> [Mention] {
+        mentionsAt(toks, partial: partial, str: str, name: name, u: u).map(\.mention)
+    }
+
+    /// `mentions`, each with the index of the token its name starts at.
+    static func mentionsAt(_ toks: [Token], partial: Int?, str: (Token) -> String, name: (Token) -> String, u: [UInt16])
+        -> [(mention: Mention, at: Int)] {
         let stop: Set<String> = ["WHERE", "ON", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "NATURAL", "GROUP", "ORDER",
                                  "LIMIT", "SET", "USING", "UNION", "HAVING", "WINDOW", "VALUES", "SELECT", "LATERAL", "AS", "WITH",
                                  "RETURNING", "OFFSET", "FETCH", "FOR", "EXCEPT", "INTERSECT", "DEFAULT", "OUTPUT", "WHEN", "STRAIGHT_JOIN"]
-        var out: [Mention] = []
+        var out: [(mention: Mention, at: Int)] = []
         var clause = ""
         var i = 0
         func isIdent(_ k: Int) -> Bool {
@@ -500,6 +623,7 @@ enum SQLCompletion {
                 start = i + 1
             }
             guard var k = start, isIdent(k) else { i += 1; continue }
+            let first = k
             var parts = [name(toks[k])]
             k += 1
             while k + 1 < toks.count, toks[k].k == .punct, u[toks[k].start] == 46, isIdent(k + 1) {
@@ -509,7 +633,7 @@ enum SQLCompletion {
             var alias: String?
             if k < toks.count, toks[k].k == .word, str(toks[k]).uppercased() == "AS" { k += 1 }
             if isIdent(k) { alias = name(toks[k]); k += 1 }
-            out.append(Mention(schema: parts.count >= 2 ? parts[parts.count - 2] : nil, table: parts[parts.count - 1], alias: alias))
+            out.append((Mention(schema: parts.count >= 2 ? parts[parts.count - 2] : nil, table: parts[parts.count - 1], alias: alias), first))
             i = k
         }
         return out

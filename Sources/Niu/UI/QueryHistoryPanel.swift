@@ -95,16 +95,21 @@ private struct HistoryList: View {
                     ForEach(list) { e in
                         HistoryRow(entry: e, showConnection: scope != "")
                             .tag(e.id)
-                            .contextMenu { actions(e) }
-                            .onTapGesture(count: 2) { model.editor.insert(e.sql) }
                     }
+                }
+                // The list's own double-click (and Return): a tap gesture on the rows stopped answering once the
+                // row was selected.
+                .contextMenu(forSelectionType: HistoryEntry.ID.self) { ids in
+                    if let e = list.first(where: { ids.contains($0.id) }) { actions(e) }
+                } primaryAction: { ids in
+                    if let e = list.first(where: { ids.contains($0.id) }) { model.editor.insertStatement(e.sql) }
                 }
                 .listStyle(.plain)
             }
             Divider()
             BottomBar {
                 if let e = list.first(where: { $0.id == selection }) {
-                    Button { model.editor.insert(e.sql) } label: { Image(systemName: "text.insert") }.iconControl(L("Insert into the editor"))
+                    Button { model.editor.insertStatement(e.sql) } label: { Image(systemName: "text.insert") }.iconControl(L("Insert into the editor"))
                     Button { model.openInNewTab(e.sql) } label: { Image(systemName: "plus.square.on.square") }.iconControl(L("Open in a new query tab"))
                     Button { copyToPasteboard(e.sql) } label: { Image(systemName: "doc.on.doc") }.iconControl(L("Copy"))
                     Button { model.beginSave(e.sql) } label: { Image(systemName: "bookmark") }.iconControl(L("Save as a saved query…"))
@@ -127,7 +132,7 @@ private struct HistoryList: View {
     }
 
     @ViewBuilder private func actions(_ e: HistoryEntry) -> some View {
-        Button("Insert into Editor") { model.editor.insert(e.sql) }
+        Button("Insert into Editor") { model.editor.insertStatement(e.sql) }
         Button("Open in New Query Tab") { model.openInNewTab(e.sql) }
         Button("Copy") { copyToPasteboard(e.sql) }
         Button("Save As…") { model.beginSave(e.sql) }
@@ -214,11 +219,14 @@ private struct SavedQueriesList: View {
                             ForEach(qs) { q in
                                 SavedRow(query: q, foreign: q.connectionID != nil && q.connectionID != myID, current: q.id == model.savedQueryID)
                                     .tag(q.id)
-                                    .contextMenu { actions(q) }
-                                    .onTapGesture(count: 2) { open(q) }
                             }
                         }
                     }
+                }
+                .contextMenu(forSelectionType: SavedQuery.ID.self) { ids in
+                    if let q = items.first(where: { ids.contains($0.id) }) { actions(q) }
+                } primaryAction: { ids in
+                    if let q = items.first(where: { ids.contains($0.id) }) { open(q) }
                 }
                 .listStyle(.sidebar)
             }
@@ -226,7 +234,7 @@ private struct SavedQueriesList: View {
             BottomBar {
                 if let q = items.first(where: { $0.id == selection }) {
                     Button { open(q) } label: { Image(systemName: "plus.square.on.square") }.iconControl(L("Open in a new query tab"))
-                    Button { model.editor.insert(q.sql) } label: { Image(systemName: "text.insert") }.iconControl(L("Insert into the editor"))
+                    Button { model.editor.insertStatement(q.sql) } label: { Image(systemName: "text.insert") }.iconControl(L("Insert into the editor"))
                     Button { editing = q } label: { Image(systemName: "pencil") }.iconControl(L("Rename or edit…"))
                     Button { overwriting = q } label: { Image(systemName: "square.and.arrow.down.on.square") }.iconControl(L("Overwrite with the editor's text…"))
                     Button { deleting = q } label: { Image(systemName: "minus") }.iconControl(L("Delete…"))
@@ -267,7 +275,7 @@ private struct SavedQueriesList: View {
 
     @ViewBuilder private func actions(_ q: SavedQuery) -> some View {
         Button("Open in New Query Tab") { open(q) }
-        Button("Insert into Editor") { model.editor.insert(q.sql) }
+        Button("Insert into Editor") { model.editor.insertStatement(q.sql) }
         Button("Copy") { copyToPasteboard(q.sql) }
         Divider()
         Button("Rename or Edit…") { editing = q }

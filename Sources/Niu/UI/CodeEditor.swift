@@ -69,6 +69,26 @@ final class EditorHandle {
     func insert(_ text: String) {
         textView?.insertText(text, replacementRange: textView?.selectedRange() ?? NSRange())
     }
+
+    /// Inserts a statement brought from the history or the saved queries: on a line of its own and ended with `;`,
+    /// so it does not run together with what is already there or with the next one inserted. The editor takes
+    /// the focus, with the cursor after it.
+    func insertStatement(_ sql: String) {
+        guard let tv = textView else { return }
+        let sel = tv.selectedRange()
+        let before = (tv.string as NSString).substring(to: min(sel.location, (tv.string as NSString).length))
+        tv.window?.makeFirstResponder(tv)
+        tv.insertText(Self.statementInsertion(sql, before: before), replacementRange: sel)
+    }
+
+    /// What `insertStatement` inserts after `before` (the editor's text up to the cursor).
+    nonisolated static func statementInsertion(_ sql: String, before: String) -> String {
+        var s = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        if !s.hasSuffix(";") { s += ";" }
+        let lead = before.isEmpty || before.hasSuffix("\n") ? "" : "\n"
+        return lead + s + "\n"
+    }
 }
 
 struct CodeEditor: NSViewRepresentable {

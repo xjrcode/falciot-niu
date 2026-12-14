@@ -1299,7 +1299,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - The pane: the clock button in a query tab's header (⌘Y, View › Query History) shows a pane at the right of the
   editor, with History and Saved tabs. History: search (text, connection, database; case and accents ignored), a
   connection filter (this connection, all, each other connection seen), newest first, a warning mark and the error on
-  failed runs. Double-click inserts into the editor; the selected entry's buttons and the context menu: Insert into
+  failed runs. Double-click (or Return) inserts into the editor, on a line of its own and ended with `;`, and the editor takes the focus; the selected entry's buttons and the context menu: Insert into
   Editor, Open in New Query Tab, Copy, Save As… (into saved queries), Delete Entry. The trash menu clears this
   connection's history or all of it, after a confirmation that says it cannot be undone and that saved queries stay.
 - Saved queries: name, optional group, optional connection (Only for <connection>). Save Query… (⌥⌘S, the button in
