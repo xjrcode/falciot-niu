@@ -75,6 +75,8 @@ final class TableTabModel: PendingSource {
     var showFilters = false { didSet { filtersChanged() } }
     /// The remembered filter has been read back (or there was none): from then on changes are kept.
     @ObservationIgnored private var filterMemoryOn = false
+    /// The remembered sort has been read back (or there was none).
+    @ObservationIgnored private var sortRead = false
     /// A followed link set the filter and the person has not changed it since: what is remembered stays as it was
     /// before the link (its rows are the link's, for this visit), until the person's next change of the filter.
     @ObservationIgnored private(set) var linkHolds = false
@@ -267,7 +269,7 @@ final class TableTabModel: PendingSource {
             gridChoice = next
             gridChoiceRead = true
             GridColumnChoices.set(widthKey, next)
-            if let s = order, hiddenColumns.contains(s.column) { order = nil }
+            if let s = order, hiddenColumns.contains(s.column) { order = nil; sortChanged() }
             gridActions.memory["data"]?.columnOrder = nil
             reload()
         }
@@ -318,6 +320,8 @@ final class TableTabModel: PendingSource {
                     gridChoiceRead = true
                     gridChoice = GridColumnChoices.choice(widthKey)
                 }
+                // The remembered sort, now that the columns and the choice are known (a tab opened by a link too).
+                if !sortRead { restoreSort() }
                 let whereSQL = applied?.sql, off = offset
                 let list = GridColumns.selectList(columns: columns.map(\.name), choice: gridChoice, locked: lockedColumns,
                                                   defaultOrder: TablePrefs.value.gridColumnOrder)
@@ -386,6 +390,8 @@ final class TableTabModel: PendingSource {
         Self.markLinks(&g, foreignKeys)
         Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind)
         g.numberColumns = GridData.numberColumns(g.columns, dialect: dialect)
+        // The header shows the sort the page was read in (a remembered one too).
+        if let o = order, let i = g.columns.firstIndex(where: { $0.name == o.column }) { g.sorted = GridSort(column: i, ascending: o.asc) }
         grid = g
         selection = []
     }
@@ -569,8 +575,37 @@ final class TableTabModel: PendingSource {
         let name = grid.columns[index].name
         guarded { [weak self] in
             self?.order = (name, asc)
+            self?.sortChanged()
             self?.reload(keepPage: false)
         }
+    }
+
+    /// Back to the default order (Settings): the remembered sort is forgotten.
+    func clearSort() {
+        guard order != nil else { return }
+        guarded { [weak self] in
+            self?.order = nil
+            self?.sortChanged()
+            self?.reload(keepPage: false)
+        }
+    }
+
+    /// A column title's menu: Filter… (a row for the column), Filter by This Value (These Values) when rows are
+    /// selected, then sort by it either way, or clear the sort.
+    func headerMenu(column index: Int) -> [GridMenuItem] {
+        guard index < grid.columns.count else { return [] }
+        var items: [GridMenuItem] = []
+        if filterColumns.contains(where: { $0.name == grid.columns[index].name }) {
+            items.append(GridMenuItem(title: L("Filter…")) { [weak self] in self?.addColumnFilter(index) })
+            if !selection.isEmpty { items += filterMenuItems(rows: selection, col: index) }
+            items.append(.separator)
+        }
+        items += [
+            GridMenuItem(title: L("Sort Ascending")) { [weak self] in self?.sort(column: index, asc: true) },
+            GridMenuItem(title: L("Sort Descending")) { [weak self] in self?.sort(column: index, asc: false) },
+        ]
+        if order != nil { items.append(GridMenuItem(title: L("Clear Sort")) { [weak self] in self?.clearSort() }) }
+        return items
     }
 
     func nextPage() {
@@ -592,7 +627,29 @@ final class TableTabModel: PendingSource {
     /// The filter as kept for the table.
     var filterState: TableFilterState {
         TableFilterState(rules: filters, combine: combine, showBar: showFilters, running: applied?.rules,
-                         runningCombine: applied?.combine ?? .and)
+                         runningCombine: applied?.combine ?? .and, sort: order.map { TableSort(column: $0.column, ascending: $0.asc) })
+    }
+
+    /// The sort changed (a header click, Clear Sort, its column left out): kept with the table's entry. Only the sort:
+    /// while a followed link holds the filter, what is remembered of the filter stays as it was.
+    private func sortChanged() {
+        guard filterMemoryOn else { return }
+        var st = TableFilterMemory.state(widthKey) ?? TableFilterState()
+        st.sort = order.map { TableSort(column: $0.column, ascending: $0.asc) }
+        TableFilterMemory.set(widthKey, st)
+    }
+
+    /// The first load, once the column choice is read: the remembered sort, so the first page is already in that
+    /// order. One on a column the table no longer has, or that the Columns popover leaves out, is dropped and
+    /// forgotten (as the popover drops a sort on a column it hides).
+    private func restoreSort() {
+        sortRead = true
+        guard order == nil, let s = TableFilterMemory.state(widthKey)?.sort else { return }
+        if columns.contains(where: { $0.name == s.column }) && !hiddenColumns.contains(s.column) {
+            order = (s.column, s.ascending)
+        } else {
+            sortChanged()
+        }
     }
 
     private func filtersChanged() {
@@ -738,6 +795,111 @@ final class TableTabModel: PendingSource {
             applied = nil
             if had { reload(keepPage: false) }
         }
+    }
+
+    // MARK: filtering from the grid
+
+    /// What Filter by This Value (These Values) would put in the bar for data column `col` of `rows`: `=` the value,
+    /// IN the distinct values (written as the bar's IN reads them), or IS NULL; booleans as `true` / `false` where the
+    /// bar reads those. `problem`: why it cannot (the item is shown dimmed with it as tooltip); `note`: what the tooltip says
+    /// of a filter that leaves something out (NULLs among other values: Match all / Match any is the bar's one choice,
+    /// kept with the person's rows, so it is not switched to OR to add IS NULL).
+    struct ValueFilterOffer: Sendable {
+        var rule: FilterRule?
+        var problem: String?
+        var note: String?
+    }
+
+    func valueFilter(rows: IndexSet, col: Int) -> ValueFilterOffer? {
+        guard col < grid.columns.count, !rows.isEmpty else { return nil }
+        let name = grid.columns[col].name
+        guard let fc = filterColumns.first(where: { $0.name == name }) else { return nil }
+        let list = rows.filter { $0 < grid.rows.count }
+        if list.contains(where: { grid.inserted.contains($0) || grid.edited[$0]?.contains(col) == true }) {
+            return ValueFilterOffer(problem: L("This value is not saved yet: save or revert it first."))
+        }
+        let cells: [Cell] = list.map { col < grid.rows[$0].count ? grid.rows[$0][col] : nil }
+        return Self.valueFilter(cells, column: fc, boolean: grid.boolColumns.contains(col), dialect: dialect)
+    }
+
+    /// The same for the values `cells` of column `fc` (`boolean`: the grid shows it as TRUE / FALSE). Pure: tested.
+    nonisolated static func valueFilter(_ cells: [Cell], column fc: FilterColumn, boolean: Bool, dialect: SQLDialect) -> ValueFilterOffer {
+        if cells.contains(where: { $0.map { $0.count > DataGrid.Coordinator.cellLimit } ?? false }) {
+            return ValueFilterOffer(problem: L("The value is longer than a cell shows: use Contains in the filter bar."))
+        }
+        if !FilterSQL.searchable(fc, dialect) {
+            return ValueFilterOffer(problem: L("Values of this type cannot be compared with ="))
+        }
+        // true / false where the bar reads them as a boolean (PostgreSQL, SQL Server's bit, BigQuery); elsewhere (SQLite's
+        // BOOL, MySQL's tinyint(1): numbers to the filter) the value as stored, 0 or 1, which the bar reads the same way.
+        let isBool = boolean && SQLTypeClass.of(fc.type, dialect: dialect) == .boolean
+        var distinct: [String] = []
+        for case let v? in cells {
+            let shown = isBool ? (SQLValue.boolValue(v).map { $0 ? "true" : "false" } ?? v) : v
+            if !distinct.contains(shown) { distinct.append(shown) }
+        }
+        let hasNull = cells.contains { $0 == nil }
+        var r = FilterRule(enabled: true, target: .column(fc.name))
+        if distinct.isEmpty { r.op = .isNull }
+        else if distinct.count == 1 { r.op = .equal; r.value = distinct[0] }
+        else { r.op = .inList; r.value = distinct.map(listItem).joined(separator: ", ") }
+        do { _ = try FilterSQL.columnClause(r, column: fc, dialect: dialect) } catch let p as ValueProblem {
+            return ValueFilterOffer(problem: p.message)
+        } catch { return ValueFilterOffer(problem: error.localizedDescription) }
+        let note = hasNull && !distinct.isEmpty ? L("NULL is left out: Match all / Match any stays as the bar has it.") : nil
+        return ValueFilterOffer(rule: r, note: note)
+    }
+
+    /// One value of an IN list as the bar reads it (`FilterSQL.list`): quoted, its quotes doubled, when it has a comma,
+    /// a quote at its start, spaces around it, or is empty.
+    nonisolated static func listItem(_ v: String) -> String {
+        let plain = !v.isEmpty && !v.contains(",") && v.first != "'" && v.first != "\"" && v.trimmingCharacters(in: .whitespaces) == v
+        return plain ? v : "'" + v.replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    /// The grid's Filter by This Value (These Values) for `rows` and data column `col`; none for a column the
+    /// filter does not know.
+    func filterMenuItems(rows: IndexSet, col: Int) -> [GridMenuItem] {
+        guard let offer = valueFilter(rows: rows, col: col) else { return [] }
+        let title = rows.count > 1 ? L("Filter by These Values") : L("Filter by This Value")
+        return [GridMenuItem(title: title, enabled: offer.rule != nil, toolTip: offer.problem ?? offer.note) { [weak self] in
+            self?.filterByValue(rows: rows, col: col)
+        }]
+    }
+
+    /// Filter by This Value: the row (`valueFilter`) put in the bar as a followed link puts its rows (one that already
+    /// says the same is reused; every other row unticked, none removed), the bar shown, and Apply All run, so only it
+    /// runs. Asks first about unsaved changes, like any filter; kept with the table like any change of the filter.
+    func filterByValue(rows: IndexSet, col: Int) {
+        guard let rule = valueFilter(rows: rows, col: col)?.rule else { return }
+        let m = ForeignKeyCatalog.merge(rules: [rule], into: filters, marks: linkMarks, mark: false)
+        let sql: String?
+        do { sql = try FilterSQL.build(m.applied, combine: combine, columns: filterColumns, dialect: dialect) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        guarded { [weak self] in
+            guard let self else { return }
+            filters = m.filters
+            linkMarks = m.marks
+            filterErrors = [:]
+            showFilters = true
+            applied = sql.map { AppliedFilter(rules: m.applied, combine: combine, sql: $0) }
+            reload(keepPage: false)
+        }
+    }
+
+    /// A column title's Filter…: a ticked row on that column added at the end (the others as they are), the bar shown
+    /// and the row's value field focused. Nothing runs until the person applies.
+    func addColumnFilter(_ col: Int) {
+        guard col < grid.columns.count else { return }
+        var r = newRule()
+        r.target = .column(grid.columns[col].name)
+        r.enabled = true
+        if !r.op.needsValue { r.op = .equal }
+        filters.append(r)
+        showFilters = true
+        focus(r.id)
     }
 
     // MARK: links (foreign keys)
@@ -1272,6 +1434,7 @@ struct TableTabView: View {
                         onSort: { c, asc in model.sort(column: c, asc: asc) },
                         onDeleteRows: { model.deleteRows($0) },
                         onCopySQL: { model.insertSQL($0) },
+                        headerMenu: { model.headerMenu(column: $0) },
                         cellMenu: model.isView ? nil : { rows, c in
                             let values = CellValueMenu.items(model, rows: rows, col: c)
                             let links = model.linkMenuItems(rows: rows, col: c)
@@ -1283,7 +1446,8 @@ struct TableTabView: View {
                         },
                         links: { r, c, dir in model.linkItems(row: r, col: c, direction: dir) },
                         valueChoices: { r, c in model.valueChoices(row: r, col: c) },
-                        onChoose: { r, c, ch in model.choose(row: r, col: c, ch) }), actions: model.gridActions)
+                        onChoose: { r, c, ch in model.choose(row: r, col: c, ch) },
+                        filterMenu: { rows, c in model.filterMenuItems(rows: rows, col: c) }), actions: model.gridActions)
                     .widths(model.widthKey)
                     .remembers("data")
                     .frame(minWidth: 300)
@@ -2147,8 +2311,12 @@ struct TallValueField: View {
 /// Screenshot mode only: a menu's items drawn as the open menu looks.
 struct MenuPicture: View {
     let items: [GridMenuItem]
-    /// The first item that can be chosen is drawn highlighted.
-    private var highlighted: Int { items.firstIndex { !$0.isHeader && !$0.title.isEmpty } ?? 0 }
+    /// The item drawn highlighted (by title); nil: the first that can be chosen.
+    var highlight: String? = nil
+    private var highlighted: Int {
+        if let h = highlight, let i = items.firstIndex(where: { $0.title == h }) { return i }
+        return items.firstIndex { !$0.isHeader && !$0.title.isEmpty } ?? 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2161,7 +2329,7 @@ struct MenuPicture: View {
                         .padding(.horizontal, 10).padding(.vertical, 3)
                 } else {
                     Text(verbatim: it.title).font(.system(size: 13))
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(it.enabled ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).padding(.vertical, 3)
                         .background(i == highlighted ? Color.paletteSelection : Color.clear, in: RoundedRectangle(cornerRadius: 4))

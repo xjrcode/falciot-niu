@@ -1725,6 +1725,12 @@
 "No value matches “%@”." = "Ningún valor coincide con «%@».";
 "Search columns" = "Buscar columnas";
 "No column matches “%@”." = "Ninguna columna coincide con «%@».";
+"Filter by These Values" = "Filtrar por estos valores";
+"Filter…" = "Filtrar…";
+"This value is not saved yet: save or revert it first." = "Este valor aún no está guardado: guárdalo o recupéralo primero.";
+"The value is longer than a cell shows: use Contains in the filter bar." = "El valor es más largo de lo que muestra una celda: usa Contiene en la barra de filtros.";
+"Values of this type cannot be compared with =" = "Los valores de este tipo no se pueden comparar con =";
+"NULL is left out: Match all / Match any stays as the bar has it." = "NULL queda fuera: Cumplir todas / Cumplir alguna se queda como lo tiene la barra.";
 "Filter columns list" = "Lista de columnas del filtro";
 "Row panel fields" = "Campos del panel de fila";
 "Table grid" = "Columnas de la tabla";

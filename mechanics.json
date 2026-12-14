@@ -1328,6 +1328,30 @@
       "unit": "ms"
     },
     {
+      "name": "grid_mark_room_referenced_by",
+      "group": "browsing",
+      "value": 18,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_mark_room_outgoing",
+      "group": "browsing",
+      "value": 16,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_mark_room_value_list",
+      "group": "browsing",
+      "value": 14,
+      "unit": "pt"
+    },
+    {
+      "name": "grid_value_filter_max_chars",
+      "group": "browsing",
+      "value": 300,
+      "unit": "characters"
+    },
+    {
       "name": "row_panel_value_menu_width",
       "group": "browsing",
       "value": 22,

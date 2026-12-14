@@ -8,9 +8,12 @@ import AppKit
 /// "Referenced by" counts), fk-menu (refunds: the two targets of order_id drawn open), fk-referenced (orders: the
 /// referenced-by menu of a row drawn open), fk-follow (customers after following an order's customer: the link's row
 /// applied, the person's own row kept unticked), bulk-panel (three orders selected, status staged for all, the other
-/// fields "Multiple values" or common) and bulk-review (Review Changes: one UPDATE of one column for the three rows).
+/// fields "Multiple values" or common) and bulk-review (Review Changes: one UPDATE of one column for the three rows);
+/// filter-menu (a cell's context menu with Filter by This Value) and filter-header-menu (a column title's menu with
+/// Filter…, Filter by These Values for two selected orders and the sort items), both drawn open.
 extension ScreenshotRunner {
-    static let foreignKeyViews: Set<String> = ["fk-grid", "fk-menu", "fk-referenced", "fk-follow", "bulk-panel", "bulk-review", "fk-panel"]
+    static let foreignKeyViews: Set<String> = ["fk-grid", "fk-menu", "fk-referenced", "fk-follow", "bulk-panel", "bulk-review", "fk-panel",
+                                                 "filter-menu", "filter-header-menu"]
 
     static let foreignKeyDemoSQL = """
         CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY, order_id INTEGER UNIQUE REFERENCES orders(id), number TEXT, issued_at TEXT);
@@ -36,6 +39,17 @@ extension ScreenshotRunner {
             case "fk-menu": open(ws, "refunds") { m in menu(m, row: 0, col: "order_id", .outgoing) }
             case "fk-referenced": open(ws, "orders") { m in menu(m, row: 0, col: "id", .incoming) }
             case "fk-follow": follow(ws)
+            case "filter-menu", "filter-header-menu": open(ws, "orders") { m in
+                // A cell's menu (status of the second order) and a column title's (status, two orders selected),
+                // as the grid builds them, drawn open.
+                let header = view == "filter-header-menu"
+                m.selection = header ? IndexSet([1, 3]) : IndexSet(integer: 1)
+                var waited = 0
+                after({ waited += 1; return waited > 20 }) {
+                    m.gridActions.drawMenu(row: 1, col: col(m, "status"), header: header,
+                                           highlight: L(header ? "Filter…" : "Filter by This Value"))
+                }
+            }
             case "bulk-panel", "bulk-review": bulk(ws, review: view == "bulk-review")
             case "fk-panel": open(ws, "orders") { m in
                 // The Row panel's marks: id (referenced by invoices and refunds) live, customer_id (a key) drawn.

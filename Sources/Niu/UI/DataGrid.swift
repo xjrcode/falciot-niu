@@ -118,6 +118,10 @@ final class GridActions {
     }
     /// Screenshot mode: the link menu of a cell drawn open in place (a menu is a window of its own).
     func drawLinkMenu(row: Int, col: Int, _ direction: GridLinkDirection) { coordinator?.drawLinkMenu(row: row, col: col, direction) }
+    /// Screenshot mode: a cell's context menu (or its column title's) drawn open in place.
+    func drawMenu(row: Int, col: Int, header: Bool, highlight: String? = nil) {
+        coordinator?.drawMenu(row: row, col: col, header: header, highlight: highlight)
+    }
     /// Selects `row` and scrolls it (and the data column `column`, when given) into view. False before the grid is shown
     /// or when the row is not there.
     @discardableResult func reveal(row: Int, column: Int?) -> Bool { coordinator?.reveal(row: row, column: column) ?? false }
@@ -155,6 +159,9 @@ struct GridMenuItem {
     var children: [GridMenuItem]? = nil
     /// A section title (disabled, runs nothing).
     var isHeader = false
+    /// False: shown dimmed (its `toolTip` says why).
+    var enabled = true
+    var toolTip: String? = nil
     var action: () -> Void = {}
     static var separator: GridMenuItem { GridMenuItem(title: "") {} }
     static func header(_ title: String) -> GridMenuItem { GridMenuItem(title: title, isHeader: true) }
@@ -192,6 +199,9 @@ struct GridCallbacks {
     var valueChoices: ((Int, Int) -> [ValueChoice]?)? = nil
     /// An entry of that list chosen for (row, column).
     var onChoose: ((Int, Int, ValueChoice) -> Void)? = nil
+    /// Items of a cell's menu for the rows (the selection, or the row right-clicked) and the clicked data column, in a
+    /// group of their own after the copy items (Filter by This Value).
+    var filterMenu: ((IndexSet, Int) -> [GridMenuItem])? = nil
 }
 
 /// A fast spreadsheet-like grid built on NSTableView (cells are reused, so large results
@@ -315,6 +325,7 @@ struct DataGrid: NSViewRepresentable {
             if c.version != data.version {
                 c.version = data.version
                 c.data = data
+                c.resizeForMarks()
                 // reloadData drops the selection here (without telling the delegate): an edit in place (a typed value, a
                 // chosen value, space on a boolean) would leave the row unselected while the model still has it, and the
                 // next key would go nowhere. Put it back.
@@ -356,6 +367,7 @@ struct DataGrid: NSViewRepresentable {
                 } else if !table.sortDescriptors.isEmpty {
                     table.sortDescriptors = []
                 }
+                c.showSortIndicator(data.sorted)
                 c.applyingSort = false
             }
             // Push the selection only when the model changed it (a reload clearing it, say), so a redraw in the
@@ -413,6 +425,7 @@ struct DataGrid: NSViewRepresentable {
         func rebuildColumns() {
             guard let table else { return }
             for col in table.tableColumns { table.removeTableColumn(col) }
+            sizedMarks = [:]
             if showRowNumbers {
                 let rn = NSTableColumn(identifier: .init("#"))
                 rn.title = ""
@@ -432,22 +445,65 @@ struct DataGrid: NSViewRepresentable {
                 // in the same font.
                 col.headerCell.attributedStringValue = GridMetrics.headerTitle(info.name)
                 col.headerToolTip = info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)"
-                // An empty string shows a placeholder: its width counts.
-                let empty = L("empty string")
-                let metadata = parent.data.metadata
-                let samples = parent.data.rows.prefix(40).map { r -> String in
-                    let v = r.count > i ? (r[i] ?? "NULL") : ""
-                    if parent.data.boolColumns.contains(i), let b = BoolColumn.display(v) { return b }
-                    return (v.isEmpty && r.count > i && !metadata ? empty : v.replacingOccurrences(of: "\n", with: "↵ "))
-                }
                 col.minWidth = 36
-                col.width = parent.widthKey.flatMap { ColumnWidths.width($0, info.name) }
-                    ?? GridMetrics.columnWidth(name: info.name, samples: samples, font: font) + (parent.data.choiceColumns.contains(i) && parent.editable ? 14 : 0)
+                sizedMarks[i] = markRoom(i, parent.data)
+                col.width = parent.widthKey.flatMap { ColumnWidths.width($0, info.name) } ?? automaticWidth(i, parent.data)
                 col.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true)
                 table.addTableColumn(col)
             }
             applyColumnOrder()
             columnsChanged()
+        }
+
+        /// The room data column `i`'s marks take in its cells (`GridCellContent.markRoom`).
+        func markRoom(_ i: Int, _ d: GridData) -> CGFloat {
+            GridCellContent.markRoom(hasIn: d.inLinks.contains(i), hasOut: d.outLinks.contains(i),
+                                     hasChoice: d.choiceColumns.contains(i) && parent.editable)
+        }
+
+        /// A column's starting width: its name and its first 40 values (an empty string's placeholder counts), and the
+        /// room its marks take.
+        func automaticWidth(_ i: Int, _ d: GridData) -> CGFloat {
+            let empty = L("empty string")
+            let samples = d.rows.prefix(40).map { r -> String in
+                let v = r.count > i ? (r[i] ?? "NULL") : ""
+                if d.boolColumns.contains(i), let b = BoolColumn.display(v) { return b }
+                return (v.isEmpty && r.count > i && !d.metadata ? empty : v.replacingOccurrences(of: "\n", with: "↵ "))
+            }
+            return GridMetrics.columnWidth(name: i < d.columns.count ? d.columns[i].name : "", samples: samples, font: font, marks: markRoom(i, d))
+        }
+
+        /// The mark room each column's width was worked out with, by data column.
+        var sizedMarks: [Int: CGFloat] = [:]
+
+        /// The marks came after the columns were sized (a table's foreign keys are read after its first page): a
+        /// column whose marks changed takes its starting width again, with their room, unless the person set its width.
+        func resizeForMarks() {
+            guard let table else { return }
+            sizingColumns = true
+            defer { sizingColumns = false }
+            for col in table.tableColumns where col.identifier.rawValue != "#" {
+                guard let i = Int(col.identifier.rawValue.dropFirst()), i < data.columns.count else { continue }
+                let room = markRoom(i, data)
+                guard room != sizedMarks[i] else { continue }
+                sizedMarks[i] = room
+                if let key = parent?.widthKey, ColumnWidths.width(key, data.columns[i].name) != nil { continue }
+                col.width = automaticWidth(i, data)
+            }
+        }
+
+        /// The header's arrow on the sorted column (none elsewhere). A click on a title draws it itself; a sort the
+        /// model sets (a remembered one, the server's) does not, so it is drawn here.
+        func showSortIndicator(_ sort: GridSort?) {
+            guard let table else { return }
+            var sortedColumn: NSTableColumn?
+            for col in table.tableColumns {
+                let mine = sort.map { col.identifier.rawValue == "c\($0.column)" } ?? false
+                let image = mine ? NSImage(named: sort?.ascending == true ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") : nil
+                if table.indicatorImage(in: col) != image { table.setIndicatorImage(image, in: col) }
+                if mine { sortedColumn = col }
+            }
+            if table.highlightedTableColumn != sortedColumn { table.highlightedTableColumn = sortedColumn }
         }
 
         /// The memory of this grid (`DataGrid.memoryKey`), read or written.
@@ -562,10 +618,8 @@ struct DataGrid: NSViewRepresentable {
                 let v = r.count > i ? (r[i] ?? "NULL") : ""
                 return v.isEmpty && r.count > i && !data.metadata ? empty : v.replacingOccurrences(of: "\n", with: "↵ ")
             }
-            var w = GridMetrics.fitWidth(name: data.columns[i].name, samples: samples, font: font)
-            if data.outLinks.contains(i) { w += 18 }
-            if data.inLinks.contains(i) { w += 18 }
-            col.width = w   // reported through tableViewColumnDidResize, and kept
+            col.width = GridMetrics.fitWidth(name: data.columns[i].name, samples: samples, font: font, marks: markRoom(i, data))
+            // reported through tableViewColumnDidResize, and kept
         }
 
         /// Row views are reused like cells: a new row view for each row coming into view cost most of a scroll step
@@ -819,7 +873,7 @@ struct DataGrid: NSViewRepresentable {
         }
 
         /// Cells show at most this many characters of a value.
-        static let cellLimit = 300
+        nonisolated static let cellLimit = 300
 
         /// Whether a value is longer than a cell shows (in O(limit), whatever the value's length).
         static func isCut(_ v: Cell) -> Bool {
@@ -957,6 +1011,21 @@ struct DataGrid: NSViewRepresentable {
 
         private var menuPicture: NSView?
 
+        /// Screenshot mode: the menu a right-click on the cell (`header` false) or on the column's title opens, as
+        /// the grid builds it, drawn open in place.
+        func drawMenu(row: Int, col: Int, header: Bool, highlight: String?) {
+            guard let table, let c = tableColumnIndex(col) else { return }
+            let menu = header ? headerMenu(column: c) : menu(for: row, column: c)
+            let items = (menu?.items ?? []).map { i in i.isSeparatorItem ? GridMenuItem.separator : GridMenuItem(title: i.title, enabled: i.action != nil) }
+            menuPicture?.removeFromSuperview()
+            let host = NSHostingView(rootView: MenuPicture(items: items, highlight: highlight).fixedSize())
+            let top = table.visibleRect.minY + (table.enclosingScrollView?.contentView.contentInsets.top ?? 0)
+            let rect = header ? NSRect(x: table.rect(ofColumn: c).minX, y: top, width: 0, height: 0) : table.frameOfCell(atColumn: c, row: row)
+            host.frame = NSRect(origin: NSPoint(x: rect.minX + 4, y: rect.maxY + 1), size: host.fittingSize)
+            table.addSubview(host)
+            menuPicture = host
+        }
+
         /// Screenshot mode: the items of a cell's link menu drawn under the cell, as the open menu looks.
         func drawLinkMenu(row: Int, col: Int, _ dir: GridLinkDirection) {
             guard let table, let c = tableColumnIndex(col) else { return }
@@ -1051,6 +1120,15 @@ struct DataGrid: NSViewRepresentable {
             m.addItem(item("Copy Rows as CSV", #selector(copyCSV)))
             m.addItem(item("Copy Rows as JSON", #selector(copyJSON)))
             if parent.callbacks.onCopySQL != nil { m.addItem(item("Copy Rows as INSERT", #selector(copyInsert))) }
+            // The column the menu is for (a right-click's, or the one a picture names).
+            let dataColumn = table.flatMap { t -> Int? in
+                guard column >= 0, column < t.tableColumns.count, t.tableColumns[column].identifier.rawValue != "#" else { return nil }
+                return Int(t.tableColumns[column].identifier.rawValue.dropFirst())
+            }
+            if let f = parent.callbacks.filterMenu, let ci = dataColumn {
+                let items = f(targetRows, ci)
+                if !items.isEmpty { m.addItem(.separator()); add(items, to: m) }
+            }
             if parent.editable {
                 m.addItem(.separator())
                 if let f = parent.callbacks.cellMenu {
@@ -1100,9 +1178,11 @@ struct DataGrid: NSViewRepresentable {
                     m.addItem(i)
                     continue
                 }
-                let i = NSMenuItem(title: g.title, action: #selector(runMenuItem(_:)), keyEquivalent: "")
+                // A dimmed item has no action (the menu validates it off) and says why in its tooltip.
+                let i = NSMenuItem(title: g.title, action: g.enabled ? #selector(runMenuItem(_:)) : nil, keyEquivalent: "")
                 i.target = self
                 i.representedObject = MenuAction(g.action)
+                i.toolTip = g.toolTip
                 m.addItem(i)
             }
         }

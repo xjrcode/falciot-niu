@@ -42,6 +42,9 @@ enum SelfTest {
             SelfTestFilterColumns.run(root, check)
             SelfTestGridColumns.run(root, check)
             SelfTestTableFilterMemory.run(root, check)
+            SelfTestTableSortMemory.run(root, check)
+            SelfTestGridValueFilter.run(root, check)
+            SelfTestGridMarkWidths.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -359,6 +362,7 @@ enum SelfTest {
         SelfTestMongoSidebar.run(root, check)
         SelfTestJSONColors.run(check)
         SelfTestGrid.run(check)
+        SelfTestGridMarkWidths.run(check)
         SelfTestProbe.run(check)
         SelfTestPerformanceReport.run(check)
         SelfTestSidebarDensity.run(check)
@@ -382,6 +386,8 @@ enum SelfTest {
         SelfTestFilterColumns.run(root, check)
         SelfTestGridColumns.run(root, check)
         SelfTestTableFilterMemory.run(root, check)
+        SelfTestTableSortMemory.run(root, check)
+        SelfTestGridValueFilter.run(root, check)
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)

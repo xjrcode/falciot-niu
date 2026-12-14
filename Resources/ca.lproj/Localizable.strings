@@ -1725,6 +1725,12 @@
 "No value matches “%@”." = "Cap valor no coincideix amb «%@».";
 "Search columns" = "Cerca columnes";
 "No column matches “%@”." = "Cap columna no coincideix amb «%@».";
+"Filter by These Values" = "Filtra per aquests valors";
+"Filter…" = "Filtra…";
+"This value is not saved yet: save or revert it first." = "Aquest valor encara no està desat: desa'l o recupera'l primer.";
+"The value is longer than a cell shows: use Contains in the filter bar." = "El valor és més llarg del que mostra una cel·la: fes servir Conté a la barra de filtres.";
+"Values of this type cannot be compared with =" = "Els valors d'aquest tipus no es poden comparar amb =";
+"NULL is left out: Match all / Match any stays as the bar has it." = "NULL queda fora: Compleix-les totes / Compleix-ne alguna es queda com la té la barra.";
 "Filter columns list" = "Llista de columnes del filtre";
 "Row panel fields" = "Camps del panell de fila";
 "Table grid" = "Columnes de la graella";

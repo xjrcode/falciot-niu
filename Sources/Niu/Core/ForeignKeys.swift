@@ -345,21 +345,30 @@ enum ForeignKeyCatalog {
     /// `applied` is what runs (the link's rows, in the conditions' order).
     static func merge(_ conds: [LinkFilter.Condition], into existing: [FilterRule], marks: [UUID: String])
         -> (filters: [FilterRule], applied: [FilterRule], marks: [UUID: String]) {
+        merge(rules: conds.map { FilterRule(enabled: true, target: .column($0.column), op: .equal, value: $0.value) },
+              into: existing, marks: marks, mark: true)
+    }
+
+    /// The same for any rows (`wanted`: their column, operator and value): a grid's Filter by This Value goes through
+    /// here too, so both put their rows in the bar alike. `mark` false: its rows are not a link's (a later link does not
+    /// take them over).
+    static func merge(rules wanted: [FilterRule], into existing: [FilterRule], marks: [UUID: String], mark: Bool)
+        -> (filters: [FilterRule], applied: [FilterRule], marks: [UUID: String]) {
         var filters = existing, marks = marks, used = Set<UUID>(), applied: [FilterRule] = []
-        for c in conds {
+        for w in wanted {
             let i: Int
-            if let j = filters.firstIndex(where: { !used.contains($0.id) && $0.target == .column(c.column) && $0.op == .equal && $0.value == c.value }) {
+            if let j = filters.firstIndex(where: { !used.contains($0.id) && $0.target == w.target && $0.op == w.op && $0.value == w.value && $0.value2 == w.value2 }) {
                 i = j
-                if marks[filters[i].id] != nil { marks[filters[i].id] = c.value }
-            } else if let j = filters.firstIndex(where: { r in
-                !used.contains(r.id) && r.target == .column(c.column) && r.op == .equal && marks[r.id] == r.value }) {
+                if marks[filters[i].id] != nil { marks[filters[i].id] = w.value }
+            } else if mark, let j = filters.firstIndex(where: { r in
+                !used.contains(r.id) && r.target == w.target && r.op == w.op && marks[r.id] == r.value }) {
                 i = j
-                filters[i].value = c.value
-                marks[filters[i].id] = c.value
+                filters[i].value = w.value
+                marks[filters[i].id] = w.value
             } else {
-                filters.append(FilterRule(enabled: true, target: .column(c.column), op: .equal, value: c.value))
+                filters.append(FilterRule(enabled: true, target: w.target, op: w.op, value: w.value, value2: w.value2))
                 i = filters.count - 1
-                marks[filters[i].id] = c.value
+                if mark { marks[filters[i].id] = w.value }
             }
             filters[i].enabled = true
             used.insert(filters[i].id)
