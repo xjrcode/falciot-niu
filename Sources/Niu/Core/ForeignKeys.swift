@@ -19,14 +19,14 @@ struct ForeignKey: Hashable, Sendable, Identifiable {
         [table.id, name, columns.joined(separator: ","), refTable.id, refColumns.joined(separator: ",")].joined(separator: "|")
     }
 
-    /// `schema.table(a, b)`.
+    /// `schema.table.column`; a composite key: `schema.table.(a, b)`.
     static func describe(_ t: TableRef, _ cols: [String]) -> String {
-        t.id + "(" + cols.joined(separator: ", ") + ")"
+        cols.count == 1 ? t.id + "." + cols[0] : t.id + ".(" + cols.joined(separator: ", ") + ")"
     }
 
-    /// What a menu of targets shows: `schema.table(column) — constraint`.
+    /// What a menu of targets shows: `schema.table.column — constraint`.
     var targetTitle: String { Self.describe(refTable, refColumns) + (name.isEmpty ? "" : " — " + name) }
-    /// What the "Referenced by" list shows: `schema.table(column) — constraint`.
+    /// What the "Referenced by" list shows: `schema.table.column — constraint`.
     var sourceTitle: String { Self.describe(table, columns) + (name.isEmpty ? "" : " — " + name) }
     /// The same without the constraint's name, which a menu shows as the item's second line (`GridMenuItem.subtitle`).
     var targetPlace: String { Self.describe(refTable, refColumns) }

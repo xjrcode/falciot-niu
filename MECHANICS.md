@@ -1086,9 +1086,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   non-NULL cell; a column other keys point at has the "referenced by" mark (↳, teal) at the left edge of each saved
   row's non-NULL cell. The column keeps room for its mark in every cell, so text never moves. On a selected row both
   keep their colours on a selected row (the selection is a light grey band).
-- Click the arrow: one key goes at once; a column in several keys pops up a menu of targets, `schema.table(column)`
+- Click the arrow: one key goes at once; a column in several keys pops up a menu of targets, `schema.table.column` (a composite key: `schema.table.(a, b)`)
   and the constraint name where the engine names it (SQLite does not). Click the mark: one referencing key goes at
-  once, several pop up a menu titled "Referenced by". In a menu of several places (the grid's marks, the Row panel's marks, the context menu's Referenced By and Go to Referenced Row submenus) each item is the place, `table(column)`, with the constraint's name as the item's second, smaller grey line (`NSMenuItem.subtitle`; nothing where the key has no name), as the Row panel's list shows it. A composite key needs every column non-NULL; any NULL: no arrow.
+  once, several pop up a menu titled "Referenced by". In a menu of several places (the grid's marks, the Row panel's marks, the context menu's Referenced By and Go to Referenced Row submenus) each item is the place, `table.column`, with the constraint's name as the item's second, smaller grey line (`NSMenuItem.subtitle`; nothing where the key has no name), as the Row panel's list shows it. A composite key needs every column non-NULL; any NULL: no arrow.
 - Keys: View › Go to Referenced Row (⌘J) and View › Show Referencing Rows (⇧⌘J) act on the selected row's focused
   cell (the column clicked last); when that column has no link, every link of the row is offered as a menu. Disabled
   when the table has no key that way. Context menu on a cell: "Go to Referenced Row" (a submenu when several),
@@ -1108,7 +1108,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   ones under "Referenced by"). Tooltip and accessibility label are the grid's ("Go to the referenced row (⌘J)",
   "Rows that reference this one (⇧⌘J)"), the tooltip with the place on a second line when there is one. With several
   rows selected no field has marks (the grid offers no link for several rows either). Below the fields, "Referenced by" lists each key pointing
-  at the row (`table(column)`, constraint name) with how many rows it finds, and opens them on click. Counts are read
+  at the row (`table.column`, constraint name) with how many rows it finds, and opens them on click. Counts are read
   250 ms after the row is shown, one key at a time on the connection's queue (`SELECT COUNT(*)` of at most 1001 rows:
   "1000+"), so moving through rows sends nothing; showing another row stops the rest. BigQuery: no counts (every
   query there is billed). A count that fails shows "—" with the message as tooltip.

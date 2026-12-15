@@ -240,15 +240,16 @@ enum SelfTestForeignKeys {
 
         // Customer 2 ← orders and notes: a menu of two; orders filtered by customer_id.
         let referencing = customers.linkItems(row: 0, col: col(customers, "id"), direction: .incoming)
-        check(referencing.count == 3 && referencing[0].isHeader && referencing.dropFirst().map(\.title).sorted() == ["notes(cust)", "orders(customer_id)"],
+        check(referencing.count == 3 && referencing[0].isHeader && referencing.dropFirst().map(\.title).sorted() == ["notes.cust", "orders.customer_id"],
               "fk back: several referencing tables give a titled menu (\(referencing.map(\.title)))")
         let named = ForeignKey(name: "fk_orders_customer", table: TableRef(name: "orders"), columns: ["customer_id"],
                                refTable: TableRef(name: "customers"), refColumns: ["id"])
-        check(named.sourcePlace == "orders(customer_id)" && named.targetPlace == "customers(id)"
-              && named.sourceTitle == "orders(customer_id) — fk_orders_customer"
+        check(named.sourcePlace == "orders.customer_id" && named.targetPlace == "customers.id"
+              && ForeignKey.describe(TableRef(name: "children"), ["pa", "pb"]) == "children.(pa, pb)"
+              && named.sourceTitle == "orders.customer_id — fk_orders_customer"
               && referencing.dropFirst().allSatisfy { ($0.subtitle ?? "").isEmpty },
               "fk back: a menu of several places shows the place as the title and the key's name as the second line (none in SQLite)")
-        referencing.first { $0.title == "orders(customer_id)" }?.action()
+        referencing.first { $0.title == "orders.customer_id" }?.action()
         _ = spin(10, until: { orders.applied?.sql == "\"customer_id\" = 2" && !orders.loading })
         check(ws.activeTab?.localKey == "table:orders" && ids(orders) == ["1002", "1005"], "fk back: orders shows the two rows of customer 2 (\(ids(orders)))")
         // Counts of the Row panel.
@@ -260,7 +261,7 @@ enum SelfTestForeignKeys {
         ws.openTable(TableRef(name: "refunds"))
         guard let ref = tab("refunds"), spin(10, until: { ready(ref) && !ref.foreignKeys.isEmpty }) else { check(false, "fk sqlite: refunds"); return }
         let targets = ref.linkItems(row: 0, col: col(ref, "order_id"), direction: .outgoing).map(\.title).sorted()
-        check(targets == ["invoices(order_id)", "orders(id)"], "fk nav: a column in two keys offers both targets (\(targets))")
+        check(targets == ["invoices.order_id", "orders.id"], "fk nav: a column in two keys offers both targets (\(targets))")
         ws.openTable(TableRef(name: "children"))
         guard let ch = tab("children"), spin(10, until: { ready(ch) && !ch.foreignKeys.isEmpty }) else { check(false, "fk sqlite: children"); return }
         ch.linkItems(row: 0, col: col(ch, "pb"), direction: .outgoing).first?.action()
