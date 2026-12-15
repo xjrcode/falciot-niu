@@ -27,6 +27,63 @@ struct QueryLogEntry: Identifiable, Sendable, Equatable {
     var ok: Bool { error == nil }
 }
 
+/// One statement of the log of every connection: `id` increases across all of them.
+struct ActivityEntry: Identifiable, Sendable, Equatable {
+    let id: Int
+    let connection: UUID
+    let entry: QueryLogEntry
+}
+
+/// The statements sent on every connection, newest last, in memory only: what each connection's `QueryRecorder`
+/// keeps, in one list, so what runs on a connection that is not open in the window (a client through MCP) can be
+/// seen (the "Query Log of All Connections" window). Entries arrive masked and cut, as the recorder made them.
+final class QueryActivity: @unchecked Sendable {   // every stored property is behind `lock`
+    static let capacity = 5000
+    static let shared = QueryActivity()
+
+    private let lock = NSLock()
+    private var entries: [ActivityEntry] = []
+    private var nextID = 1
+    private var notifyScheduled = false
+    private var observers: [UUID: @MainActor @Sendable () -> Void] = [:]
+
+    func append(_ connection: UUID, _ entry: QueryLogEntry) {
+        let schedule: Bool = lock.withLock {
+            entries.append(ActivityEntry(id: nextID, connection: connection, entry: entry))
+            nextID += 1
+            if entries.count > Self.capacity + 500 { entries.removeFirst(entries.count - Self.capacity) }
+            if notifyScheduled { return false }
+            notifyScheduled = true
+            return true
+        }
+        if schedule { Task { @MainActor in self.fire() } }
+    }
+
+    /// Entries newer than `id`, oldest first (at most `capacity`).
+    func entries(after id: Int) -> [ActivityEntry] {
+        lock.withLock {
+            guard let i = entries.firstIndex(where: { $0.id > id }) else { return [] }
+            return Array(entries[max(i, entries.count - Self.capacity)...])
+        }
+    }
+
+    func clear() { lock.withLock { entries.removeAll() } }
+
+    func observe(_ token: UUID, _ f: @escaping @MainActor @Sendable () -> Void) {
+        lock.withLock { observers[token] = f }
+    }
+
+    func stopObserving(_ token: UUID) { lock.withLock { observers[token] = nil } }
+
+    private func fire() {
+        let list: [@MainActor @Sendable () -> Void] = lock.withLock {
+            notifyScheduled = false
+            return Array(observers.values)
+        }
+        MainActor.assumeIsolated { for f in list { f() } }
+    }
+}
+
 /// The statements sent on one connection, newest last, in memory only. One per connection id, shared by the
 /// window's session and the MCP session of that connection, so the log shows both. Appended from the session queues,
 /// read on the main actor; observers are called in a main-actor task, once for all the appends made before it runs.
@@ -40,13 +97,22 @@ final class QueryRecorder: @unchecked Sendable {   // every stored property is b
     private var notifyScheduled = false
     private var observers: [UUID: @MainActor @Sendable () -> Void] = [:]
 
+    /// Whose log this is and the list of every connection's it also feeds; nil for a recorder that stands alone.
+    private let connection: UUID?
+    private let activity: QueryActivity?
+
+    init(connection: UUID? = nil, activity: QueryActivity? = nil) {
+        self.connection = connection
+        self.activity = activity
+    }
+
     private static let registry = LockedValue<[UUID: QueryRecorder]>([:])
 
     /// The log of a connection (made on first use, kept while the app runs).
     static func shared(for connection: UUID) -> QueryRecorder {
         registry.update { all in
             if let r = all[connection] { return r }
-            let r = QueryRecorder()
+            let r = QueryRecorder(connection: connection, activity: .shared)
             all[connection] = r
             return r
         }
@@ -63,17 +129,18 @@ final class QueryRecorder: @unchecked Sendable {   // every stored property is b
         let err = error.map { SecretMask.scrub($0, secrets: masked.secrets) }
         let preview = Self.oneLine(text)
         let duration = Date().timeIntervalSince(started)
-        let schedule: Bool = lock.withLock {
+        let (schedule, added): (Bool, QueryLogEntry) = lock.withLock {
             let e = QueryLogEntry(id: nextID, date: started, duration: duration, database: database, text: text, preview: preview,
                                   origin: origin, rows: rows, affected: affected, error: err)
             nextID += 1
             entries.append(e)
             // Trimmed in chunks so appending stays cheap.
             if entries.count > Self.capacity + 500 { entries.removeFirst(entries.count - Self.capacity) }
-            if notifyScheduled { return false }
+            if notifyScheduled { return (false, e) }
             notifyScheduled = true
-            return true
+            return (true, e)
         }
+        if let connection, let activity { activity.append(connection, added) }
         if schedule { Task { @MainActor in self.fire() } }
     }
 

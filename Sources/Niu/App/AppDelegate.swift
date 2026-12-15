@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Localization.use(s.language)
             buildMenu()
             SettingsWindow.relabel()
+            ActivityWindow.relabel()
             setMainContent()
         }
         if !isScreenshot, !ReadOnlyRun.active { mcp.apply(settings: s, store: store) }
@@ -206,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func showSettings() { SettingsWindow.show() }
+    @objc func showActivityLog() { ActivityWindow.show() }
     /// The standard About window, with the build number in brackets after the version (CFBundleVersion holds the
     /// version itself: see Updates.swift).
     @objc func showAbout() {
@@ -434,6 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ] + tabItems + [
             .separator(),
             item("Niu", #selector(showMain), "0", mine: true),
+            item(ActivityWindow.title, #selector(showActivityLog), "c", mods: [.command, .shift, .option], mine: true),
             .separator(),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
         ])

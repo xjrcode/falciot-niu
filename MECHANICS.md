@@ -2448,6 +2448,7 @@ structure, the sidebar and the completion catalog.
   without the token can make the server hold a 16 MB body. The token and port are those the listener started with (a
   new token restarts it); the full check runs again with the whole request.
 - What MCP calls run shows in the connection's query log with the `MCP` badge.
+- Window › Query Log of All Connections (⌥⇧⌘C, `ActivityLog.swift`): one small window with the statements of every connection in one list (`QueryActivity.shared`, fed by each connection's `QueryRecorder` with the entry it kept, so already masked and cut; in memory only, the newest 5000). It is how to see what a client runs through MCP on a connection that is not open in the main window, where the log panel (⇧⌘C) does not exist. Each row carries the connection's name; filters: one connection, Everything / MCP / Mine, text (also the connection's name), App Queries. Clearing it does not clear the connections' own logs, nor the other way. Nothing about it is stored: the query history still holds only what a query tab ran.
 - MCP calls use sessions of their own (never the window's): one per connection, opened on first use, reused, closed
   after 5 minutes unused (checked every minute) and when the server stops. A connection edited since it was opened
   gets a new one. Same drivers and SSH tunnels as the app; calls on one connection run one at a time.

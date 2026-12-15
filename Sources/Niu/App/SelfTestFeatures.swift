@@ -96,6 +96,25 @@ enum SelfTestFeatures {
     // MARK: recorder
 
     private static func recorder(_ check: (Bool, String) -> Void) {
+        // Every connection's statements in one list, as each recorder kept them (masked).
+        do {
+            let all = QueryActivity(), one = UUID(), two = UUID()
+            let first = QueryRecorder(connection: one, activity: all), second = QueryRecorder(connection: two, activity: all)
+            let at = Date()
+            first.append(text: "SELECT 1", database: "a", origin: .user, started: at, rows: 1, affected: nil, error: nil)
+            second.append(text: "ALTER USER x PASSWORD 'hunter2'", database: "b", origin: .mcp, started: at, rows: nil, affected: nil, error: nil)
+            first.append(text: "SELECT 2", database: "a", origin: .app, started: at, rows: 1, affected: nil, error: nil)
+            QueryRecorder().append(text: "SELECT 3", database: "", origin: .user, started: at, rows: nil, affected: nil, error: nil)
+            let got = all.entries(after: 0)
+            check(got.map(\.connection) == [one, two, one] && got.map(\.id) == [1, 2, 3] && got[1].entry.origin == .mcp
+                  && !got[1].entry.text.contains("hunter2") && all.entries(after: 2).map(\.entry.text) == ["SELECT 2"],
+                  "activity: the statements of every connection in one list, in order, masked, and none from a recorder that stands alone")
+            first.clear()
+            check(all.entries(after: 0).count == 3, "activity: clearing one connection's log leaves the list of all")
+            all.clear()
+            check(all.entries(after: 0).isEmpty && first.entries(after: 0).isEmpty && second.entries(after: 0).count == 1,
+                  "activity: clearing the list of all leaves each connection's log")
+        }
         let r = QueryRecorder.shared(for: UUID())
         let now = Date()
         r.append(text: "ALTER USER x PASSWORD 'hunter2'", database: "db", origin: .user, started: now, rows: nil, affected: nil,

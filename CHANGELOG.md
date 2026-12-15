@@ -4,6 +4,7 @@ What changed in each version of Niu. The section of the version being built is p
 
 ## 0.3.3
 
+- **A query log for everything.** Window › Query Log of All Connections (⌥⇧⌘C) opens a small window with the statements sent on every connection, including what an MCP client runs on connections you have not opened. Filter by connection, by who sent it or by text.
 - Settings › MCP: Claude Code no longer stays on "Needs Update" after updating it. Recent versions of Claude Code hide the token they hold, so Niu could never see that it was the current one.
 
 ## 0.3.2

@@ -2137,3 +2137,10 @@
 "A change to a CSV table reaches its file when its transaction ends with COMMIT; this one ended another way, so it was undone." = "Un canvi en una taula CSV arriba al seu fitxer quan la seva transacció acaba amb COMMIT; aquesta ha acabat d'una altra manera, així que s'ha desfet.";
 "Another program changed the file after Niu read it, so nothing was saved: the table and the file are as they were. Overwrite the file with the table and your changes, or reload the table from the file and discard your changes to it." = "Un altre programa ha canviat el fitxer després que Niu el llegís, així que no s'ha desat res: la taula i el fitxer són com eren. Sobreescriu el fitxer amb la taula i els teus canvis, o torna a carregar la taula des del fitxer i descarta-hi els teus canvis.";
 "Reload from File" = "Torna a carregar del fitxer";
+"Query Log of All Connections" = "Registre de consultes de totes les connexions";
+"Deleted connection" = "Connexió eliminada";
+"Everything" = "Tot";
+"Mine" = "Meves";
+"Everything, only what a client sent through MCP, or only what you ran" = "Tot, només el que un client ha enviat per MCP, o només el que has executat tu";
+"Nothing has run yet. Statements show here as they are sent, also on connections that are not open in the window." = "Encara no s'ha executat res. Les sentències apareixen aquí a mesura que s'envien, també en connexions que no estan obertes a la finestra.";
+"Kept in memory only, until Niu quits." = "Només a la memòria, fins que es tanca Niu.";

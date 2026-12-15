@@ -363,6 +363,26 @@ enum ScreenshotRunner {
         case _ where slowTableViews.contains(view):
             slowTableScene(app: app, path: path)
             frames = 2400
+        case "activity-log":
+            // The window of every connection's statements, with invented ones: two connections, one only through MCP.
+            let shop = UUID(), ledger = UUID()
+            QueryActivity.shared.clear()
+            let samples: [(UUID, String, String, QueryOrigin, Int?, Int?, String?)] = [
+                (shop, "shop", "SELECT id, title, price FROM books WHERE price > 20 ORDER BY title LIMIT 100", .user, 37, nil, nil),
+                (ledger, "ledger", "SELECT count(*) FROM invoices WHERE issued_on >= '2026-01-01'", .mcp, 1, nil, nil),
+                (ledger, "ledger", "SELECT customer_id, sum(total) AS total FROM invoices GROUP BY customer_id ORDER BY total DESC LIMIT 20", .mcp, 20, nil, nil),
+                (shop, "shop", "UPDATE books SET price = 24.50 WHERE id = 12", .user, nil, 1, nil),
+                (ledger, "ledger", "DELETE FROM invoices WHERE id = 7", .mcp, nil, nil, "This connection is read-only for MCP."),
+                (ledger, "ledger", "SELECT * FROM payments WHERE invoice_id = 7", .mcp, 2, nil, nil),
+            ]
+            for (i, s) in samples.enumerated() {
+                let e = QueryLogEntry(id: i + 1, date: Date(timeIntervalSince1970: 1_780_000_000 + Double(i) * 7.3), duration: 0.004 + Double(i) * 0.011,
+                                      database: s.1, text: s.2, preview: QueryRecorder.oneLine(s.2), origin: s.3, rows: s.4, affected: s.5, error: s.6)
+                QueryActivity.shared.append(s.0, e)
+            }
+            ActivityWindow.show(orderFrontOnly: true, names: [shop: "Bookshop", ledger: "Ledger (reports)"])
+            target = { ActivityWindow.current }
+            frames = 120
         case "buttons":
             let w = buttonsWindow()
             target = { w }

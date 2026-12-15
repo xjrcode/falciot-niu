@@ -109,6 +109,8 @@ struct QueryLogPanel: View {
 /// One statement: time, where it came from, the database, how long it took, what it returned; the text below.
 struct QueryLogRow: View {
     let entry: QueryLogEntry
+    /// The connection's name, where the list mixes several (the window of all connections).
+    var connection: String? = nil
 
     private static let time: DateFormatter = {
         let f = DateFormatter()
@@ -128,6 +130,7 @@ struct QueryLogRow: View {
                 case .app: badge(L("app"), .secondary)
                 case .mcp: badge("MCP", Color.paletteTint)
                 }
+                if let connection { Text(verbatim: connection).fontWeight(.semibold).foregroundStyle(.primary).lineLimit(1) }
                 if !entry.database.isEmpty { Text(verbatim: entry.database).foregroundStyle(.secondary) }
                 Text(verbatim: Self.duration(entry.duration)).foregroundStyle(.secondary).monospacedDigit()
                 Text(verbatim: outcome).foregroundStyle(entry.ok ? Color.secondary : Color.red).lineLimit(1)

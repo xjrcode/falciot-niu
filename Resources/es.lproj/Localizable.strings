@@ -2137,3 +2137,10 @@
 "A change to a CSV table reaches its file when its transaction ends with COMMIT; this one ended another way, so it was undone." = "Un cambio en una tabla CSV llega a su archivo cuando su transacción termina con COMMIT; esta ha terminado de otra manera, así que se ha deshecho.";
 "Another program changed the file after Niu read it, so nothing was saved: the table and the file are as they were. Overwrite the file with the table and your changes, or reload the table from the file and discard your changes to it." = "Otro programa ha cambiado el archivo después de que Niu lo leyera, así que no se ha guardado nada: la tabla y el archivo están como estaban. Sobrescribe el archivo con la tabla y tus cambios, o vuelve a cargar la tabla desde el archivo y descarta tus cambios en ella.";
 "Reload from File" = "Volver a cargar del archivo";
+"Query Log of All Connections" = "Registro de consultas de todas las conexiones";
+"Deleted connection" = "Conexión eliminada";
+"Everything" = "Todo";
+"Mine" = "Mías";
+"Everything, only what a client sent through MCP, or only what you ran" = "Todo, solo lo que un cliente envió por MCP, o solo lo que ejecutaste tú";
+"Nothing has run yet. Statements show here as they are sent, also on connections that are not open in the window." = "Aún no se ha ejecutado nada. Las sentencias aparecen aquí a medida que se envían, también en conexiones que no están abiertas en la ventana.";
+"Kept in memory only, until Niu quits." = "Solo en memoria, hasta que se cierra Niu.";
