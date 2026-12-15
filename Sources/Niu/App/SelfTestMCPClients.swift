@@ -38,7 +38,8 @@ enum SelfTestMCPClients {
             try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             try? FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
             env = MCPClientEnvironment(home: home, searchDirectories: [bin], variables: ["FAKE_LOG": log.path],
-                                       loginShell: nil, runner: MCPProcessRunner(), timeout: 15)
+                                       loginShell: nil, runner: MCPProcessRunner(), timeout: 15,
+                                       receipts: .memory())
         }
 
         func install(_ name: String, _ script: String) {
@@ -208,6 +209,15 @@ enum SelfTestMCPClients {
         check(ClaudeCodeClient.state(get: realGetOutput, moved) == .stale, "claude: another port reads as needing an update")
         let local = realGetOutput.replacingOccurrences(of: "User config (available in all your projects)", with: "Local config (private to you in this project)")
         check(ClaudeCodeClient.state(get: local, target) == .notAdded, "claude: an entry of one project (local scope) is not this app's")
+        // The header's value printed hidden: only what this app wrote tells whether it is current.
+        let hidden = realGetOutput.replacingOccurrences(of: "Bearer \(token)", with: "[hidden]")
+        check(ClaudeCodeClient.state(get: hidden, target) == .stale
+              && ClaudeCodeClient.state(get: hidden, target, receipt: target.fingerprint) == .added
+              && ClaudeCodeClient.state(get: hidden, other, receipt: target.fingerprint) == .stale
+              && ClaudeCodeClient.state(get: hidden, moved, receipt: moved.fingerprint) == .stale,
+              "claude: a hidden token reads as added only when this app wrote the current address and token")
+        check(!target.fingerprint.contains(token) && target.fingerprint != other.fingerprint && target.fingerprint.count == 64,
+              "claude: the fingerprint kept of what was written does not hold the token")
         check(ClaudeCodeClient.version("2.1.345 (Claude Code)") == [2, 1, 345] && ClaudeCodeClient.version("nothing") == nil,
               "claude: reads its version")
     }
@@ -233,6 +243,7 @@ enum SelfTestMCPClients {
               && stdin.contains("\"type\":\"http\""), "claude: the JSON on standard input carries the URL and the header")
         check(box.calls.allSatisfy { $0.last == "HOME=" + box.home.path }, "claude: every call gets the given home as HOME")
         check(MCPClientSetup.probe(client, target, in: box.env) == .added, "claude: already added → added")
+        check(box.env.receipts.load(client.id) == target.fingerprint, "claude: Add keeps the fingerprint of what it wrote")
         box.clearLog()
         check((try? MCPClientSetup.perform(.add, client, target, in: box.env)) == .added
               && box.calls.map { $0.prefix(2).joined(separator: " ") } == ["mcp get"],

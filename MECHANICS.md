@@ -2544,6 +2544,7 @@ structure, the sidebar and the completion catalog.
   where the token is visible in the process list while the command runs. Remove `claude mcp remove niu --scope user`;
   Update is remove then add. State: `claude mcp get niu` read for `Scope: User…`, `URL:` and the `Authorization`
   header; an entry of a project's local scope is not Niu's.
+- Claude Code prints the header's value hidden in `claude mcp get` (seen in 2.1.347: a bracketed word, not `Bearer …`), so the token it holds cannot be read back and every entry read as "Needs Update" for ever (Niu 0.3.2). Since 0.3.3: `add` keeps the SHA-256 of address + token it wrote (`MCPClientTarget.fingerprint`, in the user's defaults under `mcpClientReceipt.<client id>`, never the token) and `remove` clears it; when the value read is not `Bearer …`, the entry is current when the URL is and that fingerprint is the current one's. An entry written by an older Niu or by hand has no fingerprint: it reads as needing an update once, and Update settles it. A token changed by hand in Claude Code's own file is not noticed. Where the value is printed (older versions), it is compared as before.
 - Codex: `codex mcp add --url` has no way to set a fixed header (only `--bearer-token-env-var`, a variable Codex would
   have to be started with), so Add / Update write `[mcp_servers.niu]` with `url` and
   `http_headers = { Authorization = "Bearer …" }` into `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`), the

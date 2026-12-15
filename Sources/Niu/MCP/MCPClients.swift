@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 // Settings › MCP › Client setup: adds this app's MCP server to a coding agent installed on this Mac, removes it, and
 // tells whether it is there and current. Each client goes through its own command-line tool where that tool can do
@@ -21,6 +22,11 @@ struct MCPClientTarget: Sendable, Equatable {
     let url: String
     let token: String
     var authorization: String { "Bearer " + token }
+
+    /// What tells one address and token from another without holding the token (SHA-256 of both).
+    var fingerprint: String {
+        SHA256.hash(data: Data((url + "\n" + token).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     /// Tool output with the token taken out, for anything shown or kept.
     func scrub(_ s: String) -> String { token.isEmpty ? s : s.replacingOccurrences(of: token, with: "••••••") }
@@ -46,6 +52,33 @@ struct MCPClientError: Error, LocalizedError, Sendable {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+// MARK: - What this app wrote
+
+/// The fingerprint of what this app last wrote into a client, by client id. A client that does not show the token
+/// it holds (Claude Code prints the header's value hidden) cannot be compared with the current one: what this app
+/// wrote can. Kept in the user's defaults, not in the profile: the client's configuration is the user's, too.
+struct MCPClientReceipts: Sendable {
+    var load: @Sendable (String) -> String?
+    var save: @Sendable (String, String?) -> Void
+
+    static let live = MCPClientReceipts(
+        load: { UserDefaults.standard.string(forKey: "mcpClientReceipt." + $0) },
+        save: { id, value in
+            if let value { UserDefaults.standard.set(value, forKey: "mcpClientReceipt." + id) }
+            else { UserDefaults.standard.removeObject(forKey: "mcpClientReceipt." + id) }
+        })
+
+    /// Kept in memory only (the self-test).
+    static func memory() -> MCPClientReceipts {
+        final class Box: @unchecked Sendable {
+            let lock = NSLock(); var values: [String: String] = [:]
+        }
+        let box = Box()
+        return MCPClientReceipts(load: { id in box.lock.withLock { box.values[id] } },
+                                 save: { id, value in box.lock.withLock { box.values[id] = value } })
+    }
 }
 
 // MARK: - Running tools
@@ -141,6 +174,7 @@ struct MCPClientEnvironment: Sendable {
     var loginShell: URL?
     var runner: any MCPProcessRunning
     var timeout: TimeInterval = 30
+    var receipts: MCPClientReceipts = .live
 
     /// The home's and the system's usual places for command-line tools, then the app's own `PATH`.
     static func standardDirectories(home: URL, path: String?) -> [URL] {
@@ -307,12 +341,14 @@ struct ClaudeCodeClient: MCPClientIntegration {
         do { r = try env.run(executable, ["mcp", "get", target.name]) } catch { return .failed(error.localizedDescription) }
         if !r.timedOut, r.status != 0, (r.stdout + r.stderr).contains("No MCP server named") { return .notAdded }
         guard !r.timedOut, r.status == 0 else { return .failed(MCPClientSetup.toolFailure(displayName, r, target)) }
-        return Self.state(get: MCPClientSetup.stripANSI(r.stdout), target)
+        return Self.state(get: MCPClientSetup.stripANSI(r.stdout), target, receipt: env.receipts.load(id))
     }
 
     /// Reads `claude mcp get`'s report: an entry at user scope with this URL and `Authorization` header is current.
-    /// One at another scope (a project's) is not this app's.
-    static func state(get out: String, _ target: MCPClientTarget) -> MCPClientState {
+    /// One at another scope (a project's) is not this app's. Claude Code prints the header's value hidden (seen in
+    /// 2.1.347: a bracketed word instead of `Bearer …`), so the token cannot be read back: then the entry is current
+    /// when the URL is and `receipt`, the fingerprint of what this app last wrote, is the current one's.
+    static func state(get out: String, _ target: MCPClientTarget, receipt: String? = nil) -> MCPClientState {
         var scope: String?, url: String?, auth: String?
         var inHeaders = false
         for raw in out.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -331,7 +367,9 @@ struct ClaudeCodeClient: MCPClientIntegration {
             else if text.hasPrefix("Headers:") { inHeaders = true }
         }
         guard let scope, scope.lowercased().hasPrefix("user") else { return .notAdded }
-        return url == target.url && auth == target.authorization ? .added : .stale
+        guard url == target.url else { return .stale }
+        if let auth, auth.hasPrefix("Bearer ") { return auth == target.authorization ? .added : .stale }
+        return receipt == target.fingerprint ? .added : .stale
     }
 
     static func version(_ s: String) -> [Int]? {
@@ -352,12 +390,14 @@ struct ClaudeCodeClient: MCPClientIntegration {
             r = try env.run(executable, ["mcp", "add-json", "--scope", "user", target.name, "-"], input: data)
         }
         guard !r.timedOut, r.status == 0 else { throw MCPClientError(MCPClientSetup.toolFailure(displayName, r, target)) }
+        env.receipts.save(id, target.fingerprint)
     }
 
     func remove(_ target: MCPClientTarget, executable: URL, in env: MCPClientEnvironment) throws {
         let r = try env.run(executable, ["mcp", "remove", target.name, "--scope", "user"])
-        if !r.timedOut, r.status != 0, (r.stdout + r.stderr).contains("No MCP server named") { return }
+        if !r.timedOut, r.status != 0, (r.stdout + r.stderr).contains("No MCP server named") { env.receipts.save(id, nil); return }
         guard !r.timedOut, r.status == 0 else { throw MCPClientError(MCPClientSetup.toolFailure(displayName, r, target)) }
+        env.receipts.save(id, nil)
     }
 
     func update(_ target: MCPClientTarget, executable: URL, in env: MCPClientEnvironment) throws {

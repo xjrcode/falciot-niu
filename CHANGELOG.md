@@ -2,6 +2,10 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.3
+
+- Settings › MCP: Claude Code no longer stays on "Needs Update" after updating it. Recent versions of Claude Code hide the token they hold, so Niu could never see that it was the current one.
+
 ## 0.3.2
 
 - In the menus of referencing tables and referenced rows, the foreign key's name is a smaller grey line under the table, as in the Row panel. Places read `table.column`.
