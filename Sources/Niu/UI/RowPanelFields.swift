@@ -392,6 +392,7 @@ struct FieldLinkMarks: View {
             let i = NSMenuItem(title: g.title, action: g.isHeader ? nil : #selector(FieldLinkMenuTarget.run(_:)), keyEquivalent: "")
             i.isEnabled = !g.isHeader
             if !g.isHeader { i.target = FieldLinkMenuTarget.shared; i.representedObject = MenuAction(g.action) }
+            if let s = g.subtitle, !s.isEmpty { i.subtitle = s }
             menu.addItem(i)
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)

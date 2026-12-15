@@ -4,6 +4,7 @@ What changed in each version of Niu. The section of the version being built is p
 
 ## 0.3.2
 
+- In the menus of referencing tables and referenced rows, the foreign key's name is a smaller grey line under the table, as in the Row panel.
 - MongoDB: the JSON and tree views have one fold button instead of two. It shows Expand All or Collapse All, whichever does something at that moment.
 - **Smarter completion.** Names match what you type at the start of a word inside them (`customerName`, `customer_name`), anywhere inside, or as letters in order, the closest first. Only the columns of the tables your query names are offered, WITH queries count as tables with their own columns, and a subquery offers its own tables first.
 - **The statement that will run is marked.** With several statements in the editor, the one ⌘↩ would run sits on a soft band that follows the cursor.

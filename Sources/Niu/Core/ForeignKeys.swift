@@ -28,6 +28,9 @@ struct ForeignKey: Hashable, Sendable, Identifiable {
     var targetTitle: String { Self.describe(refTable, refColumns) + (name.isEmpty ? "" : " — " + name) }
     /// What the "Referenced by" list shows: `schema.table(column) — constraint`.
     var sourceTitle: String { Self.describe(table, columns) + (name.isEmpty ? "" : " — " + name) }
+    /// The same without the constraint's name, which a menu shows as the item's second line (`GridMenuItem.subtitle`).
+    var targetPlace: String { Self.describe(refTable, refColumns) }
+    var sourcePlace: String { Self.describe(table, columns) }
 }
 
 /// A table's foreign keys: those of its own columns (`outgoing`) and those of other tables (or its own) that point at

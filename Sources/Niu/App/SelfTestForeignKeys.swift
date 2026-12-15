@@ -242,6 +242,12 @@ enum SelfTestForeignKeys {
         let referencing = customers.linkItems(row: 0, col: col(customers, "id"), direction: .incoming)
         check(referencing.count == 3 && referencing[0].isHeader && referencing.dropFirst().map(\.title).sorted() == ["notes(cust)", "orders(customer_id)"],
               "fk back: several referencing tables give a titled menu (\(referencing.map(\.title)))")
+        let named = ForeignKey(name: "fk_orders_customer", table: TableRef(name: "orders"), columns: ["customer_id"],
+                               refTable: TableRef(name: "customers"), refColumns: ["id"])
+        check(named.sourcePlace == "orders(customer_id)" && named.targetPlace == "customers(id)"
+              && named.sourceTitle == "orders(customer_id) — fk_orders_customer"
+              && referencing.dropFirst().allSatisfy { ($0.subtitle ?? "").isEmpty },
+              "fk back: a menu of several places shows the place as the title and the key's name as the second line (none in SQLite)")
         referencing.first { $0.title == "orders(customer_id)" }?.action()
         _ = spin(10, until: { orders.applied?.sql == "\"customer_id\" = 2" && !orders.loading })
         check(ws.activeTab?.localKey == "table:orders" && ids(orders) == ["1002", "1005"], "fk back: orders shows the two rows of customer 2 (\(ids(orders)))")

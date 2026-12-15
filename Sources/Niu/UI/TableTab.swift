@@ -1044,8 +1044,11 @@ final class TableTabModel: PendingSource {
     /// The grid's link items: one runs at once, several pop up as a menu (incoming ones under a "Referenced by" title).
     func linkItems(row: Int, col: Int?, direction: GridLinkDirection) -> [GridMenuItem] {
         let ls = links(row: row, col: col, direction: direction)
+        // One place: its whole title (a tooltip shows it). Several, in a menu: the place, and the key's name under it.
         let items = ls.map { l in
-            GridMenuItem(title: direction == .outgoing ? l.fk.targetTitle : l.fk.sourceTitle) { [weak self] in self?.follow?(l.filter) }
+            let out = direction == .outgoing
+            if ls.count == 1 { return GridMenuItem(title: out ? l.fk.targetTitle : l.fk.sourceTitle) { [weak self] in self?.follow?(l.filter) } }
+            return GridMenuItem(title: out ? l.fk.targetPlace : l.fk.sourcePlace, subtitle: l.fk.name) { [weak self] in self?.follow?(l.filter) }
         }
         if direction == .incoming && items.count > 1 { return [.header(L("Referenced by"))] + items }
         return items
@@ -1069,7 +1072,7 @@ final class TableTabModel: PendingSource {
             })
         } else if ins.count > 1 {
             out.append(GridMenuItem(title: L("Referenced By"), children: ins.map { l in
-                GridMenuItem(title: l.fk.sourceTitle) { [weak self] in self?.follow?(l.filter) }
+                GridMenuItem(title: l.fk.sourcePlace, subtitle: l.fk.name) { [weak self] in self?.follow?(l.filter) }
             }))
         }
         return out.isEmpty ? [] : out + [.separator]

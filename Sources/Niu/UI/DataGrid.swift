@@ -162,6 +162,8 @@ struct GridMenuItem {
     /// False: shown dimmed (its `toolTip` says why).
     var enabled = true
     var toolTip: String? = nil
+    /// A second, smaller grey line under the title (a foreign key's name under the place it leads to).
+    var subtitle: String? = nil
     var action: () -> Void = {}
     static var separator: GridMenuItem { GridMenuItem(title: "") {} }
     static func header(_ title: String) -> GridMenuItem { GridMenuItem(title: title, isHeader: true) }
@@ -1231,6 +1233,7 @@ struct DataGrid: NSViewRepresentable {
                 i.target = self
                 i.representedObject = MenuAction(g.action)
                 i.toolTip = g.toolTip
+                if let s = g.subtitle, !s.isEmpty { i.subtitle = s }
                 m.addItem(i)
             }
         }
