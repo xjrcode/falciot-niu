@@ -131,6 +131,8 @@ jobs:
         # The feed for this release's zip (tools/make-appcast.py): its version, length and EdDSA signature, read from
         # and computed on the zip itself, and checked against the public key the app carries. The private key reaches
         # Sparkle's sign_update (from the SwiftPM artifact build-app.sh resolved) on standard input only.
+        # The item's <description> holds the release notes the update window shows: this version's CHANGELOG.md section
+        # and the earlier ones as HTML (tools/release-notes.py); the app hides those of its own version and older.
         if: env.UPDATES_RELEASE == '1'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -140,7 +142,8 @@ jobs:
           printf '%s\n' "$SPARKLE_PRIVATE_KEY" | python3 -I tools/make-appcast.py --zip "$BASE.zip" \
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/$BASE.zip" \
             --link "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$V" \
-            --sign-tool "$SIGN" --key-file - --verify-tool "swift tools/update-key.swift" --out appcast.xml
+            --sign-tool "$SIGN" --key-file - --verify-tool "swift tools/update-key.swift" --changelog CHANGELOG.md \
+            --out appcast.xml
           cat appcast.xml
 
       - uses: actions/upload-artifact@v4

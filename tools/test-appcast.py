@@ -143,6 +143,23 @@ def main():
             zz.writestr("B.app/Contents/Info.plist", plistlib.dumps(info("1.3.0", key=pub1)))
         check(fails(lambda: run(two, key1, sign_tool), "exactly one app"), "refused: a zip with two apps")
 
+        # Release notes from a CHANGELOG (invented text): the item's <description> holds this version and the older ones.
+        changelog = "# Changelog\n\n## 1.4.0\n\n- Not out yet.\n\n## 1.3.0\n\n- **New:** `tabs` & more.\n\n## 1.2.0\n\n- Older.\n"
+        key = open(key1, "rb").read()
+        with_notes = make_appcast.appcast(z, "https://github.com/o/r/releases/download/v1.3.0/Sample-1.3.0.zip",
+                                          "https://github.com/o/r/releases/tag/v1.3.0", sign_tool, key, KEYTOOL,
+                                          "Sun, 13 Dec 2026 10:00:00 GMT", changelog)
+        desc = ET.fromstring(with_notes).findtext("./channel/item/description") or ""
+        check('<div data-sparkle-version="1.3.0">' in desc and '<div data-sparkle-version="1.2.0">' in desc
+              and "Not out yet" not in desc and "<code>tabs</code> &amp; more" in desc,
+              "appcast: with a CHANGELOG, the description is the HTML notes of 1.3.0 and older, nothing newer")
+        check(ET.fromstring(xml).find("./channel/item/description") is None, "appcast: without a CHANGELOG, no description")
+        no_section = make_appcast.appcast(z, "https://github.com/o/r/releases/download/v1.3.0/Sample-1.3.0.zip",
+                                          "https://github.com/o/r/releases/tag/v1.3.0", sign_tool, key, KEYTOOL,
+                                          "Sun, 13 Dec 2026 10:00:00 GMT", "## 1.2.0\n\n- Older.\n")
+        check(ET.fromstring(no_section).find("./channel/item/description") is None,
+              "appcast: a CHANGELOG without this version's section gives no description")
+
         # The command line: the key comes on standard input and is never printed.
         out = os.path.join(tmp, "appcast.xml")
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "make-appcast.py"), "--zip", z,
@@ -157,6 +174,16 @@ def main():
                             "--link", "https://x", "--sign-tool", sign_tool, "--key-file", "-", "--out", out + ".2"],
                            input=b"", capture_output=True)
         check(r.returncode != 0 and not os.path.exists(out + ".2"), "command line: no key, no appcast")
+        cl = os.path.join(tmp, "CHANGELOG.md")
+        with open(cl, "w", encoding="utf-8") as f:
+            f.write(changelog)
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "make-appcast.py"), "--zip", z,
+                            "--url", "https://github.com/o/r/releases/download/v1.3.0/Sample-1.3.0.zip",
+                            "--link", "https://github.com/o/r/releases/tag/v1.3.0", "--sign-tool", sign_tool,
+                            "--key-file", "-", "--changelog", cl, "--out", out + ".3"],
+                           input=open(key1, "rb").read(), capture_output=True)
+        check(r.returncode == 0 and "data-sparkle-version" in (ET.parse(out + ".3").findtext("./channel/item/description") or ""),
+              "command line: --changelog puts the notes in the appcast written")
     print("appcast: all passed" if failures == 0 else f"appcast: {failures} failed")
     return 1 if failures else 0
 

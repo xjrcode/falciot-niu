@@ -2,6 +2,10 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.4
+
+- **What's new, in the update window.** When an update is offered, its window lists the changes of that version and of every version since the one you have. This starts with the update after this one: the copy being replaced still hides the notes.
+
 ## 0.3.3
 
 - **A query log for everything.** Window › Query Log of All Connections (⌥⇧⌘C) opens a small window with the statements sent on every connection, including what an MCP client runs on connections you have not opened. Filter by connection, by who sent it or by text.

@@ -1398,6 +1398,12 @@
       "group": "updates",
       "value": "CFBundleVersion, which is VERSION; the build number is NiuBuildNumber",
       "unit": "text"
+    },
+    {
+      "name": "update_release_notes",
+      "group": "updates",
+      "value": "appcast item <description>: HTML of the CHANGELOG.md sections up to the version (tools/release-notes.py); the installed version's section and older ones hidden through Sparkle's sparkle-installed-version class; SUShowReleaseNotes left out of Info.plist",
+      "unit": "text"
     }
   ]
 }

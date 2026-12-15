@@ -13,17 +13,22 @@ caller says the zip is:
   minimumSystemVersion        LSMinimumSystemVersion, as three numbers
   hardwareRequirements        arm64 when the executable has no Intel code
   enclosure                   the URL given, the zip's length and its EdDSA signature (sign_update)
+  description                 with --changelog: the release notes of that version and the earlier ones, as HTML
+                              (tools/release-notes.py), which Sparkle's update window shows; left out when the
+                              CHANGELOG has no section for the version
 The signature is checked against the zip's own SUPublicEDKey before anything is written, so an appcast signed with
 a key the app does not carry (a wrong secret, a placeholder) is never published.
 
 Usage:
   make-appcast.py --zip Niu-1.3.0-macos-arm64.zip --url <download URL of the zip> --link <release page>
                   --sign-tool <sign_update> --key-file <private key file, or - for standard input>
-                  [--verify-tool "swift tools/update-key.swift"] [--date "<RFC 822 date>"] --out appcast.xml
+                  [--verify-tool "swift tools/update-key.swift"] [--date "<RFC 822 date>"]
+                  [--changelog CHANGELOG.md] --out appcast.xml
 The private key is handed to sign_update on its standard input and never printed.
 """
 import argparse
 import email.utils
+import importlib.util
 import os
 import plistlib
 import re
@@ -37,6 +42,11 @@ from xml.sax.saxutils import escape, quoteattr
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 CPU_X86_64 = 0x01000007
 CPU_ARM64 = 0x0100000C
+
+# tools/release-notes.py, loaded by path: python3 -I leaves this script's folder out of the import path.
+_spec = importlib.util.spec_from_file_location("release_notes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "release-notes.py"))
+release_notes = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release_notes)
 
 
 class AppcastError(Exception):
@@ -95,7 +105,7 @@ def sign(zip_path, sign_tool, key):
     return sig.group(1), int(length.group(1))
 
 
-def item_xml(info, cpus, url, link, signature, length, date):
+def item_xml(info, cpus, url, link, signature, length, date, notes=""):
     name = info.get("CFBundleName") or info.get("CFBundleExecutable") or "App"
     version = str(info.get("CFBundleVersion", ""))
     short = str(info.get("CFBundleShortVersionString", ""))
@@ -111,6 +121,8 @@ def item_xml(info, cpus, url, link, signature, length, date):
         f"      <sparkle:version>{escape(version)}</sparkle:version>",
         f"      <sparkle:shortVersionString>{escape(short)}</sparkle:shortVersionString>",
     ]
+    if notes:
+        lines.append(f"      <description>{release_notes.cdata(notes)}</description>")
     minimum = info.get("LSMinimumSystemVersion")
     if minimum:
         lines.append(f"      <sparkle:minimumSystemVersion>{three_numbers(str(minimum))}</sparkle:minimumSystemVersion>")
@@ -122,7 +134,8 @@ def item_xml(info, cpus, url, link, signature, length, date):
     return name, "\n".join(lines)
 
 
-def appcast(zip_path, url, link, sign_tool, key, verify_tool=None, date=None):
+def appcast(zip_path, url, link, sign_tool, key, verify_tool=None, date=None, changelog=None):
+    """The appcast's text. changelog: the CHANGELOG.md text whose sections become the item's release notes."""
     if not url.startswith(("https://", "http://127.0.0.1:")):
         raise AppcastError(f"the download URL must be https: {url}")
     info, cpus = read_app(zip_path)
@@ -137,7 +150,10 @@ def appcast(zip_path, url, link, sign_tool, key, verify_tool=None, date=None):
         if r.returncode != 0:
             raise AppcastError("the signature does not verify with the app's own public key: the private key is not "
                                "the pair of Resources/sparkle-public-key.txt")
-    name, item = item_xml(info, cpus, url, link, signature, length, date or email.utils.formatdate(usegmt=True))
+    version = str(info.get("CFBundleVersion", ""))
+    # A version that is not one is refused by item_xml, with its own message.
+    notes = release_notes.notes_html(changelog, version) if changelog and release_notes.VERSION_RE.fullmatch(version) else ""
+    name, item = item_xml(info, cpus, url, link, signature, length, date or email.utils.formatdate(usegmt=True), notes)
     return "\n".join([
         '<?xml version="1.0" encoding="utf-8"?>',
         f'<rss version="2.0" xmlns:sparkle="{SPARKLE_NS}">',
@@ -160,6 +176,7 @@ def main(argv):
     p.add_argument("--key-file", required=True, help="the private key file, or - to read it from standard input")
     p.add_argument("--verify-tool", help='checks the signature with the public key, e.g. "swift tools/update-key.swift"')
     p.add_argument("--date", help="pubDate (RFC 822); now when not given")
+    p.add_argument("--changelog", help="CHANGELOG.md: its sections become the release notes of the update window")
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
     key = sys.stdin.buffer.read() if a.key_file == "-" else open(a.key_file, "rb").read()
@@ -167,10 +184,13 @@ def main(argv):
         print("make-appcast: no private key given", file=sys.stderr)
         return 1
     try:
-        text = appcast(a.zip, a.url, a.link, a.sign_tool, key, a.verify_tool, a.date)
+        changelog = open(a.changelog, encoding="utf-8").read() if a.changelog else None
+        text = appcast(a.zip, a.url, a.link, a.sign_tool, key, a.verify_tool, a.date, changelog)
     except (AppcastError, zipfile.BadZipFile, OSError, plistlib.InvalidFileException) as e:
         print(f"make-appcast: {e}", file=sys.stderr)
         return 1
+    if changelog is not None and "<description>" not in text:
+        print(f"make-appcast: {a.changelog} has no section for this version: the update window shows no notes", file=sys.stderr)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(text)
     return 0

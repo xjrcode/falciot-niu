@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 swift build -c release --disable-keychain --disable-netrc
 # The version: shown in About, and the one updates compare (MECHANICS.md, "Updates"): change it to publish an update.
 # BUILD, the build number (the release workflow's run number), is shown in About and is never offered as an update.
-VERSION="${VERSION:-0.3.3}"
+VERSION="${VERSION:-0.3.4}"
 BUILD="${BUILD:-2}"
 # The bundle to write; override it (APP=build/dev/Niu.app) to build beside a copy that is running.
 APP="${APP:-build/Niu.app}"
@@ -77,6 +77,8 @@ fi
 # app. The file arrives at AppDelegate.application(_:openFile:), which opens it as a connection.
 # CFBundleVersion is VERSION, not BUILD: Sparkle compares it with the appcast's sparkle:version, so a rebuild of the
 # same version is never offered (MECHANICS.md, "Updates"). The build number is NiuBuildNumber.
+# SUShowReleaseNotes is left out: Sparkle's update window then shows the release notes the appcast item carries
+# (tools/release-notes.py; MECHANICS.md, "Updates"). Set to false, it would hide them whatever the appcast holds.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -134,7 +136,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   $UPDATE_KEY_PLIST
   <key>SUEnableSystemProfiling</key><false/>
   <key>SUVerifyUpdateBeforeExtraction</key><true/>
-  <key>SUShowReleaseNotes</key><false/>
   $UPDATE_TEST_PLIST
 </dict>
 </plist>
