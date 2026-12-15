@@ -1720,6 +1720,7 @@ structure, the sidebar and the completion catalog.
   system's grey was faint on the grey rows); ⌥-click on one opens or closes everything under it. The bottom bar shows
   Collapse All and Expand All while the tree is on screen (as for JSON), and the tree's context menu ends with them:
   Collapse All leaves one row per document, Expand All opens every document to its last level. The tree is an outline view whose rows are made as they are needed: one per document when the result
+  In both views the bar shows one fold button, not two (`FoldAllButton`, with `FoldState` written by the view's controller): the JSON view offers Expand All while some line is folded and Collapse All otherwise; the tree offers Collapse All while some document is open and Expand All otherwise. The context menus keep both commands.
   arrives (its label, a one-line preview, its type), the fields of a row when it is first expanded. A row's preview
   and type are worked out when it is shown, so opening an array of 95,000 elements makes 95,000 light rows (about
   0.2 s) and previews only the screenful drawn (it took 2.6 s). Nothing is built

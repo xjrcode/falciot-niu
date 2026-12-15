@@ -1419,16 +1419,16 @@ struct MongoCollectionView: View {
                 .menuIndicator(.hidden).fixedSize()
                 .disabled(model.transfer != nil)
                 .iconControl(L("Copy or Paste Documents"), help: L("Copy documents as JSON, or paste them"))
+                // One button, the one that does something now: Expand All while something is folded (JSON) or
+                // nothing is open (tree), Collapse All otherwise. The context menus keep both.
                 if model.viewMode == .json {
-                    Button { model.json.collapseAll() } label: { Image(systemName: "rectangle.compress.vertical") }.iconControl(L("Collapse All"))
-                    Button { model.json.expandAll() } label: { Image(systemName: "rectangle.expand.vertical") }.iconControl(L("Expand All"))
+                    FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                 }
                 if model.viewMode == .tree {
                     // As in the JSON view; ⌥-click on a triangle does it for one document or value.
-                    Button { model.treeActions.collapseAll() } label: { Image(systemName: "rectangle.compress.vertical") }
-                        .iconControl(L("Collapse All"), help: L("Collapse All (⌥-click a triangle: everything under it)"))
-                    Button { model.treeActions.expandAll() } label: { Image(systemName: "rectangle.expand.vertical") }
-                        .iconControl(L("Expand All"), help: L("Expand All (⌥-click a triangle: everything under it)"))
+                    FoldAllButton(expands: !model.treeActions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
+                                  collapseHelp: L("Collapse All (⌥-click a triangle: everything under it)"),
+                                  expand: { model.treeActions.expandAll() }, collapse: { model.treeActions.collapseAll() })
                 }
                 if model.viewMode == .table, model.table.hiddenColumns > 0 {
                     Text(verbatim: String(format: L("%d more columns not shown"), model.table.hiddenColumns)).foregroundStyle(.secondary)
@@ -1795,8 +1795,7 @@ struct MongoShellView: View {
                                 .iconControl(L("Copy Documents"), help: L("Copy these documents as a JSON array"))
                         }
                         if model.viewMode == .json, model.output == nil {
-                            Button { model.json.collapseAll() } label: { Image(systemName: "rectangle.compress.vertical") }.iconControl(L("Collapse All"))
-                            Button { model.json.expandAll() } label: { Image(systemName: "rectangle.expand.vertical") }.iconControl(L("Expand All"))
+                            FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                         }
                         Spacer()
                         if model.output == nil { Text(verbatim: String(format: L("%d documents"), model.docs.count)).foregroundStyle(.secondary) }

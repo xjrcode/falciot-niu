@@ -112,14 +112,21 @@ enum SelfTestMongoTree {
 
         // Expand All / Collapse All (the bar's buttons and the context menu).
         let e = DocumentOutlineController()
+        let fold = FoldState()
+        e.foldState = fold
         e.show(Array(docs.prefix(5)), version: 1)
+        let foldClosed = !fold.on
         e.expandAll()
+        let foldOpen = fold.on
         let opened = e.outline.numberOfRows
         let allOpen = (0..<opened).allSatisfy { r in e.outline.item(atRow: r).map { !e.outline.isExpandable($0) || e.outline.isItemExpanded($0) } ?? false }
         e.collapseAll()
         check(opened > 5 * 7 && allOpen && e.outline.numberOfRows == 5,
               "mongo tree: Expand All opens every object and array of every document (\(opened) rows), Collapse All leaves the 5 documents (\(e.outline.numberOfRows))")
+        let foldBack = !fold.on
         e.outline.expandItem(e.outline.item(atRow: 1))
+        check(foldClosed && foldOpen && foldBack && fold.on,
+              "mongo tree: the bar's one fold button offers Expand All while no document is open and Collapse All once one is (\(foldClosed) \(foldOpen) \(foldBack) \(fold.on))")
         e.expandAll(); e.collapseAll(); e.expandAll()
         check(e.outline.numberOfRows == opened, "mongo tree: Expand All after Collapse All reaches the same rows")
 

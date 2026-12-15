@@ -68,6 +68,33 @@ struct JSONTextStyle: @unchecked Sendable {
 }
 
 /// How far the JSON view is in laying out a result, for the overlay that says so (`JSONBuildingOverlay`).
+/// What a bar's one fold button shows (`FoldAllButton`): whether something is folded (the JSON view) or open (the
+/// tree). Written by the view's controller each time it changes, read by SwiftUI.
+@Observable @MainActor
+final class FoldState {
+    var on = false
+    func set(_ v: Bool) { if on != v { on = v } }
+}
+
+/// One button in place of Collapse All and Expand All: it offers the one that does something now.
+struct FoldAllButton: View {
+    /// Expand All is the one to offer.
+    let expands: Bool
+    /// The tooltips, when they say more than the label.
+    var expandHelp: String?
+    var collapseHelp: String?
+    let expand: () -> Void
+    let collapse: () -> Void
+
+    var body: some View {
+        let label = expands ? L("Expand All") : L("Collapse All")
+        Button { if expands { expand() } else { collapse() } } label: {
+            Image(systemName: expands ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+        }
+        .iconControl(label, help: expands ? expandHelp : collapseHelp)
+    }
+}
+
 @Observable @MainActor
 final class JSONBuildProgress {
     /// Shown: set 50 ms after the work starts, so what takes no time shows nothing.
@@ -89,7 +116,9 @@ final class JSONFoldController: NSObject {
     /// Lines shown as changed or to be deleted (see `markedLines`).
     private var editedLines: Set<Int> = []
     private var deletedLines: Set<Int> = []
-    private(set) var collapsed: Set<Int> = []
+    private(set) var collapsed: Set<Int> = [] { didSet { foldState.set(!collapsed.isEmpty) } }
+    /// On while something is folded: the bar then offers Expand All.
+    let foldState = FoldState()
     private var rows = Rows()
     private var rowLine: [Int] { rows.line }
     private var rowStart: [Int] { rows.start }

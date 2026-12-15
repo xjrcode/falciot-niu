@@ -130,6 +130,7 @@ struct DocumentTree: NSViewRepresentable {
             let c = context.coordinator
             c.tree = self
             actions?.controller = c
+            c.foldState = actions?.foldState
             c.show(docs, version: version, marks: marks, pins: pins)
             return c.scroll
         }
@@ -149,6 +150,7 @@ struct DocumentTree: NSViewRepresentable {
             let c = context.coordinator
             c.tree = self
             actions?.controller = c
+            c.foldState = actions?.foldState
             c.show(docs, version: version, marks: marks, pins: pins)
         }
     }
@@ -158,6 +160,8 @@ struct DocumentTree: NSViewRepresentable {
 @MainActor
 final class DocumentTreeActions {
     weak var controller: DocumentOutlineController?
+    /// On while some document is open: the bar then offers Collapse All.
+    let foldState = FoldState()
     /// Opens the rows down to `steps` of document `doc`, selects that row and scrolls to it. False when the tree is not
     /// shown or the value is not there.
     @discardableResult func reveal(doc: Int, steps: [MongoStep]) -> Bool { controller?.reveal(doc: doc, steps: steps) ?? false }
@@ -233,7 +237,12 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     /// Shows result `version`. The same version again changes nothing (expanded rows and the selection stay); a new one
     /// keeps expanded the rows whose ids are still there (ids come from `_id`). New marks or pins redraw the rows.
+    /// Where the bar's fold button reads whether some document is open (`DocumentTreeActions.foldState`).
+    weak var foldState: FoldState? { didSet { noteFold() } }
+    private func noteFold() { foldState?.set(roots.contains { outline.isItemExpanded($0) }) }
+
     func show(_ docs: [BSONDocument], version: Int, marks: MongoMarks = MongoMarks(), pins: [String] = []) {
+        defer { noteFold() }
         let fontChanged = CodeFont.model.tableRevision != fontRevision
         if fontChanged { applyFont() }
         let pinsChanged = pins != self.pins
@@ -364,6 +373,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
     private var cascading = false
 
     func outlineViewItemDidExpand(_ notification: Notification) {
+        noteFold()
         guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
               let item = notification.userInfo?["NSObject"] as? Item else { return }
         cascading = true
@@ -372,6 +382,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
+        noteFold()
         guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
               let item = notification.userInfo?["NSObject"] as? Item else { return }
         cascading = true

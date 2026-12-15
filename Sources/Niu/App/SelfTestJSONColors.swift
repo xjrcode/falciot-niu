@@ -42,8 +42,10 @@ enum SelfTestJSONColors {
         // The first document folded, the view deep in the third, not on a line boundary: Expand All then puts back a
         // third of the text above the top line, which must stay exactly at the top.
         guard let first = l.documentLines.first else { check(false, "json view: documents"); return }
+        let unfolded = !c.foldState.on
         c.toggle(line: first)
         _ = spin(10) { !c.building }
+        check(unfolded && c.foldState.on, "json view: the bar's one fold button offers Collapse All with nothing folded and Expand All once a line is (\(unfolded) \(c.foldState.on))")
         tv.scroll(NSPoint(x: 0, y: tv.frame.height * 0.8 + 5))
         // Drawn, as on the screen (the window is never shown): what is in view is laid out, not estimated.
         window.display()
