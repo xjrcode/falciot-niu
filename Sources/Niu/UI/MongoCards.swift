@@ -1,15 +1,18 @@
 import SwiftUI
 import AppKit
 
-/// The documents of a result as cards (the Cards view), on an `NSOutlineView` drawn as documents rather than as a
+/// The documents of a result as cards (the Cards view), on an `NSTableView` drawn as documents rather than as a
 /// table. Each document is a card in the manner of the system's settings: a rounded panel a shade off the ground,
-/// without an outline, its top-level fields parted by hairlines (`DocCardRowView` draws each row's piece of it).
+/// without an outline (`DocCardRowView` draws each row's piece of it).
 ///
-/// A card is closed or open. Closed, it shows its header and its first fields (`previewFields`), each on one line;
-/// open, every field, everything inside them, and every text whole, wrapped (`DocumentCardsController.setOpen`).
+/// A card is closed or open. Closed, it shows its header and its fields, each on one line; open, everything inside
+/// them too, and every text whole, wrapped (`DocumentCardsController.setOpen`). Where there is room and the document
+/// has of both kinds, the card is in two columns: its plain fields at the left, its objects and arrays, as a tree,
+/// at the right (`DocumentCardsController.rebuild`; a row of the table is a line of both, `Line`).
 /// The header has the chevron that opens it, the document's number and `_id`, the pinned fields as labels (`chip`),
-/// and at the right how many fields it has and when it was made (read from an ObjectId `_id`); while the pointer is
-/// over the card, the buttons to open, edit and copy it are there instead.
+/// at the right when it was made (read from an ObjectId `_id`) and, in the middle, the buttons to open, edit, copy
+/// and delete it: while the pointer is over the card, and always on an open one. While an open card's header is
+/// scrolled away, the same buttons float at the top of the view (`updateBar`).
 ///
 /// A field's row reads as a form: the key, then the value at the same place for every field of its parent
 /// (`keyColumn`), in its type's colour. Values are written for reading (`TableSettings.mongoCardsRaw` off): a date
@@ -18,8 +21,8 @@ import AppKit
 /// shows its kind and count, and a preview only while closed. The text can be selected (drag); a double click
 /// edits, as in the tree.
 ///
-/// Rows are made on the main thread as they are needed, as in the tree (`DocumentTree`), with which it shares the
-/// nodes (`DocNode`), the menu and the marks of staged edits.
+/// Rows are made on the main thread as they are needed; it shares the tree's nodes (`DocNode`), menu and marks of
+/// staged edits (`DocumentTree`), but what is open is kept here (`expanded`), not by an outline.
 struct DocumentCards: NSViewRepresentable {
     let docs: [BSONDocument]
     let version: Int
@@ -78,16 +81,19 @@ struct DocumentCards: NSViewRepresentable {
     }
 }
 
-/// The outline view behind `DocumentCards`, usable on its own (the self-tests drive it without SwiftUI).
+/// Which part of a card a row's cell is in: all its width, or one of its two columns.
+enum CardSide: String { case whole, left, right }
+
+/// The table behind `DocumentCards`, usable on its own (the demo drives it without a server).
 @MainActor
-final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, DocumentFolding {
-    /// One row: a node and, once it has been expanded, its child rows.
+final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, DocumentFolding {
+    /// A node and, once asked for, its children.
     final class Item: NSObject {
         let node: DocNode
         var loaded: [Item]?
         weak var parent: Item?
-        /// Where the values of its children start, and what it was measured with (fonts, how many of them show).
-        var keyColumn: (revision: String, width: CGFloat)?
+        /// Where the values of its children start, by what it was measured with (fonts, the card's side).
+        var keyColumns: [String: CGFloat] = [:]
         /// The row's height once measured (a wrapped text), and what it was measured with (fonts and width).
         var height: (key: String, value: CGFloat)?
         /// How deep it is: 0 a document, 1 its fields.
@@ -100,14 +106,36 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
             loaded = made
             return made
         }
-        /// The document's row this row belongs to.
+        /// The document this belongs to.
         var root: Item { var i = self; while let p = i.parent { i = p }; return i }
     }
 
+    /// What a row shows of an item: all of it, or one of the `span` rows it takes (a wrapped text in a card in two
+    /// columns, where every row is one line tall so that the two columns go down side by side).
+    struct Slot {
+        let item: Item
+        var part = 0
+        var span = 1
+    }
+
+    /// One row of the table: a line of a document's card. The header has the document at the left; a line of a card
+    /// in two columns has a plain field at the left and a line of the objects' tree at the right, either of which
+    /// may be missing (the columns are not equally long).
+    struct Line {
+        let root: Item
+        let left: Slot?
+        let right: Slot?
+        let two: Bool
+        var header: Bool { left?.item === root }
+    }
+
     var tree: DocumentCards?
-    let outline = DocumentCardsOutlineView()
+    let table = DocumentCardsTableView()
     let scroll = NSScrollView()
     private(set) var roots: [Item] = []
+    private(set) var rows: [Line] = []
+    /// The row of each document's header.
+    private(set) var headerRows: [Int] = []
     private(set) var docs: [BSONDocument] = []
     private(set) var version: Int?
     private(set) var marks = MongoMarks()
@@ -115,10 +143,19 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     private var fontRevision = ""
     private var compact = false
     private var raw = false
-    /// The documents shown open (their rows' ids): the rest show their first fields only.
+    /// The documents shown open (their ids): everything inside them open, their texts whole.
     private(set) var openDocs: Set<String> = []
-    /// While many rows open or close at once: what each one would do alone is done once at the end.
-    private var bulk = false
+    /// The objects and arrays that are open, by their document's id.
+    private var expanded: [String: Set<String>] = [:]
+    /// The documents whose card is in two columns now.
+    private var twoRoots: Set<String> = []
+    /// The cards' width (the table's one column), and whether it is enough for two columns.
+    private var cardsWidth: CGFloat = 600
+    private var wide = false
+    private(set) var selectedID: String?
+    private(set) var selectedItem: Item?
+    /// What the context menu is about (the row under the pointer).
+    var menuItem: Item?
     /// Measures a wrapped text as the rows' labels draw it.
     private let sizer: NSTextFieldCell = {
         let c = NSTextFieldCell(textCell: "")
@@ -126,10 +163,11 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         c.isScrollable = false
         return c
     }()
-    /// The fields a closed card shows: all of the document's own (what is inside them stays closed).
-    static let previewFields = Int.max
     /// The document the pointer is over (its buttons show).
     private(set) var hoveredDoc: Int?
+    /// An open document's buttons, kept at the top of the view while its header is scrolled away.
+    let bar = NSGlassEffectView()
+    private var barButtons: CardButtons?
 
     static let ground = Palette.dynamic(0xFFFFFF, 0x1C1C1E)
     static let cardFill = Palette.dynamic(0xF4F4F5, 0x29292C)
@@ -137,33 +175,38 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     static var editedColor: NSColor { ValueColors.pendingFill }
     static var deletedColor: NSColor { ValueColors.deletedFill }
 
+    /// What the cards leave free at the sides, the text's inset inside them, the room at the left of a row's text
+    /// for its chevron, and the space between the two columns.
+    static let cardInset: CGFloat = 8, cardPadding: CGFloat = 8, slot: CGFloat = 16, columnGap: CGFloat = 28
+    /// A step further in for each level inside a field.
+    private var indent: CGFloat = 18
+    /// The space above each document's card.
+    private(set) var cardGap: CGFloat = 14
+    /// The narrowest cards that part in two columns.
+    private var minTwo: CGFloat { compact ? 780 : 900 }
+
     override init() {
         super.init()
         let col = NSTableColumn(identifier: .init("field"))
         col.width = 600
         col.minWidth = 200
         col.maxWidth = 100_000
-        outline.addTableColumn(col)
-        outline.outlineTableColumn = col
-        outline.headerView = nil
-        outline.usesAlternatingRowBackgroundColors = false
-        outline.backgroundColor = .clear
-        outline.style = .plain
-        outline.intercellSpacing = .zero
-        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        outline.sizeLastColumnToFit()
-        outline.allowsMultipleSelection = false
-        outline.autosaveExpandedItems = false
-        outline.indentationPerLevel = 14
-        outline.dataSource = self
-        outline.delegate = self
-        outline.target = self
-        outline.doubleAction = #selector(primaryAction(_:))
-        outline.controller = self
+        table.addTableColumn(col)
+        table.headerView = nil
+        table.usesAlternatingRowBackgroundColors = false
+        table.backgroundColor = .clear
+        table.style = .plain
+        table.gridStyleMask = []
+        table.intercellSpacing = .zero
+        table.selectionHighlightStyle = .none
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.controller = self
         let menu = NSMenu()
         menu.delegate = self
-        outline.menu = menu
-        scroll.documentView = outline
+        table.menu = menu
+        scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.horizontalScrollElasticity = .none
@@ -171,24 +214,59 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         scroll.drawsBackground = true
         scroll.backgroundColor = Self.ground
         applyFont()
-        // The one column is as wide as what shows: the cards end at the view's edge, with their buttons in sight.
+        // The one column is as wide as what shows: the cards end at the view's edge.
         scroll.contentView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(fitColumn), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateBar), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        // The floating buttons: over the cards, at the top, in the middle.
+        let buttons = CardButtons(controller: self)
+        barButtons = buttons
+        let inside = NSView()
+        inside.addSubview(buttons.stack)
+        bar.contentView = inside
+        bar.cornerRadius = 15
     }
 
-    /// Also asked for by the outline itself whenever it lays out (`DocumentCardsOutlineView.tile`): the cards are
-    /// never wider than what shows, whoever changed the width.
+    /// The floating buttons' place: as wide as they need, in the middle, just under the view's top.
+    private func placeBar() {
+        guard let stack = barButtons?.stack else { return }
+        let fit = stack.fittingSize
+        let size = NSSize(width: ceil(fit.width) + 32, height: ceil(fit.height) + 14)
+        let y = scroll.isFlipped ? 8 : scroll.bounds.height - size.height - 8
+        bar.frame = NSRect(x: floor((scroll.bounds.width - size.width) / 2), y: y, width: size.width, height: size.height)
+        bar.contentView?.frame = NSRect(origin: .zero, size: size)
+        stack.frame = NSRect(x: 16, y: 7, width: ceil(fit.width), height: ceil(fit.height))
+    }
+
+    /// Also asked for by the table itself whenever it lays out (`DocumentCardsTableView.tile`): the cards are never
+    /// wider than what shows, whoever changed the width.
     @objc func fitColumn() {
-        guard let col = outline.tableColumns.first else { return }
+        guard let col = table.tableColumns.first else { return }
         let w = scroll.contentView.bounds.width
-        guard w > 0, abs(col.width - w) > 0.5 else { return }
+        // The table may have fitted the column itself: what counts is the width the cards were laid out for.
+        guard w > 0, abs(col.width - w) > 0.5 || abs(cardsWidth - w) > 0.5 else { return }
         col.minWidth = min(200, w)
-        col.width = w
-        // Wrapped texts take other heights at another width.
-        if !openDocs.isEmpty, outline.numberOfRows > 0 {
-            outline.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outline.numberOfRows))
+        if abs(col.width - w) > 0.5 { col.width = w }
+        cardsWidth = w
+        placeBar()
+        if (w >= minTwo) != wide || (!openDocs.isEmpty && !twoRoots.isEmpty) {
+            // The cards go to two columns, or back to one, or a wrapped text in two columns takes other rows: the
+            // rows again (not from inside a layout).
+            guard !rebuildPending else { return }
+            rebuildPending = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.rebuildPending = false
+                    self?.rebuild()
+                }
+            }
+        } else if !openDocs.isEmpty, table.numberOfRows > 0 {
+            // Wrapped texts take other heights at another width.
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
         }
     }
+    private var rebuildPending = false
 
     /// A scalar as a row writes it: a string in quotes, a 64-bit integer as its digits, anything else as the shell does.
     static func text(_ v: BSON, max: Int = 300) -> String {
@@ -199,12 +277,21 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         }
     }
 
-    /// Shows result `version`. The same version again changes nothing (expanded rows and the selection stay); a new one
-    /// keeps expanded the rows whose ids are still there (ids come from `_id`). New marks or pins redraw the rows.
+    /// An object or array with something inside: it has a chevron, and in two columns it goes at the right.
+    static func isBranch(_ v: BSON) -> Bool {
+        switch v {
+        case .document(let d): return !d.isEmpty
+        case .array(let a): return !a.isEmpty
+        default: return false
+        }
+    }
+
     /// Where the bar's fold button reads whether some document is open (`DocumentTreeActions.foldState`).
     weak var foldState: FoldState? { didSet { noteFold() } }
     private func noteFold() { foldState?.set(!openDocs.isEmpty) }
 
+    /// Shows result `version`. The same version again changes nothing (what is open and the selection stay); a new
+    /// one keeps open what is still there (ids come from `_id`). New marks or pins write the rows again.
     func show(_ docs: [BSONDocument], version: Int, marks: MongoMarks = MongoMarks(), pins: [String] = []) {
         defer { noteFold() }
         fitColumn()
@@ -213,28 +300,73 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         let pinsChanged = pins != self.pins
         if pinsChanged { self.pins = pins }
         guard version != self.version || docs.count != self.docs.count else {
-            if fontChanged || pinsChanged || marks != self.marks { self.marks = marks; outline.reloadData() }
+            if fontChanged || pinsChanged || marks != self.marks { self.marks = marks; rebuild() }
             return
         }
         self.marks = marks
-        let expanded = expandedIDs()
-        let selected = selectedNode?.id
         self.docs = docs
         self.version = version
         roots = DocNode.roots(docs, version: version).map(Item.init)
-        openDocs.formIntersection(roots.map(\.node.id))
-        bulk = true
-        outline.reloadData()
-        // A document's row is always open in the outline: closed, its card shows its first fields.
-        for r in roots { outline.expandItem(r) }
-        restore(expanded, in: roots)
-        bulk = false
-        placeAll()
-        if let selected, let row = rowIndex(of: selected) {
-            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        } else {
-            outline.deselectAll(nil)
+        let ids = Set(roots.map(\.node.id))
+        openDocs.formIntersection(ids)
+        expanded = expanded.filter { ids.contains($0.key) }
+        rebuild()
+        // The selected row, if it is still there.
+        if let id = selectedID {
+            selectedItem = rows.lazy.compactMap { [$0.left?.item, $0.right?.item].compactMap { $0 }.first { $0.node.id == id } }.first
+            if selectedItem == nil { select(nil) }
         }
+    }
+
+    /// The rows again, from the documents and what is open in them.
+    private func rebuild() {
+        wide = cardsWidth >= minTwo
+        rows.removeAll(keepingCapacity: true)
+        headerRows.removeAll(keepingCapacity: true)
+        twoRoots.removeAll()
+        for r in roots {
+            headerRows.append(rows.count)
+            rows.append(Line(root: r, left: Slot(item: r), right: nil, two: false))
+            let kids = r.kids()
+            let open = expanded[r.node.id] ?? []
+            func flatten(_ items: [Item], into out: inout [Item]) {
+                for i in items {
+                    out.append(i)
+                    if open.contains(i.node.id) { flatten(i.kids(), into: &out) }
+                }
+            }
+            // Two columns when there is room and the document has of both kinds: its plain fields at the left, its
+            // objects and arrays, as a tree, at the right.
+            let branches = kids.filter { Self.isBranch($0.node.value) }
+            if wide, !branches.isEmpty, branches.count < kids.count {
+                twoRoots.insert(r.node.id)
+                let plain = kids.filter { !Self.isBranch($0.node.value) }
+                var tree: [Item] = []
+                flatten(branches, into: &tree)
+                // Every row is one line tall: a text that takes more (an open card) takes that many rows of its
+                // column, so the other column goes on beside it.
+                let whole = isOpen(r), one = lineHeight + rowPadding
+                func slots(_ items: [Item]) -> [Slot] {
+                    guard whole else { return items.map { Slot(item: $0) } }
+                    var out: [Slot] = []
+                    for i in items {
+                        let span = max(1, Int(ceil((height(i) - 0.5) / one)))
+                        for part in 0..<span { out.append(Slot(item: i, part: part, span: span)) }
+                    }
+                    return out
+                }
+                let l = slots(plain), t = slots(tree)
+                for i in 0..<max(l.count, t.count) {
+                    rows.append(Line(root: r, left: i < l.count ? l[i] : nil, right: i < t.count ? t[i] : nil, two: true))
+                }
+            } else {
+                var all: [Item] = []
+                flatten(kids, into: &all)
+                for i in all { rows.append(Line(root: r, left: Slot(item: i), right: nil, two: false)) }
+            }
+        }
+        table.reloadData()
+        updateBar()
     }
 
     /// What the rows' look depends on: the fonts, compact and raw values.
@@ -248,39 +380,70 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         raw = TablePrefs.value.mongoCardsRaw
         lineHeight = ceil(GridMetrics.lineHeight(font()))
         rowPadding = compact ? 6 : 11
-        outline.rowHeight = lineHeight + rowPadding
-        outline.cardGap = compact ? 8 : 14
-        outline.indentationPerLevel = compact ? 13 : 18
+        table.rowHeight = lineHeight + rowPadding
+        cardGap = compact ? 8 : 14
+        indent = compact ? 13 : 18
         charWidth = max(1, ("0" as NSString).size(withAttributes: [.font: font()]).width)
-        outline.enumerateAvailableRowViews { v, _ in v.needsDisplay = true }
+        table.enumerateAvailableRowViews { v, _ in v.needsDisplay = true }
     }
 
     private(set) var lineHeight: CGFloat = 16
-    private var rowPadding: CGFloat = 8
+    private(set) var rowPadding: CGFloat = 8
     private var charWidth: CGFloat = 7
 
     func isOpen(_ root: Item) -> Bool { openDocs.contains(root.node.id) }
+    func isExpanded(_ item: Item) -> Bool { expanded[item.root.node.id]?.contains(item.node.id) ?? false }
 
-    /// The child rows of `item` that show: all of them, or the first few of a closed document.
-    private func shown(_ item: Item) -> ArraySlice<Item> {
-        let kids = item.kids()
-        return item.parent == nil && !isOpen(item) ? kids.prefix(Self.previewFields) : kids[...]
+    /// The side of its card an item is in.
+    func side(_ item: Item) -> CardSide {
+        guard item.parent != nil, twoRoots.contains(item.root.node.id) else { return .whole }
+        var top = item
+        while let p = top.parent, p.parent != nil { top = p }
+        return Self.isBranch(top.node.value) ? .right : .left
+    }
+
+    /// Where a side of the cards is, across.
+    private func area(_ side: CardSide) -> (x: CGFloat, width: CGFloat) {
+        let pad = Self.cardInset + Self.cardPadding
+        let w = max(0, cardsWidth - 2 * pad), half = floor(w / 2)
+        switch side {
+        case .whole: return (pad, w)
+        case .left: return (pad, max(0, half - Self.columnGap / 2))
+        case .right: return (pad + half + Self.columnGap / 2, max(0, w - half - Self.columnGap / 2))
+        }
+    }
+
+    /// Where an item's cell is, across: its side of the card, a step further in for each level inside a field.
+    func cellFrame(_ item: Item) -> (x: CGFloat, width: CGFloat) {
+        let a = area(side(item))
+        let d = CGFloat(max(0, item.depth - 1)) * indent
+        return (a.x + d, max(0, a.width - d))
+    }
+
+    /// The item at a point of the table: nil where a column has ended, or outside the rows.
+    func item(at p: NSPoint) -> Item? {
+        let r = table.row(at: p)
+        guard rows.indices.contains(r) else { return nil }
+        let line = rows[r]
+        guard line.two else { return line.left?.item }
+        return p.x < area(.right).x - Self.columnGap / 2 ? line.left?.item : line.right?.item
     }
 
     /// The rows' font: the Code font, a point and a half smaller when compact.
     private func font(_ weight: NSFont.Weight = .regular) -> NSFont { CodeFont.ns(.code, compact ? -1.5 : 0, weight: weight) }
 
     /// Where the values of the children of `parent` start: past its longest key (up to a limit, so one long key does
-    /// not push every value away).
-    private func keyColumn(_ parent: Item) -> CGFloat {
-        let kids = shown(parent)
-        let revision = fontRevision + "|\(kids.count)"
-        if let k = parent.keyColumn, k.revision == revision { return k.width }
+    /// not push every value away). A document in two columns has one for each.
+    private func keyColumn(_ parent: Item, _ side: CardSide) -> CGFloat {
+        let key = fontRevision + "|" + side.rawValue
+        if let w = parent.keyColumns[key] { return w }
+        var kids = parent.kids()
+        if parent.parent == nil, side != .whole { kids = kids.filter { Self.isBranch($0.node.value) == (side == .right) } }
         let f = font(.medium)
         var w: CGFloat = 0
         for k in kids.prefix(400) { w = max(w, ceil((k.node.key as NSString).size(withAttributes: [.font: f]).width)) }
         let width = min(w, compact ? 220 : 260) + (compact ? 14 : 18)
-        parent.keyColumn = (revision, width)
+        parent.keyColumns[key] = width
         return width
     }
 
@@ -358,19 +521,17 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     /// The most of a text a row writes (the editor has it all).
     static let maxText = 50_000
 
-    /// The width of a row's text: the cell's (`DocumentCardsOutlineView.cellFrame`) less the label's margins.
+    /// The width of an item's text: its cell's less the chevron's room and the label's margins.
     private func textWidth(_ item: Item) -> CGFloat {
-        let col = outline.tableColumns.first?.width ?? 600
-        return max(80, outline.cellFrame(depth: item.depth, width: col).width - CardCell.textMargins)
+        max(80, cellFrame(item).width - Self.slot - CardCell.textMargins)
     }
 
-    /// A row's height: one line, but for a text of an open document that takes more (its own lines, or wrapped).
+    /// An item's height: one line, but for a text of an open document that takes more (its own lines, or wrapped).
     private func height(_ item: Item) -> CGFloat {
         let n = item.node, one = lineHeight + rowPadding
-        if n.steps.isEmpty { return one + outline.cardGap }
-        guard case .string(let t) = n.value, isOpen(item.root) else { return one }
+        guard !n.steps.isEmpty, case .string(let t) = n.value, isOpen(item.root) else { return one }
         let w = textWidth(item)
-        let column = item.parent.map(keyColumn) ?? 120
+        let column = item.parent.map { keyColumn($0, side(item)) } ?? 120
         // Plainly shorter than the line: not measured.
         if !t.contains(where: \.isNewline), column + CGFloat(t.utf16.count + 2) * charWidth * 1.05 < w { return one }
         let key = fontRevision + "|\(Int(w))|\(Int(column))"
@@ -381,83 +542,144 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         return h
     }
 
-    /// Opens a document's card (every field, everything inside them) or closes it (its first fields).
+    /// The ids of every object and array with something inside, under `item`.
+    private func branches(under item: Item, into out: inout Set<String>) {
+        for k in item.kids() where Self.isBranch(k.node.value) {
+            out.insert(k.node.id)
+            branches(under: k, into: &out)
+        }
+    }
+
+    /// Opens a document's card (everything inside its fields, its texts whole) or closes it (one line a field).
     func setOpen(_ root: Item, _ open: Bool) {
         guard root.parent == nil, isOpen(root) != open else { return }
-        bulk = true
-        if open { openDocs.insert(root.node.id) } else {
-            for k in root.kids() { outline.collapseItem(k, collapseChildren: true) }
-            openDocs.remove(root.node.id)
+        let id = root.node.id
+        if open {
+            openDocs.insert(id)
+            var all = Set<String>()
+            branches(under: root, into: &all)
+            expanded[id] = all
+        } else {
+            openDocs.remove(id)
+            expanded[id] = nil
         }
-        root.keyColumn = nil
-        outline.reloadItem(root, reloadChildren: true)
-        if open { outline.expandItem(root, expandChildren: true) } else { outline.expandItem(root) }
-        bulk = false
-        placeAll()
+        rebuild()
+        // Closed from further down (the floating buttons): its header comes into sight.
+        if !open, headerRows.indices.contains(root.node.docIndex) {
+            let r = table.rect(ofRow: headerRows[root.node.docIndex])
+            if r.minY < table.visibleRect.minY { table.scroll(NSPoint(x: 0, y: r.minY)) }
+        }
         noteFold()
+    }
+
+    /// Opens or closes an object or array; with ⌥, everything under it too.
+    func toggle(_ item: Item) {
+        guard item.parent != nil, Self.isBranch(item.node.value) else { return }
+        let deep = NSApp.currentEvent?.modifierFlags.contains(.option) == true
+        setExpanded(item, !isExpanded(item), deep: deep)
+    }
+
+    private func setExpanded(_ item: Item, _ on: Bool, deep: Bool = false) {
+        let rid = item.root.node.id
+        var set = expanded[rid] ?? []
+        var under = Set<String>()
+        if deep { branches(under: item, into: &under) }
+        if on { set.insert(item.node.id); set.formUnion(under) } else { set.remove(item.node.id); set.subtract(under) }
+        expanded[rid] = set
+        rebuild()
     }
 
     /// The pointer is over `row` (-1: over none): its document's buttons show.
     func hover(row: Int) {
-        let doc = node(atRow: row)?.docIndex
+        let doc = rows.indices.contains(row) ? rows[row].root.node.docIndex : nil
         guard doc != hoveredDoc else { return }
         let old = hoveredDoc
         hoveredDoc = doc
         for d in [old, doc] {
-            guard let d, roots.indices.contains(d) else { continue }
-            let r = outline.row(forItem: roots[d])
-            if r >= 0, let cell = outline.view(atColumn: 0, row: r, makeIfNecessary: false) as? CardCell { cell.setHover(d == doc) }
+            guard let d, headerRows.indices.contains(d) else { continue }
+            if let cell = table.view(atColumn: 0, row: headerRows[d], makeIfNecessary: false) as? LineCell { cell.a.setHover(d == doc) }
         }
     }
 
-    private func expandedIDs() -> Set<String> {
-        var out = Set<String>()
-        func walk(_ items: [Item]) {
-            for i in items where outline.isItemExpanded(i) {
-                out.insert(i.node.id)
-                walk(i.loaded ?? [])
+    /// Shows the floating buttons while the document at the top of the view is open and its header is out of sight.
+    @objc func updateBar() {
+        var doc: Int?
+        let visible = table.visibleRect
+        let r = table.row(at: NSPoint(x: 4, y: visible.minY + 2))
+        if rows.indices.contains(r), isOpen(rows[r].root) {
+            let d = rows[r].root.node.docIndex
+            if headerRows.indices.contains(d), table.rect(ofRow: headerRows[d]).maxY - 6 <= visible.minY { doc = d }
+        }
+        if let doc {
+            barButtons?.set(doc: doc, open: true)
+            placeBar()
+            if bar.superview == nil { scroll.addSubview(bar) }
+        } else if bar.superview != nil {
+            bar.removeFromSuperview()
+        }
+    }
+
+    var selectedNode: DocNode? { selectedItem?.node }
+
+    /// Selects an item (nil: nothing): its cell shows it.
+    func select(_ item: Item?) {
+        guard item?.node.id != selectedID || item !== selectedItem else { return }
+        selectedItem = item
+        selectedID = item?.node.id
+        table.enumerateAvailableRowViews { v, _ in (v.view(atColumn: 0) as? LineCell)?.showSelection(self.selectedID) }
+    }
+
+    /// The row an item is in.
+    func row(of item: Item) -> Int? { rows.firstIndex { $0.left?.item === item || $0.right?.item === item } }
+
+    /// The selection a row up or down, staying in its column.
+    func move(_ by: Int) {
+        guard let item = selectedItem, let r = row(of: item) else {
+            if let first = rows.first?.left?.item { select(first); table.scrollRowToVisible(0) }
+            return
+        }
+        let right = rows[r].right?.item === item
+        var i = r + by
+        while rows.indices.contains(i) {
+            let l = rows[i]
+            // Past the other rows of a text that takes many.
+            if let next = (right && l.two ? l.right : l.left)?.item, next !== item {
+                select(next)
+                table.scrollRowToVisible(i)
+                return
             }
-        }
-        walk(roots)
-        return out
-    }
-
-    private func restore(_ ids: Set<String>, in items: [Item]) {
-        guard !ids.isEmpty else { return }
-        for i in items where ids.contains(i.node.id) {
-            outline.expandItem(i)
-            restore(ids, in: i.kids())
+            i += by
         }
     }
 
-    private func rowIndex(of id: String) -> Int? {
-        for r in 0..<outline.numberOfRows {
-            if let i = outline.item(atRow: r) as? Item, i.node.id == id { return r }
+    /// → opens the selected object or array (a document: its card), ← closes it, or goes to what holds it.
+    func arrow(open: Bool) {
+        guard let item = selectedItem else { return }
+        if item.parent == nil { setOpen(item, open); return }
+        if Self.isBranch(item.node.value), isExpanded(item) != open { setExpanded(item, open); return }
+        if !open, let p = item.parent {
+            select(p)
+            if let r = row(of: p) { table.scrollRowToVisible(r) }
         }
-        return nil
     }
-
-    var selectedNode: DocNode? { (outline.item(atRow: outline.selectedRow) as? Item)?.node }
-
-    /// The node of a row (for checks and for the menu).
-    func node(atRow r: Int) -> DocNode? { (outline.item(atRow: r) as? Item)?.node }
 
     /// Opens every document and everything inside it.
     func expandAll() { setAll(open: true) }
 
-    /// Closes every document: each shows its first fields.
+    /// Closes every document: each shows its fields, one line each.
     func collapseAll() { setAll(open: false) }
 
     private func setAll(open: Bool) {
-        bulk = true
         openDocs = open ? Set(roots.map(\.node.id)) : []
-        for r in roots { r.keyColumn = nil }
-        outline.reloadData()
-        for r in roots {
-            if open { outline.expandItem(r, expandChildren: true) } else { outline.expandItem(r) }
+        expanded = [:]
+        if open {
+            for r in roots {
+                var all = Set<String>()
+                branches(under: r, into: &all)
+                expanded[r.node.id] = all
+            }
         }
-        bulk = false
-        placeAll()
+        rebuild()
         noteFold()
     }
 
@@ -465,151 +687,89 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     func reveal(doc: Int, steps: [MongoStep]) -> Bool {
         guard roots.indices.contains(doc) else { return false }
         var item = roots[doc]
-        // A field past the first ones shows only in an open card.
-        if let first = steps.first, !shown(item).contains(where: { $0.node.steps == [first] }), !isOpen(item) {
-            bulk = true
-            openDocs.insert(item.node.id)
-            item.keyColumn = nil
-            outline.reloadItem(item, reloadChildren: true)
-            outline.expandItem(item)
-            bulk = false
-            placeAll()
-            noteFold()
-        }
+        var open = expanded[item.node.id] ?? []
         for n in 0..<steps.count {
-            outline.expandItem(item)
             let want = Array(steps.prefix(n + 1))
             guard let next = item.kids().first(where: { $0.node.steps == want }) else { break }
+            if item.parent != nil { open.insert(item.node.id) }
             item = next
         }
-        let row = outline.row(forItem: item)
-        guard row >= 0 else { return false }
-        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        outline.scrollRowToVisible(row)
-        outline.window?.makeFirstResponder(outline)
+        expanded[roots[doc].node.id] = open
+        rebuild()
+        guard let row = row(of: item) else { return false }
+        select(item)
+        table.scrollRowToVisible(row)
+        table.window?.makeFirstResponder(table)
         return true
     }
 
-    /// Whether row `n` shows something staged: its value is changed (or inside one that is).
+    /// Whether node `n` shows something staged: its value is changed (or inside one that is).
     func isMarked(_ n: DocNode) -> Bool { !n.steps.isEmpty && marks.isChanged(n.docIndex, n.steps) }
 
-    // MARK: data source
+    // MARK: data source and delegate
 
-    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let i = item as? Item else { return roots.count }
-        return shown(i).count
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { DocCardRowView() }
+
+    /// A document's header is taller by the gap that separates its card from the one above; a line is as tall as
+    /// the taller of its two sides.
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard rows.indices.contains(row) else { return table.rowHeight }
+        let l = rows[row]
+        if l.header { return lineHeight + rowPadding + cardGap }
+        if l.two { return lineHeight + rowPadding }
+        return max(l.left.map { height($0.item) } ?? 0, lineHeight + rowPadding)
     }
 
-    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        guard let i = item as? Item else { return roots[index] }
-        return i.kids()[index]   // the first ones are the ones a closed card shows
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        guard let v = rowView as? DocCardRowView, rows.indices.contains(row) else { return }
+        // Where the row is in its document's card: the first row, the last one, or in between.
+        v.top = rows[row].header
+        v.bottom = row + 1 >= rows.count || rows[row + 1].header
+        v.gap = cardGap
+        v.deleted = marks.deleted.contains(rows[row].root.node.docIndex)
+        v.radius = compact ? 8 : 11
+        v.needsDisplay = true
     }
 
-    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        // An empty object or array has nothing to open.
-        switch (item as? Item)?.node.value {
-        case .document(let d)?: return !d.isEmpty
-        case .array(let a)?: return !a.isEmpty
-        default: return false
-        }
-    }
-
-    // MARK: delegate
-
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { DocCardRowView() }
-
-    /// A document's row is taller by the gap that separates its card from the one above; a text of an open card
-    /// takes the lines it needs.
-    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let i = item as? Item else { return outline.rowHeight }
-        return height(i)
-    }
-
-    /// A document's row never closes in the outline: its card is closed or open (`setOpen`).
-    func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool { (item as? Item)?.parent != nil }
-
-    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) { place(rowView, row) }
-
-    /// Tells a row's view where it is in its document's card: the first row, the last one, or in between.
-    private func place(_ view: NSTableRowView, _ row: Int) {
-        guard let v = view as? DocCardRowView, row >= 0, row < outline.numberOfRows else { return }
-        let top = outline.level(forRow: row) == 0
-        let bottom = row + 1 >= outline.numberOfRows || outline.level(forRow: row + 1) == 0
-        let deleted = node(atRow: row).map { marks.deleted.contains($0.docIndex) } ?? false
-        let line = false
-        let radius: CGFloat = compact ? 8 : 11
-        if v.top != top || v.bottom != bottom || v.gap != outline.cardGap || v.deleted != deleted || v.line != line || v.radius != radius {
-            v.top = top; v.bottom = bottom; v.gap = outline.cardGap; v.deleted = deleted; v.line = line
-            v.radius = radius
-            v.needsDisplay = true
-        }
-    }
-
-    /// After rows came or went: the cards' ends may be on other rows.
-    private func placeAll() {
-        outline.enumerateAvailableRowViews { v, r in self.place(v, r) }
-        // Their text says whether they are open (an object's preview shows only while it is closed): written
-        // again a turn later, once for however many rows opened or closed.
-        guard !refreshPending else { return }
-        refreshPending = true
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.refreshPending = false
-                if let r = Range(self.outline.rows(in: self.outline.visibleRect)), !r.isEmpty {
-                    self.outline.reloadData(forRowIndexes: IndexSet(integersIn: r), columnIndexes: IndexSet(integer: 0))
-                }
-            }
-        }
-    }
-    private var refreshPending = false
-
-    /// ⌥-click on a triangle: everything under the row opens or closes with it. Done here from the click's own event
-    /// (`NSApp.currentEvent`), so it holds whatever AppKit does with the option key itself.
-    private var cascading = false
-
-    func outlineViewItemDidExpand(_ notification: Notification) {
-        guard !bulk else { return }
-        placeAll()
-        guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
-              let item = notification.userInfo?["NSObject"] as? Item else { return }
-        cascading = true
-        outline.expandItem(item, expandChildren: true)
-        cascading = false
-    }
-
-    func outlineViewItemDidCollapse(_ notification: Notification) {
-        guard !bulk else { return }
-        placeAll()
-        guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
-              let item = notification.userInfo?["NSObject"] as? Item else { return }
-        cascading = true
-        outline.collapseItem(item, collapseChildren: true)
-        cascading = false
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
-        guard let col = tableColumn, let item = item as? Item else { return nil }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let col = tableColumn, rows.indices.contains(row) else { return nil }
         let id = col.identifier
-        let cell = (outlineView.makeView(withIdentifier: id, owner: self) as? CardCell) ?? {
-            let c = CardCell()
+        let cell = (tableView.makeView(withIdentifier: id, owner: self) as? LineCell) ?? {
+            let c = LineCell()
             c.identifier = id
             c.build(controller: self)
             return c
         }()
-        let n = item.node, isRoot = n.steps.isEmpty
-        let c = content(item, open: outlineView.isItemExpanded(item))
-        cell.label.toolTip = c.tip
-        cell.label.attributedStringValue = c.text
-        cell.sideTip = c.sideTip
-        cell.show(doc: isRoot ? n.docIndex : nil, open: isRoot && isOpen(item), side: c.side,
-                  hover: isRoot && hoveredDoc == n.docIndex,
-                  sideFont: .systemFont(ofSize: compact ? 9.5 : 11), inset: rowPadding / 2, mark: c.mark)
+        let line = rows[row]
+        cell.header = line.header
+        fill(cell.a, line.left?.item)
+        fill(cell.b, line.right?.item)
+        cell.slots = (line.left, line.right)
+        cell.place()
         return cell
     }
 
+    private func fill(_ cell: CardCell, _ item: Item?) {
+        cell.item = item
+        cell.isHidden = item == nil
+        guard let item else { return }
+        let n = item.node, isRoot = n.steps.isEmpty
+        let open = isRoot ? isOpen(item) : isExpanded(item)
+        let c = content(item, open: open)
+        cell.label.toolTip = c.tip
+        cell.label.attributedStringValue = c.text
+        cell.sideTip = c.sideTip
+        cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot || Self.isBranch(n.value), side: c.side,
+                  hover: isRoot && hoveredDoc == n.docIndex, sideFont: .systemFont(ofSize: compact ? 9.5 : 11),
+                  inset: rowPadding / 2, mark: c.mark, selected: n.id == selectedID)
+    }
+
     /// What a row says: its text, its tooltip, what its right end says (a document's row) and that one's tooltip,
-    /// and the fill of a staged change. `open`: the row is open in the outline (an object's preview is left out).
+    /// and the fill of a staged change. `open`: the object or array is open (its preview is left out).
     private func content(_ item: Item, open: Bool) -> (text: NSAttributedString, tip: String?, side: String, sideTip: String?, mark: NSColor?) {
         let n = item.node
         let deleted = marks.deleted.contains(n.docIndex)
@@ -648,10 +808,6 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
                     sideTip = Self.dateFormat.string(from: made)
                 }
             }
-            // Closed with fields that do not show: how many it has.
-            if let count = doc?.count, count > Self.previewFields, !isOpen(item) {
-                side = String(format: L("%d fields"), count) + (side.isEmpty ? "" : "  ·  " + side)
-            }
             for p in pins {
                 let steps = p.split(separator: ".", omittingEmptySubsequences: false).map { MongoStep.key(String($0)) }
                 guard let doc, let v = MongoDrill.value(in: doc, steps) else { continue }
@@ -663,7 +819,7 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
             // key, then the value where every value of this parent starts. In an open card a text is whole: it wraps
             // under where it starts, and its own lines are lines of the row.
             let whole = isOpen(item.root)
-            let column = item.parent.map(keyColumn) ?? 120
+            let column = item.parent.map { keyColumn($0, self.side(item)) } ?? 120
             let row = NSMutableParagraphStyle()
             row.lineBreakMode = whole ? .byWordWrapping : .byTruncatingTail
             row.tabStops = [NSTextTab(textAlignment: .left, location: column)]
@@ -734,23 +890,13 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         setOpen(item, !isOpen(item))
     }
 
-    /// The row a view of a cell is in, selected (a click on its text does not reach the outline).
-    func select(rowOf view: NSView) -> Int {
-        let row = outline.row(for: view)
-        if row >= 0, outline.selectedRow != row { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
-        return row
-    }
-
     // MARK: actions
 
     /// Double-click or Return: a plain field opens its value editor, anything else the whole document.
-    @objc func primaryAction(_ sender: Any?) {
-        let row = sender is NSOutlineView && outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-        open(row: row)
-    }
+    func primaryAction() { open(selectedItem) }
 
-    func open(row: Int) {
-        guard let n = node(atRow: row), let tree else { return }
+    func open(_ item: Item?) {
+        guard let n = item?.node, let tree else { return }
         if !n.steps.isEmpty, !n.value.isContainer, n.steps.first != .key("_id"), let f = tree.onEditValue { f(n) }
         else { tree.onEditDocument?(n.docIndex) }
     }
@@ -777,8 +923,7 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
             i.representedObject = a
             menu.addItem(i)
         }
-        let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
-        guard let n = node(atRow: row), let tree, docs.indices.contains(n.docIndex) else { return }
+        guard let n = (menuItem ?? selectedItem)?.node, let tree, docs.indices.contains(n.docIndex) else { return }
         let doc = docs[n.docIndex]
         let deleted = marks.deleted.contains(n.docIndex)
         let isID = n.steps.first == .key("_id")
@@ -828,41 +973,10 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     }
 }
 
-/// Return opens the selected row like a double-click; ⌘C copies its value (the document on a document row); ⌘V pastes
-/// documents. A right-click selects the row under the pointer first.
-final class DocumentCardsOutlineView: NSOutlineView {
+/// Return opens the selected item like a double-click; the arrows move the selection and open or close it; ⌘C copies
+/// its value (the document on a header); ⌘V pastes documents. A right-click selects what is under the pointer first.
+final class DocumentCardsTableView: NSTableView {
     weak var controller: DocumentCardsController?
-
-    /// The disclosure triangles of object and array rows, in the primary text colour (the system's own grey read as
-    /// faint on our grey rows). A ⌥-click on one opens or closes everything under it (NSOutlineView's own behaviour).
-    static var disclosureTint: NSColor { .labelColor }
-
-    /// The space above each document's card (`DocumentCardsController.applyFont`).
-    var cardGap: CGFloat = 8
-    /// What the cards leave free at the sides, and the text's inset inside them.
-    static let cardInset: CGFloat = 8, cardPadding: CGFloat = 8
-
-    /// The room at the left of a row's text for its triangle (a document's row has its own chevron there).
-    static let slot: CGFloat = 16
-
-    /// Where a row's cell is, across: the card's edge and padding at both sides; a document's fields start at its
-    /// header's text, what is inside them a step further in each level.
-    func cellFrame(depth: Int, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
-        let side = Self.cardInset + Self.cardPadding
-        let x = side + CGFloat(max(0, depth - 1)) * indentationPerLevel + (depth == 0 ? 0 : Self.slot)
-        return (x, max(0, width - x - side))
-    }
-
-    /// A document's row starts below the gap.
-    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
-        var r = super.frameOfCell(atColumn: column, row: row)
-        let lvl = level(forRow: row)
-        if lvl == 0 { r.origin.y += cardGap; r.size.height -= cardGap }
-        let f = cellFrame(depth: lvl, width: tableColumns.first?.width ?? bounds.width)
-        r.origin.x = f.x
-        r.size.width = f.width
-        return r
-    }
 
     /// The one column follows the width of what shows (`DocumentCardsController.fitColumn`).
     override func tile() {
@@ -886,9 +1000,14 @@ final class DocumentCardsOutlineView: NSOutlineView {
         super.mouseExited(with: event)
         controller?.hover(row: -1)
     }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+
+    /// A click beside the text: the item there is selected (the table has no selection of its own: a row can hold
+    /// two items).
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard let c = controller else { return }
+        c.select(c.item(at: convert(event.locationInWindow, from: nil)))
+        if event.clickCount == 2 { c.primaryAction() }
     }
 
     /// The rows' text can be selected at the first click (a table lets a text field in only on a selected row).
@@ -896,66 +1015,58 @@ final class DocumentCardsOutlineView: NSOutlineView {
         responder is CardLabel || responder is NSButton || super.validateProposedFirstResponder(responder, for: event)
     }
 
-    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
-        let lvl = level(forRow: row)
-        // A document's row has its own chevron (it opens the card, it never closes the row).
-        guard lvl > 0 else { return .zero }
-        var r = super.frameOfOutlineCell(atRow: row)
-        guard r.width > 0 else { return r }
-        // Beside the row's first line of text (a text's row can have many).
-        r.origin.y = rect(ofRow: row).minY + (rowHeight - r.height) / 2
-        r.origin.x = cellFrame(depth: lvl, width: 0).x - Self.slot + (Self.slot - r.width) / 2
-        return r
-    }
-
-    override func makeView(withIdentifier identifier: NSUserInterfaceItemIdentifier, owner: Any?) -> NSView? {
-        let v = super.makeView(withIdentifier: identifier, owner: owner)
-        if identifier == NSOutlineView.disclosureButtonIdentifier, let b = v as? NSButton {
-            b.contentTintColor = Self.disclosureTint
-        }
-        return v
-    }
-
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty && selectedRow >= 0 {
-            controller?.primaryAction(nil)
-            return
+        guard mods.isEmpty, let c = controller else { super.keyDown(with: event); return }
+        switch event.keyCode {
+        case 36, 76: if c.selectedItem != nil { c.primaryAction() }
+        case 126: c.move(-1)
+        case 125: c.move(1)
+        case 123: c.arrow(open: false)
+        case 124: c.arrow(open: true)
+        default: super.keyDown(with: event)
         }
-        super.keyDown(with: event)
     }
 
     @objc func copy(_ sender: Any?) { controller?.copySelection() }
     @objc func paste(_ sender: Any?) { controller?.paste() }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        if r >= 0, !selectedRowIndexes.contains(r) { selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false) }
+        guard let c = controller else { return super.menu(for: event) }
+        let p = convert(event.locationInWindow, from: nil)
+        let r = row(at: p)
+        // Where a column has ended: the document's own menu.
+        let item = c.item(at: p) ?? (c.rows.indices.contains(r) ? c.rows[r].root : nil)
+        if let item { c.select(item) }
+        c.menuItem = item
         return super.menu(for: event)
     }
 }
 
-/// A row's text: it can be selected by dragging; a click selects its row, a double click opens it (as on the row
-/// itself), and the context menu is the row's.
+/// An item's text: it can be selected by dragging; a click selects the item, a double click opens it, and the
+/// context menu is the item's.
 final class CardLabel: NSTextField, NSTextViewDelegate {
     weak var controller: DocumentCardsController?
+    private var item: DocumentCardsController.Item? { (superview as? CardCell)?.item }
+
     override func mouseDown(with event: NSEvent) {
-        let row = controller?.select(rowOf: self) ?? -1
-        if event.clickCount == 2, row >= 0 { controller?.open(row: row); return }
+        controller?.select(item)
+        if event.clickCount == 2, item != nil { controller?.open(item); return }
         super.mouseDown(with: event)
     }
 
     private var rowMenu: NSMenu? {
-        guard let c = controller else { return nil }
-        _ = c.select(rowOf: self)
-        guard let menu = c.outline.menu else { return nil }
+        guard let c = controller, let item else { return nil }
+        c.select(item)
+        c.menuItem = item
+        guard let menu = c.table.menu else { return nil }
         c.menuNeedsUpdate(menu)
         return menu
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { rowMenu ?? super.menu(for: event) }
 
-    /// While some of the text is selected (the field editor is in): the row's menu, with Copy for the selection first.
+    /// While some of the text is selected (the field editor is in): the item's menu, with Copy for the selection first.
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         guard let m = rowMenu else { return menu }
         if view.selectedRange().length > 0 {
@@ -968,28 +1079,124 @@ final class CardLabel: NSTextField, NSTextViewDelegate {
     }
 }
 
-/// A row of the cards: its text. A document's row also has, at the left, the chevron that opens or closes its card
-/// and, at the right, what its end says (how many fields, when it was made) or, while the pointer is over its card,
-/// the buttons to open, edit and copy it.
-final class CardCell: NSTableCellView {
+/// The buttons of a document: open or close its card, edit, copy, delete. In its header, and floating at the top of
+/// the view while the header of an open card is scrolled away.
+@MainActor
+final class CardButtons {
+    let stack = NSStackView()
+    private let fold: NSButton, all: [NSButton]
+
+    static func button(_ symbol: String, _ title: String, _ tip: String, target: AnyObject?, _ action: Selector) -> NSButton {
+        let b = NSButton(title: title, target: target, action: action)
+        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        b.isBordered = false
+        b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        b.imageHugsTitle = true
+        b.contentTintColor = .secondaryLabelColor
+        b.font = .systemFont(ofSize: 11, weight: .medium)
+        b.toolTip = tip
+        b.setAccessibilityLabel(tip)
+        b.symbolConfiguration = .init(pointSize: 10.5, weight: .medium)
+        return b
+    }
+
+    init(controller: DocumentCardsController) {
+        fold = Self.button("chevron.down", L("Open"), L("Open or Close All of This Document"), target: controller, #selector(DocumentCardsController.toggleDocument(_:)))
+        let e = Self.button("pencil", L("Edit"), L("Edit Document…"), target: controller, #selector(DocumentCardsController.editDocument(_:)))
+        let c = Self.button("doc.on.doc", L("Copy"), L("Copy Document"), target: controller, #selector(DocumentCardsController.copyDocument(_:)))
+        let d = Self.button("trash", L("Delete"), L("Delete Document"), target: controller, #selector(DocumentCardsController.deleteDocument(_:)))
+        all = [fold, e, c, d]
+        stack.orientation = .horizontal
+        stack.spacing = 16
+        stack.setViews(all, in: .center)
+        stack.setContentHuggingPriority(.required, for: .horizontal)
+        stack.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    func set(doc: Int, open: Bool) {
+        for b in all { b.tag = doc }
+        fold.title = open ? L("Close") : L("Open")
+        fold.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
+    }
+}
+
+/// A row of the table: the cell of what is at its left (or all across) and the one of what is at its right, each
+/// where the controller says (`DocumentCardsController.cellFrame`).
+final class LineCell: NSView {
+    let a = CardCell(), b = CardCell()
+    private weak var controller: DocumentCardsController?
+    var header = false
+    var slots: (DocumentCardsController.Slot?, DocumentCardsController.Slot?) = (nil, nil)
+
+    func build(controller: DocumentCardsController) {
+        self.controller = controller
+        clipsToBounds = true
+        for c in [a, b] {
+            c.build(controller: controller)
+            addSubview(c)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        place()
+    }
+
+    override var isFlipped: Bool { true }
+
+    func place() {
+        guard let controller else { return }
+        let one = controller.lineHeight + controller.rowPadding
+        for (c, slot) in [(a, slots.0), (b, slots.1)] {
+            guard let item = c.item else { continue }
+            let f = controller.cellFrame(item)
+            var r = NSRect(x: f.x, y: 0, width: f.width, height: bounds.height)
+            if header {
+                // The gap above a card is at the top of its header's row.
+                r.origin.y = controller.cardGap
+                r.size.height = max(0, bounds.height - controller.cardGap)
+            } else if let slot, slot.span > 1 {
+                // One of the rows of a text that takes many: the whole text, moved up to the part this row shows.
+                r.origin.y = -CGFloat(slot.part) * one
+                r.size.height = CGFloat(slot.span) * one
+            }
+            if c.frame != r { c.frame = r }
+        }
+    }
+
+    func showSelection(_ id: String?) {
+        for c in [a, b] { c.selected = c.item != nil && c.item?.node.id == id }
+    }
+}
+
+/// An item of a card: its text, with a chevron at the left when it can be opened (an object or array; on a
+/// document's header it opens the card). A header also has, at the right, when the document was made and, in the
+/// middle, its buttons: while the pointer is over the card, and always on an open one.
+final class CardCell: NSView {
     let label = CardLabel(labelWithString: "")
+    var item: DocumentCardsController.Item?
+    private weak var controller: DocumentCardsController?
     private let type = NSTextField(labelWithString: "")
-    private let buttons = NSStackView()
-    private var chevron: NSButton?, copyButton: NSButton?, editButton: NSButton?, foldButton: NSButton?, deleteButton: NSButton?
-    private var top: NSLayoutConstraint?, leading: NSLayoutConstraint?
+    private var buttons: CardButtons?
+    private var chevron: NSButton?
+    private var top: NSLayoutConstraint?
     private var isDoc = false, isOpen = false
     var sideTip: String? { didSet { type.toolTip = sideTip } }
+    /// The fill of a staged change, and whether it is the selected item.
+    private var mark: NSColor? { didSet { needsDisplay = true } }
+    var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
 
-    /// What the label leaves free at its sides in a field's row (the row's text is this much narrower than its cell).
+    /// What the label leaves free at its sides, besides the chevron's room.
     static let textMargins: CGFloat = 14
 
     func setHover(_ on: Bool) {
         // An open card keeps its buttons in sight.
-        buttons.isHidden = !(isDoc && (on || isOpen))
+        buttons?.stack.isHidden = !(isDoc && (on || isOpen))
         type.isHidden = !isDoc
     }
 
     func build(controller: DocumentCardsController) {
+        self.controller = controller
         wantsLayer = true
         label.controller = controller
         label.isSelectable = true
@@ -1002,83 +1209,81 @@ final class CardCell: NSTableCellView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(label)
-        textField = label
         type.alignment = .right
         type.textColor = .tertiaryLabelColor
         type.translatesAutoresizingMaskIntoConstraints = false
         type.setContentHuggingPriority(.required, for: .horizontal)
         type.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(type)
-        func button(_ symbol: String, _ title: String, _ tip: String, _ action: Selector) -> NSButton {
-            let b = NSButton(title: title, target: controller, action: action)
-            b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            b.isBordered = false
-            b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-            b.imageHugsTitle = true
-            b.contentTintColor = .secondaryLabelColor
-            b.font = .systemFont(ofSize: 11, weight: .medium)
-            b.toolTip = tip
-            b.setAccessibilityLabel(tip)
-            b.symbolConfiguration = .init(pointSize: 10.5, weight: .medium)
-            return b
-        }
-        let f = button("chevron.down", L("Open"), L("Open or Close All of This Document"), #selector(DocumentCardsController.toggleDocument(_:)))
-        let e = button("pencil", L("Edit"), L("Edit Document…"), #selector(DocumentCardsController.editDocument(_:)))
-        let c = button("doc.on.doc", L("Copy"), L("Copy Document"), #selector(DocumentCardsController.copyDocument(_:)))
-        let v = button("chevron.right", "", L("Open or Close All of This Document"), #selector(DocumentCardsController.toggleDocument(_:)))
+        let v = CardButtons.button("chevron.right", "", "", target: self, #selector(chevronClicked))
+        v.toolTip = nil
         v.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
         v.contentTintColor = .labelColor
         v.translatesAutoresizingMaskIntoConstraints = false
         addSubview(v)
-        let d = button("trash", L("Delete"), L("Delete Document"), #selector(DocumentCardsController.deleteDocument(_:)))
-        chevron = v; copyButton = c; editButton = e; foldButton = f; deleteButton = d
-        buttons.orientation = .horizontal
-        buttons.spacing = 16
-        buttons.setViews([f, e, c, d], in: .center)
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        buttons.setContentHuggingPriority(.required, for: .horizontal)
-        buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(buttons)
+        chevron = v
+        let buttons = CardButtons(controller: controller)
+        self.buttons = buttons
+        let stack = buttons.stack
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        let slot = DocumentCardsController.slot
         let top = label.topAnchor.constraint(equalTo: topAnchor, constant: 4)
-        let leading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2)
         self.top = top
-        self.leading = leading
         NSLayoutConstraint.activate([
-            top, leading,
+            top,
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: slot + 2),
             // The row's height is the text's (`DocumentCardsController.height`): the label takes it all.
             label.bottomAnchor.constraint(equalTo: bottomAnchor),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.textMargins - 2)).withPriority(.defaultHigh),
             label.trailingAnchor.constraint(lessThanOrEqualTo: type.leadingAnchor, constant: -10),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -10).withPriority(.defaultHigh),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: stack.leadingAnchor, constant: -10).withPriority(.defaultHigh),
             type.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             type.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
             // In the middle of the header.
-            buttons.centerXAnchor.constraint(equalTo: centerXAnchor),
-            buttons.centerYAnchor.constraint(equalTo: type.centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: type.centerYAnchor),
             v.leadingAnchor.constraint(equalTo: leadingAnchor),
-            v.widthAnchor.constraint(equalToConstant: DocumentCardsOutlineView.slot),
+            v.widthAnchor.constraint(equalToConstant: slot),
             v.centerYAnchor.constraint(equalTo: type.centerYAnchor),
         ])
     }
 
-    /// `doc`: the document's index on a document's row, nil on a field's. `open`: its card is open. `side`: what
-    /// the right end says.
-    func show(doc: Int?, open: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?) {
+    @objc private func chevronClicked() {
+        guard let item, let controller else { return }
+        if item.parent == nil { controller.setOpen(item, !controller.isOpen(item)) } else { controller.toggle(item) }
+    }
+
+    /// `doc`: the document's index on a header, nil on a field. `open`: the card is open, or the object or array.
+    /// `branch`: it can be opened. `side`: what the right end says.
+    func show(doc: Int?, open: Bool, branch: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?, selected: Bool) {
         top?.constant = inset
         isDoc = doc != nil
-        isOpen = open
-        // A field's row has nothing at its ends: its text is as wide as its height was measured for.
-        type.stringValue = isDoc ? (text.isEmpty ? " " : text) : ""
+        isOpen = isDoc && open
+        // A field has nothing at its ends: its text is as wide as its height was measured for.
+        type.stringValue = isDoc ? (text.isEmpty ? " " : text) : " "
         type.font = sideFont
-        leading?.constant = isDoc ? DocumentCardsOutlineView.slot + 2 : 2
-        chevron?.isHidden = !isDoc
+        chevron?.isHidden = !branch
         chevron?.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
-        foldButton?.title = open ? L("Close") : L("Open")
-        foldButton?.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
+        chevron?.contentTintColor = isDoc ? .labelColor : .secondaryLabelColor
+        if let doc { buttons?.set(doc: doc, open: open) }
         setHover(hover)
-        for b in [chevron, copyButton, editButton, foldButton, deleteButton] { b?.tag = doc ?? -1 }
-        layer?.backgroundColor = mark?.cgColor
-        layer?.cornerRadius = mark == nil ? 0 : 4
+        self.mark = mark
+        self.selected = selected
+    }
+
+    /// The fill is set here, where the colours are read in the view's own appearance (light or dark).
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let wash = selected ? NSColor.controlAccentColor.withAlphaComponent(0.13) : nil
+        layer?.backgroundColor = (mark ?? wash)?.cgColor
+        layer?.cornerRadius = mark == nil && !selected ? 0 : 5
+        layer?.borderWidth = mark != nil && selected ? 1.5 : 0
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
@@ -1086,16 +1291,14 @@ private extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
 }
 
-/// A row of the cards as a piece of its document's card: the card is one rounded panel behind all the rows of a
-/// document, drawn row by row (the first rounds its top, below the gap; the last rounds its bottom), with a hairline
-/// under the rows that end one of the document's own fields. The selection and a staged deletion fill the row's
-/// piece of the card. Each row draws once and keeps it (a layer), so scrolling draws nothing again.
+/// A row of the table as a piece of its document's card: the card is one rounded panel behind all the rows of a
+/// document, drawn row by row (the first rounds its top, below the gap; the last rounds its bottom). A staged
+/// deletion tints it. Each row draws once and keeps it (a layer), so scrolling draws nothing again.
 final class DocCardRowView: NeutralRowView {
     var top = false
     var bottom = false
     var gap: CGFloat = 8
     var deleted = false
-    var line = false
     var radius: CGFloat = 8
 
     override init(frame: NSRect) {
@@ -1118,7 +1321,7 @@ final class DocCardRowView: NeutralRowView {
     /// The row's piece of the card. A side that is not an end of the card runs past the row's bounds (and is clipped),
     /// so only the ends are rounded.
     private var piece: NSBezierPath {
-        var r = bounds.insetBy(dx: DocumentCardsOutlineView.cardInset, dy: 0)
+        var r = bounds.insetBy(dx: DocumentCardsController.cardInset, dy: 0)
         let over = radius + 2
         // The gap is above a document's row; "above" is the low y of a flipped view.
         let up = isFlipped
@@ -1134,11 +1337,6 @@ final class DocCardRowView: NeutralRowView {
         let fill = DocumentCardsController.cardFill
         (deleted ? ValueColors.deletedFill.blended(withFraction: 0.5, of: fill) ?? fill : fill).setFill()
         piece.fill()
-        guard line else { return }
-        let side = DocumentCardsOutlineView.cardInset + DocumentCardsOutlineView.cardPadding + DocumentCardsOutlineView.slot
-        let px = 1 / max(1, window?.backingScaleFactor ?? 2)
-        NSColor.separatorColor.setFill()
-        NSRect(x: side, y: isFlipped ? bounds.maxY - px : bounds.minY, width: max(0, bounds.width - side - DocumentCardsOutlineView.cardInset - DocumentCardsOutlineView.cardPadding), height: px).fill()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1146,18 +1344,5 @@ final class DocCardRowView: NeutralRowView {
         needsDisplay = true
     }
 
-    /// The selected row: a light wash of the accent colour inside the card, and a bar of it at the card's left edge.
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        NSGraphicsContext.saveGraphicsState()
-        piece.addClip()
-        NSColor.controlAccentColor.withAlphaComponent(0.11).setFill()
-        bounds.fill()
-        NSColor.controlAccentColor.setFill()
-        var bar = bounds
-        bar.origin.x += DocumentCardsOutlineView.cardInset
-        bar.size.width = 3
-        bar.fill()
-        NSGraphicsContext.restoreGraphicsState()
-    }
+    override func drawSelection(in dirtyRect: NSRect) {}
 }

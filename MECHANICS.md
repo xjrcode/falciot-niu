@@ -215,19 +215,33 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
   card in the manner of the system's settings: a rounded panel a shade off the ground, no outline, no lines
   (each row draws its piece, `DocCardRowView`, and keeps it: scrolling draws nothing).
+  It is a plain `NSTableView`, not an outline: the controller keeps what is open (`openDocs` the cards, `expanded`
+  the objects and arrays, by ids) and writes the rows itself (`rebuild`, then `reloadData`). A row is a `Line`:
+  the header, or a line of the card with what is at its left and, in two columns, at its right (`LineCell` holds a
+  `CardCell` for each, placed by `cellFrame`).
+  Two columns when the cards are wide enough (`minTwo`) and the document has both plain fields and objects or
+  arrays with something inside: the plain fields at the left, the others as a tree at the right. There every row is
+  one line tall, and a wrapped text (open card) takes as many rows of its column as it needs (`Slot.part/span`:
+  each of those rows shows the whole text moved up to its part, clipped), so the other column goes on beside it.
+  Narrower, or with one kind only, a card is one column with rows as tall as their text.
   A card is closed (header and all its own fields, one line each, what is inside them closed) or open (everything
   inside them too, every text whole and wrapped): the header's chevron, or Open among the buttons (Open/Close,
-  Edit, Copy, Delete, with their names) in the middle of the header, there while the pointer is over the card and
-  always on an open one. Expand All / Collapse All and the bar's fold button open and close every card. A document's row
-  is always open in the outline; `openDocs` says which cards are open. Header: number, `_id`, pinned fields as
-  labels, how long ago it was made (from an ObjectId `_id`). Field rows read as a form: key, then the value at one
-  place per parent (`keyColumn`), in its type's colour (no type column). Values are written for reading: dates in
-  the user's format with how long ago, ObjectIds as digits, booleans with a dot, strings without quotes, web
-  addresses as links (also Open Link in the menu). Raw values (the bar's braces button, Settings › MongoDB
-  documents, `mongoCardsRaw`) writes them as the shell does. The one column follows the visible width (`fitColumn`,
-  also from the outline's `tile`). Selection: an accent wash and bar. Text can be selected by dragging; a double
+  Edit, Copy, Delete, `CardButtons`) in the middle of the header, there while the pointer is over the card and
+  always on an open one. While an open card's header is scrolled away the same buttons float at the top of the
+  view, on glass (`updateBar`, a subview of the scroll view put in and taken out); closing from there scrolls to
+  the card's header. Expand All / Collapse All and the bar's fold button open and close every card.
+  Header: number, `_id`, pinned fields as labels, how long ago it was made (from an ObjectId `_id`). Fields read
+  as a form: key, then the value at one place per parent and side (`keyColumn`), in its type's colour. Values are
+  written for reading: dates in the user's format with how long ago, ObjectIds as digits, booleans with a dot,
+  strings without quotes, web addresses as links (also Open Link in the menu). Raw values (the bar's braces
+  button, Settings › MongoDB documents, `mongoCardsRaw`) writes them as the shell does. The one column follows
+  the visible width (`fitColumn`, also from the table's `tile`). The table has no selection of its own (a row can
+  hold two items): `select` keeps the item, its cell shows an accent wash; arrows move it within its column and
+  open or close. The fills of a cell (staged edit, selection) are set in `updateLayer`, where colours resolve in
+  the view's appearance. Text can be selected by dragging (within one row of a text that takes many); a double
   click edits. Compact applies to the Tree and the Cards.
-  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover] [closed]` draws it off screen with invented documents.
+  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover] [closed] [narrow] [marks] [scrolled]` draws it off
+  screen with invented documents.
 - Code editor colours for the shell syntax (find, projection, sort, pipelines, document editor): a key is a key
   whether bare or quoted, in the JSON view's key colour; strings in its string colour; braces and commas keep the
   text colour.
