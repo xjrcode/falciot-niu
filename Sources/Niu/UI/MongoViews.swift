@@ -821,6 +821,7 @@ final class MongoCollectionModel: PendingSource {
         drill.append(l)
         drillFilter = ""
         drillSort = nil
+        tableSelection = []
         showDrill(restore: nil)
     }
 
@@ -835,6 +836,8 @@ final class MongoCollectionModel: PendingSource {
         savedStates = Array(savedStates.prefix(n))
         drillFilter = ""
         drillSort = nil
+        // The grid puts the level's selection back without reporting it: the panel takes it from the same state.
+        tableSelection = state?.selection ?? []
         if drilled {
             showDrill(restore: state)
         } else {
@@ -929,6 +932,73 @@ final class MongoCollectionModel: PendingSource {
         guard let l = drill.last, let id = l.id else { error = L("This document has no _id, so it cannot be saved back."); return }
         if let i = document(l)?.index, marks.deleted.contains(i) { error = MongoStaging.Problem.deleted.localizedDescription; return }
         editing = DocEdit(title: String(format: L("Set %@"), full.dotted), text: MongoJSON.format(value ?? .null), mode: .setField(id, full))
+    }
+
+    // MARK: document panel (Table view)
+
+    /// The panel beside the Table view's grid, as the Row panel of a table: the selected row's value field by field.
+    var showDetail = true
+    var detailSearch = ""
+    @ObservationIgnored var detailWidth: CGFloat = 280
+    /// The rows selected in the Table view's grid, at the level shown.
+    var tableSelection = IndexSet()
+
+    /// One field of the panel: a scalar is edited in place of its cell, a document or array is opened as a level.
+    struct PanelField: Identifiable, Equatable {
+        var id: Int
+        var name: String
+        var type: String
+        var text: String
+        var kind: GridCellKind
+        var path: [MongoStep]
+        var container: Bool
+    }
+    /// The panel never lists more fields than this (an array of a hundred thousand numbers is read in the grid).
+    static let panelLimit = 1_000
+
+    /// What the panel shows: the selected document, or at a drilled level the selected row's value, with its path
+    /// from the document root.
+    private func panelTarget() -> (doc: Int, path: [MongoStep], value: BSON)? {
+        guard tableSelection.count == 1, let r = tableSelection.first else { return nil }
+        guard let l = drill.last else { return docs.indices.contains(r) ? (r, [], .document(docs[r])) : nil }
+        guard let (i, d) = document(l), let rel = drillPath(row: r, column: nil),
+              let v = MongoDrill.value(in: d, l.path + rel) else { return nil }
+        return (i, l.path + rel, v)
+    }
+
+    var panelHasRow: Bool { panelTarget() != nil }
+
+    /// The fields of the selected value: a document's fields, an array's elements, or the one scalar. `hidden`: how
+    /// many are left out past `panelLimit`. The search keeps those whose name or value contains it.
+    var panelFields: (shown: [PanelField], hidden: Int) {
+        guard let t = panelTarget() else { return ([], 0) }
+        var out: [PanelField] = []
+        func add(_ name: String, _ v: BSON, _ p: [MongoStep]) {
+            let (text, kind) = MongoTable.cell(v)
+            out.append(PanelField(id: out.count, name: name, type: MongoDrill.typeLabel(v), text: text ?? "", kind: kind,
+                                  path: p, container: MongoDrill.canDrill(v)))
+        }
+        switch t.value {
+        case .document(let d): for (k, e) in d.elements { add(k, e, t.path + [.key(k)]) }
+        case .array(let a): for (i, e) in a.enumerated() { add(MongoStep.index(i).crumb, e, t.path + [.index(i)]) }
+        default: add(t.path.last?.crumb ?? "value", t.value, t.path)
+        }
+        let q = detailSearch.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+            out = out.filter { $0.name.range(of: q, options: opts) != nil || $0.text.range(of: q, options: opts) != nil }
+        }
+        let hidden = max(0, out.count - Self.panelLimit)
+        return (Array(out.prefix(Self.panelLimit)), hidden)
+    }
+
+    /// A click on a field of the panel: a document or array opens as a level of the Table view (the breadcrumb leads
+    /// back); `_id` opens the whole document, as its cell does; anything else is edited with `$set`.
+    func openPanelField(_ f: PanelField) {
+        guard let t = panelTarget(), docs.indices.contains(t.doc) else { return }
+        if f.container { push(DrillLevel(id: docs[t.doc]["_id"], docIndex: t.doc, path: f.path)); return }
+        if f.path == [.key("_id")] { editDocument(t.doc); return }
+        editField(t.doc, steps: f.path)
     }
 
     func sortDrilled(column: Int, ascending: Bool) {
@@ -1362,18 +1432,24 @@ struct MongoCollectionView: View {
                                   onPaste: { model.pasteFromClipboard() })
                     .overlay { JSONBuildingOverlay(progress: model.json.progress) }
                 case .table:
+                    SidePaneSplit(edge: .trailing, width: model.detailWidth, minWidth: 200, maxWidth: 560, showSide: model.showDetail,
+                                  onResize: { model.detailWidth = $0 }) {
+                        MongoRowPanel(model: model)
+                    } main: {
                     VStack(spacing: 0) {
                         if model.drilled {
-                            DrillBar(model: model)
-                            Divider()
+                            DrillBar(model: model).glassBand()
+                            Divider().bandDivider()
                         }
                         DataGrid(data: model.shownGrid, callbacks: model.drilled
                             ? GridCallbacks(
+                                onSelect: { model.tableSelection = $0 },
                                 onSort: { model.sortDrilled(column: $0, ascending: $1) },
                                 onDoubleClickCell: { model.drillCell(row: $0, column: $1) },
                                 rowMenu: { model.drillRowMenu(rows: $0, column: $1) },
                                 onEscape: { model.drillBack() })
                             : GridCallbacks(
+                                onSelect: { model.tableSelection = $0 },
                                 onSort: { model.sort(column: $0, ascending: $1) },
                                 onDoubleClickCell: { model.editCell(row: $0, column: $1) },
                                 rowMenu: { model.tableRowMenu(rows: $0, column: $1) },
@@ -1384,6 +1460,7 @@ struct MongoCollectionView: View {
                         // The documents' place is kept across tab switches; a drilled level has its own way back up
                         // (`GridData.restore`) and is not kept.
                         .remembers(model.drilled ? nil : "documents")
+                    }
                     }
                 }
             }
@@ -1443,6 +1520,10 @@ struct MongoCollectionView: View {
                     .iconControl(L("Next page"))
                 PageSizeMenu(presets: MongoCollectionModel.pageSizes, limit: model.limit, offset: model.skip,
                              choose: { model.setPageSize($0) }, apply: { model.setPage(limit: $0, skip: $1) })
+                if model.viewMode == .table {
+                    Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
+                        .accessibilityAddTraits(model.showDetail ? .isSelected : [])
+                }
             }
         }
     }

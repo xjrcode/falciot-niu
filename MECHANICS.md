@@ -197,7 +197,14 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   content otherwise, are glass panels too (`glassBand()`), without the hairlines around them; each card of the queue board is an
   glass panel (radius 14, no outline except under the pointer; each card's own, since a glass container around the
   grid draws the glass over the text) and its bar a lit tube (a highlight along the top) instead of the flat one, both 8 pt; a
-  job's detail header is a glass panel too. Screenshot runs take
+  job's detail header is a glass panel too. The MongoDB Table view's breadcrumb bar (`DrillBar`) is a glass panel as well.
+- The MongoDB Table view has a Row panel like a table's (`MongoRowPanel`, toggled from the bottom bar, width dragged
+  200–560): with one row selected it lists the document's fields (at a drilled level, the selected row's value: a
+  document's fields, an array's elements, or the one scalar), each with its type and its value in the grid's colours,
+  and a search by name or value. A nested document or array shows its type with its count and the start of its
+  content, with a chevron: a click opens it as a level of the Table view (the breadcrumb leads back). A click on a
+  scalar edits it as a double click on its cell does (`$set`, staged); `_id` opens the whole document. At most 1,000
+  fields are listed, the rest counted. Going back a level, the panel takes the selection the grid puts back. Screenshot runs take
   `--glass` to switch it on. Sheets, popovers and Settings are unchanged. Not checked by a
   test: the app's own pictures do not draw glass.
   The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the

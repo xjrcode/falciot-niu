@@ -698,6 +698,7 @@
 "%d fields" = "%d campos";
 "%d items" = "%d elementos";
 "%d more columns not shown" = "%d columnas más sin mostrar";
+"%d more not shown" = "%d más sin mostrar";
 "%d of %d documents" = "%d de %d documentos";
 "%d of them have an _id." = "%d tienen _id.";
 "%d of those _ids are already in the collection." = "%d de esos _id ya están en la colección.";
