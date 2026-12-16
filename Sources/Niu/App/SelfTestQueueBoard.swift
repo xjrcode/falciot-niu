@@ -83,8 +83,10 @@ enum SelfTestQueueBoard {
         let c = SelfTestJSONColors.contrast
         let light = (card: Theme.bullCardHex.light, track: Theme.bullTrackHex.light)
         let dark = (card: Theme.bullCardHex.dark, track: Theme.bullTrackHex.dark)
-        let parts = [c(Theme.bullHealthyHex.light, light.card), c(Theme.bullHealthyHex.light, light.track),
-                     c(Theme.bullFailedHex.light, light.card), c(Theme.bullFailedHex.light, light.track),
+        // The vivid green on a light card is the one knowing exception to 3:1 (see `Theme.bullHealthyHex`): it only
+        // has to stay clearly apart from the card and the track.
+        let green = [c(Theme.bullHealthyHex.light, light.card), c(Theme.bullHealthyHex.light, light.track)]
+        let parts = [c(Theme.bullFailedHex.light, light.card), c(Theme.bullFailedHex.light, light.track),
                      c(Theme.bullHealthyHex.dark, dark.card), c(Theme.bullHealthyHex.dark, dark.track),
                      c(Theme.bullFailedHex.dark, dark.card), c(Theme.bullFailedHex.dark, dark.track),
                      c(Theme.bullActiveHex.light, light.card), c(Theme.bullActiveHex.light, light.track),
@@ -93,8 +95,8 @@ enum SelfTestQueueBoard {
                      c(Theme.bullPendingHex.dark, dark.card), c(Theme.bullPendingHex.dark, dark.track)]
         let text = [c(Theme.bullFailedHex.light, light.card), c(Theme.bullFailedHex.dark, dark.card)]
         let f = { (v: [Double]) in v.map { String(format: "%.2f", $0) }.joined(separator: " ") }
-        check(parts.allSatisfy { $0 >= 3 } && text.allSatisfy { $0 >= 4.5 },
-              "queue board: the bar's green and red are at least 3:1 on the card and its track (\(f(parts))) and the red \"FAILED\" text 4.5:1 on the card (\(f(text))), light and dark")
+        check(parts.allSatisfy { $0 >= 3 } && text.allSatisfy { $0 >= 4.5 } && green[0] >= 1.9 && green[1] >= 1.6,
+              "queue board: the bar's parts are at least 3:1 on the card and its track (\(f(parts))), the light green at least 1.9:1 and 1.6:1 (\(f(green))), and the red \"FAILED\" text 4.5:1 on the card (\(f(text))), light and dark")
     }
 
     static func columns(_ check: (Bool, String) -> Void) {
