@@ -93,11 +93,19 @@ enum DateHint {
         relative.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000), relativeTo: now)
     }
 
-    /// The moment written every way: in UTC, in `zone` (with its name) and as a timestamp.
-    static func lines(_ ms: Int64, zone: TimeZone = .current) -> (utc: String, zone: String, local: String, seconds: String, milliseconds: String) {
+    /// The moment written every way: in UTC and in `zone` (with its name) as the Mac's own settings write a date and
+    /// its time (day, month and year in the region's order, the time to the second, 12 or 24 hours as set), and as a
+    /// timestamp.
+    static func lines(_ ms: Int64, zone: TimeZone = .current, locale: Locale = .current)
+        -> (utc: String, zone: String, local: String, seconds: String, milliseconds: String) {
         let d = Date(timeIntervalSince1970: Double(ms) / 1000)
-        let local = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: zone).format(d)
+        let f = DateFormatter()
+        f.locale = locale
+        f.setLocalizedDateFormatFromTemplate("ddMMyyyyjjmmss")
+        f.timeZone = TimeZone(identifier: "UTC")
+        let utc = f.string(from: d)
+        f.timeZone = zone
         let s = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
-        return (MongoJSON.isoString(ms: ms) ?? "?", zone.identifier, local, String(s), String(ms))
+        return (utc, zone.identifier, f.string(from: d), String(s), String(ms))
     }
 }

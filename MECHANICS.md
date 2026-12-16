@@ -265,7 +265,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   `sidebarLeveled`): a double click on the label opens or closes the folder, like its chevron (`PathIndent`).
 - Dates' card (`DateHint`, `DateHintPanel`), everywhere a date shows: the pointer resting on it shows a small
   glass panel (not a tooltip, so the pointer can go into it) with how long ago or in how long it is, the moment in
-  UTC, in the Mac's time zone and as seconds and milliseconds; a click on a line copies it. It leaves when the
+  UTC, in the Mac's time zone (both as the Mac's region writes a date and its time, not as code) and as seconds
+  and milliseconds; a click on a line copies it. It leaves when the
   pointer leaves both, and on a scroll, a key or a click elsewhere. A text is a date when it is one whole
   (`2024-05-01`, with a time, with a zone or not; without a zone it is read as UTC and the card says so). A place
   with a date is a `DateHover` (a tracking area with its own owner). Cards: Dates and such texts, which also have
