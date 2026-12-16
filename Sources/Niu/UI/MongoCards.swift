@@ -377,6 +377,24 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     private func lines(_ r: Item) -> [Line] {
         var out = [Line(root: r, left: Slot(item: r), right: nil, two: false)]
         let kids = r.kids()
+        // A closed card nobody has opened anything in: when its objects, opened out, take no more rows than its
+        // plain fields beside them, they show opened out (there is the room, and nothing more to look for).
+        if wide, expanded[r.node.id] == nil, !isOpen(r) {
+            let plain = kids.reduce(0) { $0 + (isBranch($1) ? 0 : 1) }
+            var rows = 0
+            func count(_ items: [Item]) {
+                for i in items where rows <= plain {
+                    rows += 1
+                    if isBranch(i) { count(i.kids()) }
+                }
+            }
+            count(kids.filter { isBranch($0) })
+            if rows > 0, rows <= plain {
+                var all = Set<String>()
+                branches(under: r, into: &all)
+                expanded[r.node.id] = all
+            }
+        }
         let open = expanded[r.node.id] ?? []
         func flatten(_ items: [Item], into out: inout [Item]) {
             for i in items {
@@ -466,8 +484,11 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     /// text of several lines or longer than its line.
     func canOpen(_ root: Item) -> Bool {
         let room = (wide ? cardsWidth / 2 : cardsWidth) - 160
+        let open = expanded[root.node.id] ?? []
+        /// Something under it is still closed.
+        func closed(_ i: Item) -> Bool { !open.contains(i.node.id) || i.kids().contains { isBranch($0) && closed($0) } }
         return root.kids().contains {
-            if isBranch($0) { return true }
+            if isBranch($0) { return closed($0) }
             guard case .string(let t) = $0.node.value else { return false }
             return t.contains(where: \.isNewline) || CGFloat(t.utf16.count) * charWidth * 1.05 > room
         }
@@ -849,7 +870,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         cell.label.toolTip = c.tip
         cell.label.attributedStringValue = c.text
         cell.sideTip = c.sideTip
-        cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot ? canOpen(item) : isBranch(item), side: c.side,
+        cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot ? canOpen(item) || open : isBranch(item), side: c.side,
                   hover: isRoot && hoveredDoc == n.docIndex, sideFont: .systemFont(ofSize: compact ? 9.5 : 11),
                   inset: rowPadding / 2, mark: c.mark, selected: n.id == selectedID)
     }

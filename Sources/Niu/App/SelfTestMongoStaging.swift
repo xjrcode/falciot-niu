@@ -424,9 +424,10 @@ enum SelfTestMongoStaging {
         let none = try? JSONDecoder().decode(MongoSettings.self, from: Data("{}".utf8))
         check(none == MongoSettings(), "settings: a file without them gets the defaults")
         let view = { (json: String) in (try? JSONDecoder().decode(MongoSettings.self, from: Data(json.utf8)))?.defaultView }
-        check(none?.defaultView == "Tree" && view(#"{"defaultView": "JSON"}"#) == "JSON" && view(#"{"defaultView": "Table"}"#) == "Table"
-              && view(#"{"defaultView": "Grid"}"#) == "Tree" && view(#"{"defaultView": 3}"#) == "Tree",
-              "settings: the default document view is read (Tree when missing, unknown or mistyped)")
+        check(none?.defaultView == "Cards" && view(#"{"defaultView": "JSON"}"#) == "JSON" && view(#"{"defaultView": "Table"}"#) == "Table"
+              && view(#"{"defaultView": "Grid"}"#) == "Cards" && view(#"{"defaultView": 3}"#) == "Cards"
+              && view(#"{"defaultView": "Tree"}"#) == "Tree",
+              "settings: the default document view is read (Cards when missing, unknown or mistyped)")
         check(MongoSettings.views == DocViewMode.allCases.map(\.rawValue), "settings: the default view's choices are the tab's views")
         check(MongoPrefs.collectionKey(connection: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, db: "shop", collection: "orders")
               == "00000000-0000-0000-0000-000000000001/shop/orders", "settings: pins are kept per connection, database and collection")

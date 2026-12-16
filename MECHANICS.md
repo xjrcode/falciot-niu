@@ -225,6 +225,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   to make the columns alike, only when nothing at the right is closed or the document has no objects at all. There every row is
   one line tall, and a wrapped text (open card) takes as many rows of its column as it needs (`Slot.part/span`:
   each of those rows shows the whole text moved up to its part, clipped), so the other column goes on beside it.
+  A closed card nobody has opened anything in shows its objects opened out when, so, they take no more rows
+  than the plain fields beside them (`lines`; `expanded` has no entry for an untouched card).
   Narrower, or with objects only, a card is one column with rows as tall as their text.
   A card is closed (header and all its own fields, one line each, what is inside them closed) or open (everything
   inside them too, every text whole and wrapped): the header's chevron, or Open among the buttons (Open/Close,
@@ -731,8 +733,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Types, Roles, Replication Slots, Saved Queries and Keys stay rows of their own, and a Redis database's queues stay
   under their Bull row (see Bull and BullMQ queues). Applied at once, at every density;
   the selection, what is open and the search are kept (checked by the `sidebar-objects` screenshot view).
-  MongoDB: Document view (Tree, JSON, Table; default Tree), how a collection tab shows its documents when it opens
-  (`mongo.defaultView` in settings.json; an unknown value reads as Tree). Choosing a view in a tab still holds for
+  MongoDB: Document view (Tree, Cards, JSON, Table; default Cards), how a collection tab shows its documents when it opens
+  (`mongo.defaultView` in settings.json; an unknown value reads as Cards). Choosing a view in a tab still holds for
   that tab only; tabs already open keep theirs.
 - MCP: the local server switch, port (default 7398), "Allow statements that change data" (off by default;
   production-tagged connections are never writable), status, access token (Show, Copy, New Token), address, the

@@ -353,7 +353,7 @@ struct MongoSettings: Codable, Equatable, Sendable {
     /// The review panel shows before and after on one line (struck through, then new) instead of in two columns.
     var reviewInline = false
     /// How a collection tab shows its documents when it opens ("Tree", "JSON" or "Table"); each tab can still switch.
-    var defaultView = "Tree"
+    var defaultView = "Cards"
     static let views = ["Tree", "Cards", "JSON", "Table"]
 
     init() {}
@@ -363,8 +363,8 @@ struct MongoSettings: Codable, Equatable, Sendable {
         pins = (try? c.decodeIfPresent([String: [String]].self, forKey: .pins)) ?? [:]
         reviewCollapsed = (try? c.decodeIfPresent(Bool.self, forKey: .reviewCollapsed)) ?? false
         reviewInline = (try? c.decodeIfPresent(Bool.self, forKey: .reviewInline)) ?? false
-        let view = (try? c.decodeIfPresent(String.self, forKey: .defaultView)) ?? "Tree"
-        defaultView = Self.views.contains(view) ? view : "Tree"
+        let view = (try? c.decodeIfPresent(String.self, forKey: .defaultView)) ?? "Cards"
+        defaultView = Self.views.contains(view) ? view : "Cards"
     }
 }
 
