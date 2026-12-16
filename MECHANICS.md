@@ -2078,11 +2078,11 @@ structure, the sidebar and the completion catalog.
   children or Prioritized), each with the queue view's state colour and, when not zero, the jobs in it across the
   queues; one lists the queues with jobs in that state. Not offered: stalled jobs (a worker's bookkeeping set, not a
   state a job is listed in) and repeatable jobs (schedules, not jobs).
-  Colours: the green, red, orange and blue are the completed, failed, active and waiting states' in the shades the
-  system gives them with Increase Contrast (`#248A3D` / `#30D158`, `#D70015` / `#FF6961`, `#C93400` / `#FFB340`,
-  `#0040DD` / `#409CFF`) on a card `#F7F7F8` / `#262628` with a track
-  `#E3E3E6` / `#3E3E42`: each part at least 3:1 on the card and the track, the red text at least 4.5:1 on the card
-  (the self-test computes it).
+  Colours: green and red (completed, failed) are a vivid pair chosen by eye, `#65C728` / `#65C728` and `#DF1515` /
+  `#FF4D4D`; orange and blue (active, waiting) are the shades the system gives with Increase Contrast (`#C93400` /
+  `#FFB340`, `#0040DD` / `#409CFF`), on a card `#F7F7F8` / `#262628` with a track `#E3E3E6` / `#3E3E42`. Each part is
+  at least 3:1 on the card and the track and the red text at least 4.5:1 on the card, except the green on a light
+  card, knowingly 2.0:1 (1.7:1 on the track): the bar repeats the card's own text (the self-test computes all of it).
   Counts: `BullService.counts` (one LLEN or ZCARD per state, pipelined), one read per queue on the database's session
   queue, never on the main thread: when the board appears, with Reload (⌘R) and its Refresh button, and every 3 s
   while its Auto refresh is on (as a queue's tab: on by default, a tick skipped while a read is still running;

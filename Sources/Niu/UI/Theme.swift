@@ -51,15 +51,16 @@ enum Theme {
         }
     }
 
-    /// The queue board's cards (`QueueBoardView`): the card, the bar's grey track, and the bar's two parts with the
-    /// "FAILED n" mark. Green and red are the completed and failed states' colours (`bullColor`) in the shades the
-    /// system gives them with Increase Contrast where the plain shade is too faint on a light card (its green is
-    /// 2.1:1 there, its red text 3.3:1): each part is at least 3:1 on the card and on the track, the red text at least
-    /// 4.5:1 on the card, light and dark (checked by the self-test, `SelfTestQueueBoard`).
+    /// The queue board's cards (`QueueBoardView`): the card, the bar's grey track, and the bar's parts with the
+    /// "FAILED n" mark. Green and red are a vivid pair chosen by eye (`#65C728`, `#DF1515`; dark: the same green and a
+    /// lighter red). Every part is at least 3:1 on the card and on the track and the red text at least 4.5:1 on the
+    /// card, light and dark, with one exception taken knowingly: the vivid green on a light card is 2.0:1 (1.7:1 on
+    /// the track). The bar repeats what the card says in text (the total and the failed count), so it is not the only
+    /// carrier, and a green that reaches 3:1 there is the dull one this replaced. Checked by `SelfTestQueueBoard`.
     static let bullCardHex: (light: UInt32, dark: UInt32) = (0xF7F7F8, 0x262628)
     static let bullTrackHex: (light: UInt32, dark: UInt32) = (0xE3E3E6, 0x3E3E42)
-    static let bullHealthyHex: (light: UInt32, dark: UInt32) = (0x248A3D, 0x30D158)
-    static let bullFailedHex: (light: UInt32, dark: UInt32) = (0xD70015, 0xFF6961)
+    static let bullHealthyHex: (light: UInt32, dark: UInt32) = (0x65C728, 0x65C728)
+    static let bullFailedHex: (light: UInt32, dark: UInt32) = (0xDF1515, 0xFF4D4D)
     static let bullActiveHex: (light: UInt32, dark: UInt32) = (0xC93400, 0xFFB340)
     static let bullPendingHex: (light: UInt32, dark: UInt32) = (0x0040DD, 0x409CFF)
     static var bullCard: Color { Color(nsColor: Palette.dynamic(bullCardHex.light, bullCardHex.dark)) }
