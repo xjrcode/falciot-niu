@@ -2,6 +2,10 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.5
+
+- **Liquid Glass, if you like it.** Settings › Appearance › Liquid Glass › Glass panels turns the tab strip, each tab's header, the filter bar and the bottom bars into floating glass panels. Off by default.
+
 ## 0.3.4
 
 - **What's new, in the update window.** When an update is offered, its window lists the changes of that version and of every version since the one you have. This starts with the update after this one: the copy being replaced still hides the notes.

@@ -93,15 +93,45 @@ extension EnvironmentValues {
     /// Set by `chromeSurface()`: the view is on the chrome surface, where push buttons and the filter pop-ups are drawn
     /// as keys (`SecondaryButtonStyle.keyFill`, a hairline edge) instead of the grey fill, which would sink into it.
     @Entry var onChromeSurface: Bool = false
+    /// Settings › Appearance › Liquid Glass › Glass panels, handed down from the main window's columns: `chromeSurface()`
+    /// then draws a band as a floating glass panel.
+    @Entry var liquidGlass: Bool = false
+    /// Set by `chromeSurface()` when the band is a glass panel: push buttons and the filter pop-ups are quiet
+    /// translucent keys there (an opaque key would be a hole in the glass).
+    @Entry var onGlass: Bool = false
 }
 
 extension View {
     /// The chrome surface (`Theme.chromeSurface`) behind the view, full width; the hairline where it meets the content
     /// is the `Divider` each band already has. It stays within the view: a colour reaches into the safe areas by
     /// default, and a tab's header would then paint over the tab strip above it.
-    func chromeSurface() -> some View {
-        background(Theme.chromeSurface, ignoresSafeAreaEdges: []).environment(\.onChromeSurface, true)
+    func chromeSurface() -> some View { modifier(ChromeSurfaceModifier()) }
+
+    /// The hairline between a band and the content: not drawn where the bands are glass panels, which float clear
+    /// of the content and need no line.
+    func bandDivider() -> some View { modifier(BandDividerModifier()) }
+}
+
+/// `chromeSurface()`: the flat chrome surface, or with Liquid Glass on a floating glass panel a few points inside the
+/// band's own frame. The panel is drawn behind the band, so the band keeps its size and nothing in it moves.
+private struct ChromeSurfaceModifier: ViewModifier {
+    @Environment(\.liquidGlass) private var glass
+    func body(content: Content) -> some View {
+        if glass {
+            content.environment(\.onChromeSurface, true).environment(\.onGlass, true)
+                .background {
+                    Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                }
+        } else {
+            content.background(Theme.chromeSurface, ignoresSafeAreaEdges: []).environment(\.onChromeSurface, true)
+        }
     }
+}
+
+private struct BandDividerModifier: ViewModifier {
+    @Environment(\.liquidGlass) private var glass
+    func body(content: Content) -> some View { content.opacity(glass ? 0 : 1) }
 }
 
 /// The primary button, drawn by the app: the area's default action, the one coloured button (`Palette.action`) with
@@ -154,10 +184,14 @@ struct SecondaryButtonStyle: ButtonStyle {
 extension View {
     /// The background of a push button or filter pop-up: its fill, and on the chrome surface the key's hairline edge,
     /// with the faint shadow of a selected segment while it is enabled and not pressed.
-    func pushFill(_ fill: NSColor, radius: CGFloat, onChrome: Bool, raised: Bool) -> some View {
+    func pushFill(_ fill: NSColor, radius: CGFloat, onChrome: Bool, raised: Bool, glass: GlassKey? = nil) -> some View {
         background {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            if onChrome {
+            if let glass {
+                // On a glass panel: a translucent key in the text's own colour, so the glass shows through it.
+                shape.fill(Color.primary.opacity(glass.opacity))
+                    .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+            } else if onChrome {
                 shape.fill(Color(nsColor: fill))
                     .overlay(shape.strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge), lineWidth: 0.5))
                     .shadow(color: .black.opacity(raised ? 0.08 : 0), radius: 0.5, y: 0.5)
@@ -166,6 +200,13 @@ extension View {
             }
         }
     }
+}
+
+/// A key on a glass panel: how much of the text's colour its fill takes.
+enum GlassKey {
+    case rest, hover, pressed, disabled
+    var opacity: Double { switch self { case .rest: 0.09; case .hover: 0.14; case .pressed: 0.20; case .disabled: 0.04 } }
+    init(enabled: Bool, pressed: Bool, hover: Bool) { self = !enabled ? .disabled : pressed ? .pressed : hover ? .hover : .rest }
 }
 
 /// The drawing both push-button styles share. No focus ring of its own: macOS draws its ring around the button when
@@ -178,6 +219,7 @@ private struct PushButtonBody: View {
     @Environment(\.iconOnlyButton) private var iconOnly
     @Environment(\.forcedButtonLook) private var forced
     @Environment(\.onChromeSurface) private var onChrome
+    @Environment(\.onGlass) private var onGlass
     @State private var hovering = false
 
     var body: some View {
@@ -206,7 +248,8 @@ private struct PushButtonBody: View {
             .lineLimit(1)
             .padding(.horizontal, icon ? (small ? 5 : 7) : (small ? 8 : 12))
             .frame(minWidth: icon ? (small ? 22 : 26) : nil, minHeight: small ? 20 : 24)
-            .pushFill(fill, radius: small ? 5 : 7, onChrome: onChrome && !icon && (!primary || !enabled), raised: enabled && !pressed)
+            .pushFill(fill, radius: small ? 5 : 7, onChrome: onChrome && !icon && (!primary || !enabled), raised: enabled && !pressed,
+                      glass: onGlass && !icon && (!primary || !enabled) ? GlassKey(enabled: enabled, pressed: pressed, hover: hover) : nil)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
     }

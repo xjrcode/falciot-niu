@@ -335,6 +335,14 @@ struct AppearanceSettings: View {
             SettingCard(title: L("Theme")) {
                 ThemePicker(theme: Binding(get: { store.settings.theme }, set: { store.settings.theme = $0; store.settings.save() }))
             }
+            SettingCard(title: L("Liquid Glass")) {
+                SettingRow(title: L("Glass panels"),
+                           detail: L("The tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once.")) {
+                    Toggle("", isOn: Binding(get: { store.settings.liquidGlass },
+                                             set: { store.settings.liquidGlass = $0; store.settings.save() }))
+                        .toggleStyle(.switch)
+                }
+            }
             SettingCard(title: L("Tabs")) {
                 TabLayoutPicker(layout: Binding(get: { store.settings.tabLayout }, set: { store.settings.tabLayout = $0; store.settings.save() }))
             }

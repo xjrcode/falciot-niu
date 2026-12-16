@@ -2144,3 +2144,6 @@
 "Everything, only what a client sent through MCP, or only what you ran" = "Tot, només el que un client ha enviat per MCP, o només el que has executat tu";
 "Nothing has run yet. Statements show here as they are sent, also on connections that are not open in the window." = "Encara no s'ha executat res. Les sentències apareixen aquí a mesura que s'envien, també en connexions que no estan obertes a la finestra.";
 "Kept in memory only, until Niu quits." = "Només a la memòria, fins que es tanca Niu.";
+"Liquid Glass" = "Liquid Glass";
+"Glass panels" = "Panells de vidre";
+"The tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once." = "La barra de pestanyes, la capçalera de cada pestanya, la barra de filtres i les barres inferiors són panells de vidre flotants en lloc de bandes planes. S'aplica a l'instant.";

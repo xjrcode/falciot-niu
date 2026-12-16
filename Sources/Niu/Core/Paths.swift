@@ -134,6 +134,9 @@ struct AppSettings: Codable, Equatable {
     /// A database's objects in the sidebar: in Tables, Views, Functions… folders (true, the default), or in one
     /// alphabetical list.
     var sidebarGroupObjects = true
+    /// Settings › Appearance › Liquid Glass › Glass panels: the bands around a tab's content (tab strip, headers,
+    /// filter bar, bottom bars) are floating glass panels instead of the flat chrome surface. Off by default.
+    var liquidGlass = false
     /// The order of the sidebar's connections: "tag" (sections by environment, the default), "group" or "lastUsed"
     /// (`ConnectionSort`).
     var sidebarConnectionSort = "tag"
@@ -197,6 +200,7 @@ struct AppSettings: Codable, Equatable {
         tabScope = value(.tabScope, "connection")
         sidebarDensity = value(.sidebarDensity, "comfortable")
         sidebarGroupObjects = value(.sidebarGroupObjects, true)
+        liquidGlass = value(.liquidGlass, false)
         sidebarConnectionSort = value(.sidebarConnectionSort, "tag")
         connectionLastUsed = value(.connectionLastUsed, [:])
         formatIndentWidth = value(.formatIndentWidth, 2)

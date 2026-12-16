@@ -26,7 +26,7 @@ struct WorkspaceView: View {
                 .padding(.leading, leadingInset)
                 .frame(height: Self.bandHeight)
                 .chromeSurface()
-                Divider()
+                Divider().bandDivider()
                 HStack(spacing: 0) {
                     if showsColumn {
                         VerticalTabList(model: model).frame(width: CGFloat(store.settings.tabColumnWidth))
@@ -39,7 +39,7 @@ struct WorkspaceView: View {
                 }
             } else {
                 TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight).chromeSurface()
-                Divider()
+                Divider().bandDivider()
                 content
             }
         }

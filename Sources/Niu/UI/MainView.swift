@@ -29,6 +29,7 @@ struct MainView: View {
         } detail: {
             detail(inset: detailInset)
                 .buttonStyle(SecondaryButtonStyle())
+                .environment(\.liquidGlass, store.settings.liquidGlass)
                 // The band at the top of the content (the tab strip's row, in both tab layouts, or the top of an
                 // empty content area): a double-click on its empty parts does the title bar's (TitleBarDoubleClick).
                 // Before `ignoresSafeArea`, so it goes up with the content: after it, it sat under the title bar area.

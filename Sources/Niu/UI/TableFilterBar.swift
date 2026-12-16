@@ -347,6 +347,7 @@ private struct FilterPopupStyle: ButtonStyle {
     let title: String
     let included: Bool
     @Environment(\.onChromeSurface) private var onChrome
+    @Environment(\.onGlass) private var onGlass
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -361,7 +362,8 @@ private struct FilterPopupStyle: ButtonStyle {
         .foregroundStyle(Color(nsColor: text))
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 22)
-        .pushFill(fill, radius: 6, onChrome: onChrome, raised: included && !configuration.isPressed)
+        .pushFill(fill, radius: 6, onChrome: onChrome, raised: included && !configuration.isPressed,
+                  glass: onGlass ? GlassKey(enabled: included, pressed: configuration.isPressed, hover: hovering) : nil)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
