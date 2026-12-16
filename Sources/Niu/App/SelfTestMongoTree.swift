@@ -81,7 +81,7 @@ enum SelfTestMongoTree {
         let first = c.node(atRow: 0)
         check(first?.key.hasPrefix("(1) ") == true && first?.summary.contains("createdAt: ISODate(") == true && first?.typeLabel.isEmpty == false,
               "mongo tree: a document row has its label, a preview of its fields and its type")
-        let cell = c.outlineView(c.outline, viewFor: c.outline.tableColumns[0], item: c.outline.item(atRow: 0)!) as? NSTableCellView
+        let cell = c.outlineView(c.outline, viewFor: c.outline.tableColumns[1], item: c.outline.item(atRow: 0)!) as? NSTableCellView
         check(cell?.textField?.stringValue.isEmpty == false, "mongo tree: the value cell of a document row shows text")
 
         c.outline.expandItem(c.outline.item(atRow: 0))
@@ -163,7 +163,7 @@ enum SelfTestMongoTree {
             if let o = outline, o.numberOfRows > 0 { break }
         }
         guard let o = outline else { return (-1, "") }
-        let value = o.numberOfRows > 0 ? ((o.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? "") : ""
+        let value = o.numberOfRows > 0 ? ((o.view(atColumn: 1, row: 0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? "") : ""
         return (o.numberOfRows, value)
     }
 

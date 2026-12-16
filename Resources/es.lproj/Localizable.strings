@@ -699,6 +699,10 @@
 "%d items" = "%d elementos";
 "%d more columns not shown" = "%d columnas más sin mostrar";
 "%d more not shown" = "%d más sin mostrar";
+"Cards" = "Fichas";
+"… %d more lines" = "… %d líneas más";
+"Open or Close All of This Document" = "Abre o cierra todo este documento";
+"Find (⌘↩). Return in the fields makes a new line." = "Busca (⌘↩). Retorno en los campos hace una línea nueva.";
 "New Collection…" = "Colección nueva…";
 "New Collection" = "Colección nueva";
 "An empty collection is created in the database and opened." = "Se crea una colección vacía en la base de datos y se abre.";

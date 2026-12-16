@@ -394,23 +394,21 @@ enum SelfTestMongoStaging {
         let c = DocumentOutlineController()
         c.show(shown, version: 1, marks: m, pins: ["customer.city", "status"])
         let titles = c.outline.tableColumns.map(\.identifier.rawValue)
-        check(titles == ["field", "type"] && c.outline.headerView == nil, "marks: the tree has no table columns to show, only the row and its type (\(titles))")
-        func field(_ row: Int) -> NSTableCellView? { c.outlineView(c.outline, viewFor: c.outline.tableColumns[0], item: c.outline.item(atRow: row)!) as? NSTableCellView }
-        let pin = field(0)?.textField?.stringValue ?? ""
-        check(pin.contains("customer.city: 'Girona'") && pin.contains("status: "), "marks: a document's row shows its pinned fields (\(pin))")
-        check(field(1)?.layer?.backgroundColor != nil, "marks: the tree marks a document to be deleted")
+        check(titles == ["key", "pin:customer.city", "pin:status", "value", "type"], "marks: pinned fields are columns between Key and Value (\(titles))")
+        let pin = c.outlineView(c.outline, viewFor: c.outline.tableColumns[1], item: c.outline.item(atRow: 0)!) as? NSTableCellView
+        check(pin?.textField?.stringValue == "'Girona'", "marks: a pinned column shows the document's value (\(pin?.textField?.stringValue ?? "nil"))")
+        let deletedCell = c.outlineView(c.outline, viewFor: c.outline.tableColumns[3], item: c.outline.item(atRow: 1)!) as? NSTableCellView
+        check(deletedCell?.layer?.backgroundColor != nil, "marks: the tree marks a document to be deleted")
         check(c.reveal(doc: 0, steps: qty), "marks: the tree opens down to a changed value")
         let row = c.outline.selectedRow
         let node = c.node(atRow: row)
-        let valueCell = field(row)
-        check(node?.steps == qty && valueCell?.layer?.backgroundColor != nil && valueCell?.textField?.stringValue.hasPrefix("qty: ") == true,
-              "marks: the revealed row is the changed value, marked, written key: value (\(valueCell?.textField?.stringValue ?? "nil"))")
+        let valueCell = c.outlineView(c.outline, viewFor: c.outline.tableColumns[3], item: c.outline.item(atRow: row)!) as? NSTableCellView
+        check(node?.steps == qty && valueCell?.layer?.backgroundColor != nil, "marks: the revealed row is the changed value, marked")
         let itemsRow = (0..<c.outline.numberOfRows).first { c.node(atRow: $0)?.steps == [.key("items")] } ?? -1
-        let keyCell = itemsRow >= 0 ? field(itemsRow) : nil
-        check(keyCell?.textField?.stringValue.hasSuffix("●") == true && keyCell?.textField?.stringValue.hasPrefix("items: ") == true,
-              "marks: a row holding a change has a dot at its end")
+        let keyCell = itemsRow >= 0 ? c.outlineView(c.outline, viewFor: c.outline.tableColumns[0], item: c.outline.item(atRow: itemsRow)!) as? NSTableCellView : nil
+        check(keyCell?.textField?.stringValue.hasSuffix("●") == true, "marks: a row holding a change has a dot after its key")
         c.show(shown, version: 1, marks: m, pins: [])
-        check(field(0)?.textField?.stringValue.contains("customer.city: ") == false, "marks: unpinning takes the field off the document's row")
+        check(c.outline.tableColumns.count == 3, "marks: unpinning removes the column")
         check(DocumentOutlineController.pinPath(DocNode(id: "x", docIndex: 0, steps: [.key("customer"), .key("city")], key: "city", value: .string("x"))) == "customer.city"
               && DocumentOutlineController.pinPath(DocNode(id: "y", docIndex: 0, steps: [.key("items"), .index(0), .key("sku")], key: "sku", value: .string("x"))) == nil,
               "marks: a field can be pinned by its dotted path, not through an array element")

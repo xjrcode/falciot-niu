@@ -29,6 +29,7 @@ struct LaunchOptions {
 if let code = SSHTunnel.runHiddenMode() { exit(code) }
 // Hidden: `--ssh-tunnel-check` opens a tunnelled connection described by env vars (see SelfTestSSH).
 if CommandLine.arguments.contains("--ssh-tunnel-check") { SelfTestSSH.liveCheck() }
+if CommandLine.arguments.contains("--cards-demo") { exit(MainActor.assumeIsolated { CardsDemo.run(CommandLine.arguments) }) }
 if CommandLine.arguments.contains("--selftest") { exit(MainActor.assumeIsolated { SelfTest.run() }) }
 
 MainActor.assumeIsolated {

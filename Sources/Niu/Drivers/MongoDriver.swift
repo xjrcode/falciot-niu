@@ -723,12 +723,16 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return cmd
     }
 
-    func count(db: String, coll: String, filter: BSONDocument) throws -> Int {
+    /// `maxTimeMS`: the server gives up (an error) after that long; nil for no limit.
+    func count(db: String, coll: String, filter: BSONDocument, maxTimeMS: Int? = nil) throws -> Int {
         let pipeline: [BSON] = [
             .document(BSONDocument([("$match", .document(filter))])),
             .document(BSONDocument([("$group", .document(BSONDocument([("_id", .int32(1)), ("n", .document(BSONDocument([("$sum", .int32(1))])))])))])),
         ]
-        let docs = try aggregate(db: db, coll: coll, pipeline: pipeline, limit: 1)
+        var cmd = BSONDocument([("aggregate", .string(coll)), ("pipeline", .array(pipeline)),
+                                ("cursor", .document(BSONDocument([("batchSize", Self.batch(1))])))])
+        if let maxTimeMS { cmd.elements.append((key: "maxTimeMS", value: .int32(Int32(maxTimeMS)))) }
+        let docs = try drain(try runCommand(cmd, db: db), db: db, coll: coll, limit: 1)
         return docs.first?["n"]?.intValue ?? 0
     }
 

@@ -212,15 +212,22 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   breadcrumb leads back). A field's view is named by its document and path, so text typed and not committed is
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
-- MongoDB tree view (`DocumentTree`): drawn as documents, not as a table. Each document is a card (a gap above it),
-  each row reads `key: value` with the value in its type's colour and the type dimmed at the right; an object or
-  array shows its kind and count, then a dim preview. No header or column lines. Pinned fields are written on the
-  document's own row (`path: value`) in place of the preview; unpin from that row's menu or the field's. Compact
-  (the bar's button, or Settings › MongoDB documents) makes the text two points smaller and the rows tighter.
+- MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
+  card and each row reads `key: value` in the Code font, the value in the JSON view's colours, a string in quotes
+  with its line breaks as lines (up to 24, then "… n more lines"; a long line is cut with an ellipsis). An object or
+  array shows its kind and count, and its one-line preview only while closed; an empty one has no triangle. A
+  document's row has buttons at its right: copy, edit, open or close all of it; a field's row has its type there.
+  Text can be selected by dragging; a double click edits, the context menu is the row's. Pinned fields are written
+  on the document's row. Compact (the bar's button, Settings › MongoDB documents) applies to the Tree and the Cards.
+  `--cards-demo <png> [compact] [dark] [pins]` draws it off screen with invented documents (no server).
 - MongoDB JSON view, line breaks (the bar's button, or Settings): each `\n` inside a string is shown as a line break
   with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
   zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives
   the JSON itself. Not applied above 30 million characters shown.
+- MongoDB find fields: find, projection and sort are always shown, each a small code editor (coloured, several
+  lines, growing with its text); ⌘↩ finds, Return is a new line. The count of what a filter matches has a server
+  time limit (`countLimitMS`, 4 s): a filter no index serves reads the whole collection to count, and the session
+  sends one command at a time, so a long count held the next find back. Past the limit there is no total.
 - MongoDB find: the row under the find field (projection, sort) also has skip and limit; Find applies them (a new
   limit starts from the first document unless a skip was typed). The query builder has a Limit too, and its fields
   are picked from a list that typing filters (`FieldPicker`).

@@ -699,6 +699,10 @@
 "%d items" = "%d elements";
 "%d more columns not shown" = "%d columnes més sense mostrar";
 "%d more not shown" = "%d més sense mostrar";
+"Cards" = "Fitxes";
+"… %d more lines" = "… %d línies més";
+"Open or Close All of This Document" = "Obre o tanca tot aquest document";
+"Find (⌘↩). Return in the fields makes a new line." = "Cerca (⌘↩). Retorn als camps fa una línia nova.";
 "New Collection…" = "Col·lecció nova…";
 "New Collection" = "Col·lecció nova";
 "An empty collection is created in the database and opened." = "Es crea una col·lecció buida a la base de dades i s'obre.";

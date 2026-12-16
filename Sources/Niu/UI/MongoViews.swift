@@ -56,7 +56,7 @@ enum MongoIDText {
 
 // MARK: - Collection tab
 
-enum DocViewMode: String, CaseIterable { case tree = "Tree", json = "JSON", table = "Table" }
+enum DocViewMode: String, CaseIterable { case tree = "Tree", cards = "Cards", json = "JSON", table = "Table" }
 enum CollectionSection: String, CaseIterable { case documents = "Documents", aggregate = "Aggregate", indexes = "Indexes", stats = "Info" }
 
 /// Documents read from the clipboard, waiting for the person to confirm the insert.
@@ -164,6 +164,7 @@ final class MongoCollectionModel: PendingSource {
     /// The review line last clicked (shown selected).
     var reviewSelection: String?
     let treeActions = DocumentTreeActions()
+    let cardActions = DocumentTreeActions()
     var error: String?
     var notice: String?
     /// A find or an aggregate is on its way: the views show `RunningOverlay` (elapsed time, Cancel).
@@ -281,6 +282,11 @@ final class MongoCollectionModel: PendingSource {
         return q
     }
 
+    /// How long the server may spend counting what a filter matches. A filter no index serves (a regular expression
+    /// in the middle of a text, say) reads the whole collection to count; the page is there already, and the session
+    /// sends one thing at a time, so a long count would hold the next find back. Past the limit there is no total.
+    nonisolated static let countLimitMS = 4_000
+
     func find(resetPage: Bool = false) {
         if resetPage { self.skip = 0 }
         let d = driver, db = db, c = collection, skip = self.skip, lim = limit
@@ -317,7 +323,7 @@ final class MongoCollectionModel: PendingSource {
                 // The count after the page, so a slow count never holds the page back.
                 counting = true
                 let n = try? await session.perform(origin: .user) { () -> Int in
-                    filter.isEmpty ? try d.estimatedCount(db: db, coll: c) : try d.count(db: db, coll: c, filter: filter)
+                    filter.isEmpty ? try d.estimatedCount(db: db, coll: c) : try d.count(db: db, coll: c, filter: filter, maxTimeMS: Self.countLimitMS)
                 }
                 guard token == runToken else { return }
                 total = n
@@ -467,6 +473,8 @@ final class MongoCollectionModel: PendingSource {
         switch viewMode {
         case .tree:
             treeActions.reveal(doc: i, steps: line.path)
+        case .cards:
+            cardActions.reveal(doc: i, steps: line.path)
         case .json:
             json.reveal(doc: i, dotted: line.dotted)
         case .table:
@@ -1502,6 +1510,14 @@ struct MongoCollectionView: View {
                                  onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
                                  onTogglePin: { model.togglePin($0) }, onRemoveField: { model.removeField($0) },
                                  onRestore: { model.delete($0) }, actions: model.treeActions)
+                case .cards:
+                    DocumentCards(docs: model.docs, version: model.version, marks: model.marks, pins: model.pins,
+                                  compact: TablePrefs.value.mongoTreeCompact,
+                                  onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue($0) },
+                                  onDuplicate: { model.duplicate($0) }, onDelete: { model.delete($0) },
+                                  onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
+                                  onTogglePin: { model.togglePin($0) }, onRemoveField: { model.removeField($0) },
+                                  onRestore: { model.delete($0) }, actions: model.cardActions)
                 case .json:
                     MongoJSONView(controller: model.json, docs: model.docs, version: model.version, marks: model.marks,
                                   result: model.resultVersion, lineBreaks: TablePrefs.value.mongoJSONLineBreaks,
@@ -1583,17 +1599,18 @@ struct MongoCollectionView: View {
                         .accessibilityAddTraits(on ? .isSelected : [])
                     FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                 }
-                if model.viewMode == .tree {
+                if model.viewMode == .tree || model.viewMode == .cards {
                     let compact = TablePrefs.value.mongoTreeCompact
                     Button { TablePrefs.update { $0.mongoTreeCompact = !compact } } label: {
-                        Image(systemName: compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        Image(systemName: compact ? "textformat.size.larger" : "textformat.size.smaller")
                     }
                     .iconControl(L("Compact Rows"), help: compact ? L("Comfortable rows: larger text") : L("Compact rows: smaller text, more of the document on screen"))
                     .accessibilityAddTraits(compact ? .isSelected : [])
                     // As in the JSON view; ⌥-click on a triangle does it for one document or value.
-                    FoldAllButton(expands: !model.treeActions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
+                    let actions = model.viewMode == .tree ? model.treeActions : model.cardActions
+                    FoldAllButton(expands: !actions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
                                   collapseHelp: L("Collapse All (⌥-click a triangle: everything under it)"),
-                                  expand: { model.treeActions.expandAll() }, collapse: { model.treeActions.collapseAll() })
+                                  expand: { actions.expandAll() }, collapse: { actions.collapseAll() })
                 }
                 if model.viewMode == .table, model.table.hiddenColumns > 0 {
                     Text(verbatim: String(format: L("%d more columns not shown"), model.table.hiddenColumns)).foregroundStyle(.secondary)
@@ -1626,9 +1643,33 @@ struct MongoCollectionView: View {
     }
 }
 
+/// A field of the find (filter, projection, sort): a small code editor, so it is coloured and can take several
+/// lines; it grows with its text up to `maxHeight`. ⌘↩ runs the find; Return is a new line.
+private struct QueryEditor: View {
+    @Binding var text: String
+    let prompt: String
+    var maxHeight: CGFloat = 90
+    let run: () -> Void
+    @State private var height: CGFloat = 27
+
+    var body: some View {
+        CodeEditor(text: $text, language: .javascript, onRun: run, onContentHeight: { h in
+            let next = min(max(27, h), maxHeight)
+            if abs(next - height) > 0.5 { height = next }
+        })
+        .frame(height: height)
+        .overlay(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(verbatim: prompt).font(Theme.codeMono).foregroundStyle(.tertiary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.18)))
+    }
+}
+
 private struct QueryFields: View {
     @Bindable var model: MongoCollectionModel
-    @State private var more = false
     @State private var building = false
     @State private var limitText = ""
     @State private var skipText = ""
@@ -1652,39 +1693,36 @@ private struct QueryFields: View {
     }
 
     var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text(verbatim: "find").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
-                TextField("", text: $model.filterText, prompt: Text(verbatim: "{ field: 'value' }"))
-                    .font(Theme.codeMono).textFieldStyle(.roundedBorder)
-                    .onSubmit(submit)
+        func label(_ t: String, bold: Bool = false) -> some View {
+            Text(verbatim: t).font(.system(size: 11, weight: bold ? .semibold : .regular, design: .monospaced)).foregroundStyle(.secondary).padding(.top, 7)
+        }
+        return VStack(spacing: 5) {
+            HStack(alignment: .top, spacing: 6) {
+                label("find", bold: true).frame(width: 74, alignment: .trailing)
+                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, run: submit)
                 Button { building.toggle() } label: { Image(systemName: "wand.and.stars") }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
                     .popover(isPresented: $building, arrowEdge: .bottom) {
                         MongoQueryBuilderView(model: model) { building = false }
                     }
-                Button { more.toggle() } label: { Image(systemName: more ? "chevron.up" : "slider.horizontal.3") }
-                    .buttonStyle(.borderless).iconControl(L("Projection and sort"))
+                    .padding(.top, 5)
                 Button("Find", action: submit).keyboardShortcut(.return, modifiers: .command).primaryButton()
+                    .help(L("Find (⌘↩). Return in the fields makes a new line."))
             }
-            if more || !model.projectionText.isEmpty || !model.sortText.isEmpty {
-                HStack(spacing: 6) {
-                    Text(verbatim: "projection").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
-                    TextField("", text: $model.projectionText, prompt: Text(verbatim: "{ name: 1, _id: 0 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit(submit)
-                    Text(verbatim: "sort").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    TextField("", text: $model.sortText, prompt: Text(verbatim: "{ createdAt: -1 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit(submit)
-                    Text(verbatim: "skip").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    TextField("", text: $skipText, prompt: Text(verbatim: "0"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 76).onSubmit(submit)
-                        .accessibilityLabel(Text(verbatim: "skip"))
-                    Text(verbatim: "limit").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    TextField("", text: $limitText, prompt: Text(verbatim: "50"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 64).onSubmit(submit)
-                        .accessibilityLabel(Text(verbatim: "limit"))
-                }
+            HStack(alignment: .top, spacing: 6) {
+                label("projection").frame(width: 74, alignment: .trailing)
+                QueryEditor(text: $model.projectionText, prompt: "{ name: 1, _id: 0 }", maxHeight: 90, run: submit)
+                label("sort")
+                QueryEditor(text: $model.sortText, prompt: "{ createdAt: -1 }", maxHeight: 90, run: submit)
+                label("skip")
+                TextField("", text: $skipText, prompt: Text(verbatim: "0"))
+                    .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 76).onSubmit(submit)
+                    .accessibilityLabel(Text(verbatim: "skip")).padding(.top, 2)
+                label("limit")
+                TextField("", text: $limitText, prompt: Text(verbatim: "50"))
+                    .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 64).onSubmit(submit)
+                    .accessibilityLabel(Text(verbatim: "limit")).padding(.top, 2)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -1992,6 +2030,7 @@ struct MongoShellView: View {
                     } else {
                         switch model.viewMode {
                         case .tree: DocumentTree(docs: model.docs, version: model.version)
+                        case .cards: DocumentCards(docs: model.docs, version: model.version)
                         case .json: MongoJSONView(controller: model.json, docs: model.docs, version: model.version)
                             .overlay { JSONBuildingOverlay(progress: model.json.progress) }
                         case .table: DataGrid(data: model.table.grid, callbacks: GridCallbacks(headerMenu: { model.tableHeaderMenu(column: $0) })).widths("shell|\(ObjectIdentifier(model).hashValue)", persist: false)
@@ -2147,7 +2186,7 @@ struct DocViewStack<Content: View>: View {
 
     var body: some View {
         ZStack {
-            ForEach([DocViewMode.tree, .table], id: \.self) { m in
+            ForEach([DocViewMode.tree, .cards, .table], id: \.self) { m in
                 if made.contains(m) || (made.isEmpty && m == mode) {   // the tab's first view: in the first frame
                     content(m)
                         .environment(\.docViewHidden, mode != m)
