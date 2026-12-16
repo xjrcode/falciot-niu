@@ -97,7 +97,8 @@ struct CodeEditor: NSViewRepresentable {
     var handle: EditorHandle? = nil
     var editable = true
     var onRun: (() -> Void)? = nil
-    /// Return runs too (a find's fields); a new line is ⇧↩ or ⌥↩.
+    /// A find's field: Return runs too (a new line is ⇧↩ or ⌥↩) and Tab goes to the next field (⇧Tab to the one
+    /// before) instead of indenting.
     var returnRuns = false
     /// The text view lost the focus (the Row panel's tall fields commit then).
     var onEndEditing: (() -> Void)? = nil
@@ -235,6 +236,14 @@ struct CodeEditor: NSViewRepresentable {
                 } else {
                     parent.onRun?()
                 }
+                return true
+            }
+            if parent.returnRuns, commandSelector == #selector(NSResponder.insertTab(_:)) {
+                textView.window?.selectNextKeyView(nil)
+                return true
+            }
+            if parent.returnRuns, commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                textView.window?.selectPreviousKeyView(nil)
                 return true
             }
             if commandSelector == #selector(NSResponder.insertTab(_:)) {

@@ -429,6 +429,18 @@ enum SelfTestMongoStaging {
               && view(#"{"defaultView": "Tree"}"#) == "Tree",
               "settings: the default document view is read (Cards when missing, unknown or mistyped)")
         check(MongoSettings.views == DocViewMode.allCases.map(\.rawValue), "settings: the default view's choices are the tab's views")
+        // A boolean and a date are chosen, not typed (`DocEdit.Pick`): the date control works in seconds.
+        let anId = BSON.int32(1), at: Int64 = 1_700_000_000_123
+        let picked = { (v: BSON) in MongoCollectionModel.fieldEdit(id: anId, [.key("f")], v).pick }
+        let sameSecond = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: 1_700_000_000), original: at).value
+        let another = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: 1_700_000_060), original: at).value
+        let before1970 = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: -2), original: -1_500).value
+        check(picked(.bool(false)) == .bool(false) && picked(.datetime(at)) == .date(Date(timeIntervalSince1970: 1_700_000_000.123), original: at)
+              && picked(.string("x")) == nil && picked(.int32(3)) == nil && picked(.null) == nil,
+              "edit: a boolean and a date get their own control, anything else its text")
+        check(sameSecond == .datetime(at) && another == .datetime(1_700_000_060_000) && before1970 == .datetime(-1_500)
+              && MongoCollectionModel.DocEdit.Pick.bool(true).value == .bool(true),
+              "edit: a date left on its second keeps its milliseconds, a changed one is whole seconds")
         check(MongoPrefs.collectionKey(connection: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, db: "shop", collection: "orders")
               == "00000000-0000-0000-0000-000000000001/shop/orders", "settings: pins are kept per connection, database and collection")
     }

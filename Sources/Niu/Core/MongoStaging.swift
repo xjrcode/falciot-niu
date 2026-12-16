@@ -354,7 +354,7 @@ struct MongoSettings: Codable, Equatable, Sendable {
     var reviewInline = false
     /// How a collection tab shows its documents when it opens ("Tree", "JSON" or "Table"); each tab can still switch.
     var defaultView = "Cards"
-    static let views = ["Tree", "Cards", "JSON", "Table"]
+    static let views = ["Cards", "Tree", "JSON", "Table"]
 
     init() {}
 

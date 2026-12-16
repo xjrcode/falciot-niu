@@ -225,8 +225,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   to make the columns alike, only when nothing at the right is closed or the document has no objects at all. There every row is
   one line tall, and a wrapped text (open card) takes as many rows of its column as it needs (`Slot.part/span`:
   each of those rows shows the whole text moved up to its part, clipped), so the other column goes on beside it.
-  A closed card nobody has opened anything in shows its objects opened out when, so, they take no more rows
-  than the plain fields beside them (`lines`; `expanded` has no entry for an untouched card).
+  A closed card nobody has opened anything in shows its objects opened out, level by level, as far as they take
+  no more rows than the plain fields beside them (`lines`; `expanded` has no entry for an untouched card).
   Narrower, or with objects only, a card is one column with rows as tall as their text.
   A card is closed (header and all its own fields, one line each, what is inside them closed) or open (everything
   inside them too, every text whole and wrapped): the header's chevron, or Open among the buttons (Open/Close,
@@ -259,7 +259,12 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   (dotted paths, quoted when they need it; `MongoCollectionModel.completionFields`, once per result) and the
   operators after `$` (stages, expressions and `$field` in a pipeline). Not the collection's whole schema: a field
   no document of the page has is not offered. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
-  line (`CodeEditor.returnRuns`); with the list open Return takes the candidate.
+  line (`CodeEditor.returnRuns`); with the list open Return takes the candidate. Tab there goes to the next field
+  and ⇧Tab to the one before (the window's key view loop), instead of indenting.
+- Editing one value of a document (`DocEdit`): a string as its own text, a boolean with a true/false control and
+  a date with a date control to the second in the Mac's time zone, its UTC form shown beside (`DocEdit.Pick`), so
+  neither can be set to something invalid; a date left on its second keeps its milliseconds. Edit as Text turns
+  either into shell syntax, the way to another type or to null. Anything else is shell syntax.
 - Code editor colours for the shell syntax (find, projection, sort, pipelines, document editor): a key is a key
   whether bare or quoted, in the JSON view's key colour; strings in its string colour; braces and commas keep the
   text colour.
@@ -733,7 +738,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Types, Roles, Replication Slots, Saved Queries and Keys stay rows of their own, and a Redis database's queues stay
   under their Bull row (see Bull and BullMQ queues). Applied at once, at every density;
   the selection, what is open and the search are kept (checked by the `sidebar-objects` screenshot view).
-  MongoDB: Document view (Tree, Cards, JSON, Table; default Cards), how a collection tab shows its documents when it opens
+  MongoDB: Document view (Cards, Tree, JSON, Table; default Cards), how a collection tab shows its documents when it opens
   (`mongo.defaultView` in settings.json; an unknown value reads as Cards). Choosing a view in a tab still holds for
   that tab only; tabs already open keep theirs.
 - MCP: the local server switch, port (default 7398), "Allow statements that change data" (off by default;

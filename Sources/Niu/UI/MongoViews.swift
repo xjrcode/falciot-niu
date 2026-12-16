@@ -56,7 +56,7 @@ enum MongoIDText {
 
 // MARK: - Collection tab
 
-enum DocViewMode: String, CaseIterable { case tree = "Tree", cards = "Cards", json = "JSON", table = "Table" }
+enum DocViewMode: String, CaseIterable { case cards = "Cards", tree = "Tree", json = "JSON", table = "Table" }
 enum CollectionSection: String, CaseIterable { case documents = "Documents", aggregate = "Aggregate", indexes = "Indexes", stats = "Info" }
 
 /// Documents read from the clipboard, waiting for the person to confirm the insert.
@@ -214,6 +214,25 @@ final class MongoCollectionModel: PendingSource {
         var mode: Mode
         /// The text is a string's own text, line breaks and all, saved as typed (not shell syntax to parse).
         var plain = false
+        /// A boolean or a date is chosen with a control, so only a valid one can be set; nil: the text is edited
+        /// (also after Edit as Text, the way to another type or to null).
+        var pick: Pick?
+        enum Pick: Equatable {
+            case bool(Bool)
+            /// The date chosen (to the second) and the value's own milliseconds, kept when the second is not changed.
+            case date(Date, original: Int64)
+
+            var value: BSON {
+                switch self {
+                case .bool(let b): return .bool(b)
+                case .date(let d, let original):
+                    let ms = Int64((d.timeIntervalSince1970 * 1000).rounded())
+                    // The control works in seconds: the same second is the same value, milliseconds and all.
+                    let floor = { (v: Int64) in v >= 0 ? v / 1000 : (v - 999) / 1000 }
+                    return .datetime(floor(ms) == floor(original) ? original : floor(ms) * 1000)
+                }
+            }
+        }
         /// `replace` and `setField` are staged (saved with Save Changes); `insert` is sent at once.
         enum Mode { case replace(BSON), insert, setField(BSON, [MongoStep]) }
         var staged: Bool { if case .insert = mode { return false }; return true }
@@ -702,7 +721,13 @@ final class MongoCollectionModel: PendingSource {
     static func fieldEdit(id: BSON, _ steps: [MongoStep], _ v: BSON) -> DocEdit {
         let title = String(format: L("Set %@"), steps.dotted)
         if case .string(let text) = v { return DocEdit(title: title, text: text, mode: .setField(id, steps), plain: true) }
-        return DocEdit(title: title, text: MongoJSON.format(v), mode: .setField(id, steps))
+        var edit = DocEdit(title: title, text: MongoJSON.format(v), mode: .setField(id, steps))
+        switch v {
+        case .bool(let b): edit.pick = .bool(b)
+        case .datetime(let ms): edit.pick = .date(Date(timeIntervalSince1970: Double(ms) / 1000), original: ms)
+        default: break
+        }
+        return edit
     }
 
     /// Returns an error message to show in the sheet, or nil when the edit was staged (or the insert sent).
@@ -726,7 +751,9 @@ final class MongoCollectionModel: PendingSource {
             } else { return parseError(edit.text) }
             write("Insert") { d, db, c in String(format: L("Documents inserted: %d"), try d.insert(db: db, coll: c, docs: docs)) }
         case .setField(let id, let path):
-            guard let v = edit.plain ? BSON.string(edit.text) : try? MongoJSON.parse(edit.text) else { return parseError(edit.text) }
+            guard let v = edit.pick?.value ?? (edit.plain ? BSON.string(edit.text) : try? MongoJSON.parse(edit.text)) else {
+                return parseError(edit.text)
+            }
             guard let shown = docs.first(where: { $0["_id"] == id }) else { return L("The document is no longer on this page.") }
             var s = staging
             do { try s.set(shown, at: path, to: v, seq: PendingSeq.next()) } catch { return error.localizedDescription }
@@ -1833,18 +1860,27 @@ struct DocumentEditorSheet: View {
                     .buttonStyle(.borderless)
                     .iconControl(L("Close"), help: L("Close without saving (Esc)"))
             }
-            Text(edit.plain ? "Text: saved as a string exactly as typed, line breaks included."
-                 : "Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            CodeEditor(text: $edit.text, language: edit.plain ? .plain : .javascript)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(problem == nil ? Color(nsColor: .separatorColor) : .red))
+            if let pick = edit.pick {
+                picker(pick)
+                Spacer(minLength: 0)
+            } else {
+                Text(edit.plain ? "Text: saved as a string exactly as typed, line breaks included."
+                     : "Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                CodeEditor(text: $edit.text, language: edit.plain ? .plain : .javascript)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(problem == nil ? Color(nsColor: .separatorColor) : .red))
+            }
             HStack {
                 if let p = problem { Text(verbatim: p).foregroundStyle(.red).font(.caption).lineLimit(2) }
                 else if edit.staged {
                     Text("Not written yet: the change waits for Save Changes (⌘S).").foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
                 Spacer()
-                if !edit.plain {
+                if let pick = edit.pick {
+                    // The way to another type, or to null: the value as text, in shell syntax.
+                    Button("Edit as Text") { edit.text = MongoJSON.format(pick.value); edit.pick = nil }
+                        .help(L("Write the value in shell syntax, to set another type or null"))
+                } else if !edit.plain {
                     Button("Format") {
                         if let v = try? MongoJSON.parse(edit.text) { edit.text = MongoJSON.format(v); problem = nil }
                         else { problem = (try? MongoJSON.parse(edit.text)).map { _ in "" } ?? parseMessage() }
@@ -1860,9 +1896,30 @@ struct DocumentEditorSheet: View {
         .padding(18)
         // Never taller than the window it hangs from (a sheet taller than its window runs off the bottom of the screen
         // and takes its buttons with it): a long value scrolls inside the editor, the buttons stay at the bottom.
-        .frame(minWidth: 480, idealWidth: 640, maxWidth: 1100,
-               minHeight: min(300, Self.room), idealHeight: min(520, Self.room), maxHeight: Self.room)
+        .frame(minWidth: 480, idealWidth: edit.pick == nil ? 640 : 480, maxWidth: 1100,
+               minHeight: min(edit.pick == nil ? 300 : 170, Self.room),
+               idealHeight: min(edit.pick == nil ? 520 : 170, Self.room), maxHeight: Self.room)
         .onExitCommand { dismiss() }
+    }
+
+    /// A boolean is one of two; a date is a date the control holds valid.
+    @ViewBuilder private func picker(_ pick: MongoCollectionModel.DocEdit.Pick) -> some View {
+        switch pick {
+        case .bool(let b):
+            Text("Boolean: choose true or false.").font(.system(size: 11)).foregroundStyle(.secondary)
+            SegmentedPicker(selection: Binding(get: { b }, set: { edit.pick = .bool($0) }),
+                            options: [(true, "true"), (false, "false")])
+                .frame(width: 180)
+        case .date(let d, let original):
+            Text(verbatim: String(format: L("Date and time in your time zone (%@)."), TimeZone.current.identifier))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            DateField(date: Binding(get: { d }, set: { edit.pick = .date($0, original: original) }))
+                .fixedSize()
+            if case .datetime(let ms) = pick.value, let iso = MongoJSON.isoString(ms: ms) {
+                Text(verbatim: "UTC  " + iso).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
     }
 
     /// The height a sheet can take: the window's content height, less a margin; the screen's when there is no window.
@@ -1874,6 +1931,34 @@ struct DocumentEditorSheet: View {
 
     private func parseMessage() -> String {
         do { _ = try MongoJSON.parse(edit.text); return "" } catch { return error.localizedDescription }
+    }
+}
+
+/// A date and its time to the second, typed part by part or stepped: it never holds a date that does not exist.
+private struct DateField: NSViewRepresentable {
+    @Binding var date: Date
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSDatePicker {
+        let p = NSDatePicker()
+        p.datePickerStyle = .textFieldAndStepper
+        p.datePickerElements = [.yearMonthDay, .hourMinuteSecond]
+        p.dateValue = date
+        p.target = context.coordinator
+        p.action = #selector(Coordinator.changed(_:))
+        return p
+    }
+
+    func updateNSView(_ p: NSDatePicker, context: Context) {
+        context.coordinator.parent = self
+        if p.dateValue != date { p.dateValue = date }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: DateField
+        init(_ parent: DateField) { self.parent = parent }
+        @objc func changed(_ sender: NSDatePicker) { parent.date = sender.dateValue }
     }
 }
 

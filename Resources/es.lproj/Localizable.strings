@@ -2212,3 +2212,7 @@
 "Liquid Glass" = "Liquid Glass";
 "Glass panels" = "Paneles de cristal";
 "The tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once." = "La barra de pestañas, la cabecera de cada pestaña, la barra de filtros y las barras inferiores son paneles de cristal flotantes en lugar de bandas planas. Se aplica al momento.";
+"Boolean: choose true or false." = "Booleano: elige true o false.";
+"Date and time in your time zone (%@)." = "Fecha y hora en tu zona horaria (%@).";
+"Edit as Text" = "Editar como texto";
+"Write the value in shell syntax, to set another type or null" = "Escribe el valor en sintaxis de shell, para poner otro tipo o null";

@@ -377,23 +377,28 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     private func lines(_ r: Item) -> [Line] {
         var out = [Line(root: r, left: Slot(item: r), right: nil, two: false)]
         let kids = r.kids()
-        // A closed card nobody has opened anything in: when its objects, opened out, take no more rows than its
-        // plain fields beside them, they show opened out (there is the room, and nothing more to look for).
+        // A closed card nobody has opened anything in: its objects show opened out, level by level, as far as
+        // they take no more rows than its plain fields beside them (there is the room for it).
         if wide, expanded[r.node.id] == nil, !isOpen(r) {
             let plain = kids.reduce(0) { $0 + (isBranch($1) ? 0 : 1) }
-            var rows = 0
-            func count(_ items: [Item]) {
-                for i in items where rows <= plain {
-                    rows += 1
-                    if isBranch(i) { count(i.kids()) }
+            func size(_ i: Item) -> Int {
+                switch raw ? i.node.value : i.shape {
+                case .document(let d): return d.count
+                case .array(let a): return a.count
+                default: return 0
                 }
             }
-            count(kids.filter { isBranch($0) })
-            if rows > 0, rows <= plain {
-                var all = Set<String>()
-                branches(under: r, into: &all)
-                expanded[r.node.id] = all
+            var level = kids.filter { isBranch($0) }
+            var rows = level.count
+            var out = Set<String>()
+            while !level.isEmpty {
+                let more = level.reduce(0) { $0 + size($1) }
+                guard rows + more <= plain else { break }
+                rows += more
+                for i in level { out.insert(i.node.id) }
+                level = level.flatMap { $0.kids().filter { isBranch($0) } }
             }
+            if !out.isEmpty { expanded[r.node.id] = out }
         }
         let open = expanded[r.node.id] ?? []
         func flatten(_ items: [Item], into out: inout [Item]) {
