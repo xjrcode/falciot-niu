@@ -331,7 +331,9 @@ struct JobDetailView: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                Divider()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassBand()
+                Divider().bandDivider()
                 SegmentedPicker(selection: $section, options: [("Data", L("Data")), ("Options", L("Options"))]
                                 + (j.failedReason != nil || !j.stacktrace.isEmpty ? [("Error", L("Error"))] : [])
                                 + (j.returnValue != nil ? [("Result", L("Result"))] : [])

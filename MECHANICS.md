@@ -196,8 +196,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   under the tab strip is not drawn (`bandDivider()`). The state bars of the queue board and of a queue, plain
   content otherwise, are glass panels too (`glassBand()`), without the hairlines around them; each card of the queue board is an
   glass panel (radius 14, no outline except under the pointer; each card's own, since a glass container around the
-  grid draws the glass over the text) and its bar a thicker lit tube (8 pt, a
-  highlight along the top) instead of the flat 5 pt one. Screenshot runs take
+  grid draws the glass over the text) and its bar a lit tube (a highlight along the top) instead of the flat one, both 8 pt; a
+  job's detail header is a glass panel too. Screenshot runs take
   `--glass` to switch it on. Sheets, popovers and Settings are unchanged. Not checked by a
   test: the app's own pictures do not draw glass.
   The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the
@@ -2078,11 +2078,12 @@ structure, the sidebar and the completion catalog.
   children or Prioritized), each with the queue view's state colour and, when not zero, the jobs in it across the
   queues; one lists the queues with jobs in that state. Not offered: stalled jobs (a worker's bookkeeping set, not a
   state a job is listed in) and repeatable jobs (schedules, not jobs).
-  Colours: green and red (completed, failed) are a vivid pair chosen by eye, `#65C728` / `#65C728` and `#DF1515` /
-  `#FF4D4D`; orange and blue (active, waiting) are the shades the system gives with Increase Contrast (`#C93400` /
+  Colours: green and red (completed, failed) are a vivid pair chosen by eye, the same in light and dark, `#65C728`
+  and `#FF4D4D`; orange and blue (active, waiting) are the shades the system gives with Increase Contrast (`#C93400` /
   `#FFB340`, `#0040DD` / `#409CFF`), on a card `#F7F7F8` / `#262628` with a track `#E3E3E6` / `#3E3E42`. Each part is
-  at least 3:1 on the card and the track and the red text at least 4.5:1 on the card, except the green on a light
-  card, knowingly 2.0:1 (1.7:1 on the track): the bar repeats the card's own text (the self-test computes all of it).
+  at least 3:1 on the card and the track and the red text at least 4.5:1 on the card, except, knowingly, on a light
+  card: the green is 2.0:1 (1.7:1 on the track) and the red 3.05:1 (2.55:1 on the track; its "FAILED n" text too).
+  The bar repeats the card's own text (the self-test computes all of it). The bar is 8 pt with or without glass.
   Counts: `BullService.counts` (one LLEN or ZCARD per state, pipelined), one read per queue on the database's session
   queue, never on the main thread: when the board appears, with Reload (⌘R) and its Refresh button, and every 3 s
   while its Auto refresh is on (as a queue's tab: on by default, a tick skipped while a read is still running;
