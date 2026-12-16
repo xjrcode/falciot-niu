@@ -172,9 +172,9 @@ struct BullQueueView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            stateBar
-            Divider()
+            Divider().bandDivider()
+            stateBar.glassBand()
+            Divider().bandDivider()
             if let e = model.error { ErrorBanner(text: e) { model.error = nil } }
             if let n = model.notice { NoticeBanner(text: n) { model.notice = nil } }
             SidePaneSplit(edge: .trailing, width: 400, minWidth: 280, maxWidth: 800) {

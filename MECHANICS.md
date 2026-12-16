@@ -193,7 +193,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   a floating glass panel (`glassEffect`, radius 12, 6 × 3 pt inside the band's frame, behind the band, so nothing
   moves) instead of the flat surface; push buttons and filter pop-ups on it are translucent keys (`GlassKey`, the
   text's colour at 9 % at rest, 14 % under the pointer, 20 % pressed, 4 % disabled; `\.onGlass`), and the hairline
-  under the tab strip is not drawn (`bandDivider()`). Sheets, popovers and Settings are unchanged. Not checked by a
+  under the tab strip is not drawn (`bandDivider()`). The state bars of the queue board and of a queue, plain
+  content otherwise, are glass panels too (`glassBand()`), without the hairlines around them. Screenshot runs take
+  `--glass` to switch it on. Sheets, popovers and Settings are unchanged. Not checked by a
   test: the app's own pictures do not draw glass.
   The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the
   bands around a tab's content stand on one grey a step apart from the content, which keeps the window's own white

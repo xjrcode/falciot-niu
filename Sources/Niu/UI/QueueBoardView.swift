@@ -210,9 +210,9 @@ struct QueueBoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            filters
-            Divider()
+            Divider().bandDivider()
+            filters.glassBand()
+            Divider().bandDivider()
             grid
         }
         .onAppear { model.refresh(); model.resumeAutoRefresh() }
