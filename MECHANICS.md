@@ -248,6 +248,19 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   click edits. Compact applies to the Tree and the Cards.
   `--cards-demo <png> [compact] [dark] [pins] [raw] [hover] [closed] [narrow] [marks] [scrolled]` draws it off
   screen with invented documents.
+- Cards, drawn rows (`DocumentCardsController.wantsLive`, `DocCardRowView.parts`): the table has no cells of its
+  own. A row is drawn by its row view (the card's piece, each item's text, chevron, staged-change fill and
+  selection, placed by `CardCell.geometry`), and has a cell (`LineCell`, put over the row view by `setLive`) only
+  while something in it can be used: the pointer is over it (text selection, chevron, tooltip, the date's card), it
+  is the header of an open card or of the card under the pointer (the buttons), or some of its text is selected.
+  While the view scrolls no row has the pointer's cell; the one it stops on gets it. A click on the chevron of a
+  drawn row is taken by the table (`chevronItem`). A drawn row must look as with its cell: the text goes through a
+  label of the cell's size, drawn twice (a label on screen shows its translucent colours that much darker), and the
+  row view is opaque. Cells are placed by frames, no constraints. `--cards-demo - bench [docs N]` times the view
+  (showing a page, a staged change, scrolling, opening and closing cards, the selection, the pointer, resizing);
+  with 50 documents, debug build: a page 97 ms before and 30 after, a scroll step of three rows 8.9 ms and 2.9,
+  open all 133 ms and 41. At another width only the open cards are measured again, and an open card in two columns
+  gets its rows again only if its texts now take other rows.
 - Texts that are documents (Cards): a string that reads whole as JSON (it starts with `{` or `[`) or as YAML
   (several lines, every line at the margin a `key:` or `- item`, or a `---` first line) shows as what it holds,
   with JSON or YAML before its kind, and opens like an object (`EmbeddedText`, `Item.parsed/shape`; an own strict

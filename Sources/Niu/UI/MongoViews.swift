@@ -1744,7 +1744,7 @@ private struct QueryFields: View {
             HStack(alignment: .top, spacing: 6) {
                 label("find", bold: true).frame(width: 74, alignment: .trailing)
                 QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, fields: { model.completionFields() }, run: submit)
-                Button { building.toggle() } label: { Image(systemName: "wand.and.stars") }
+                Button { building.toggle() } label: { Image(systemName: "wand.and.stars").foregroundStyle(.primary) }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
                     .popover(isPresented: $building, arrowEdge: .bottom) {

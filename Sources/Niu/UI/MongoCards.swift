@@ -191,6 +191,11 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     }()
     /// The document the pointer is over (its buttons show).
     private(set) var hoveredDoc: Int?
+    /// The row the pointer is over: it has its cell (`wantsLive`).
+    private var hoveredRow: Int?
+    /// Rows that kept their cell after the pointer left, for the text selected in them.
+    private var stuck: Set<Int> = []
+    private var rehoverPending = false
     /// An open document's buttons, kept at the top of the view while its header is scrolled away.
     private(set) var bar: ButtonPill?
 
@@ -243,7 +248,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         scroll.contentView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(fitColumn), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(updateBar), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         bar = ButtonPill(controller: self)
     }
 
@@ -269,23 +274,58 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         if abs(col.width - w) > 0.5 { col.width = w }
         cardsWidth = w
         placeBar()
+        // The rows drawn for the old width: where their texts are depends on it.
+        table.enumerateAvailableRowViews { v, row in
+            guard let v = v as? DocCardRowView, v.cell == nil, self.rows.indices.contains(row) else { return }
+            v.parts = self.parts(row)
+        }
         if (w >= minTwo) != wide || (!openDocs.isEmpty && !twoRoots.isEmpty) {
-            // The cards go to two columns, or back to one, or a wrapped text in two columns takes other rows: the
-            // rows again (not from inside a layout).
-            guard !rebuildPending else { return }
-            rebuildPending = true
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.rebuildPending = false
-                    self?.rebuild()
+            // The cards go to two columns, or back to one (every row again), or a wrapped text of an open card in
+            // two columns may take other rows (that card's rows again, if so). Not from inside a layout.
+            if !rebuildPending {
+                rebuildPending = true
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.rebuildPending = false
+                        if (self.cardsWidth >= self.minTwo) != self.wide { self.rebuild() } else { self.relayoutOpen() }
+                    }
                 }
             }
-        } else if !openDocs.isEmpty, table.numberOfRows > 0 {
-            // Wrapped texts take other heights at another width.
-            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
         }
+        if (w >= minTwo) == wide { noteOpenHeights() }
     }
     private var rebuildPending = false
+
+    /// The rows of a document, as a range of the table's.
+    private func range(_ d: Int) -> Range<Int>? {
+        guard headerRows.indices.contains(d) else { return nil }
+        return headerRows[d]..<(d + 1 < headerRows.count ? headerRows[d + 1] : rows.count)
+    }
+
+    /// Another width: the wrapped texts of the open cards in one column take other heights (only their rows are
+    /// measured again: every row of every document was, which a resize with many documents felt).
+    private func noteOpenHeights() {
+        guard !openDocs.isEmpty, table.numberOfRows == rows.count else { return }
+        var set = IndexSet()
+        for r in roots where isOpen(r) && !twoRoots.contains(r.node.id) {
+            if let range = range(r.node.docIndex) { set.insert(integersIn: range) }
+        }
+        if !set.isEmpty { table.noteHeightOfRows(withIndexesChanged: set) }
+    }
+
+    /// Another width: an open card in two columns gets its rows again only if its texts now take other rows.
+    private func relayoutOpen() {
+        for r in roots where isOpen(r) && twoRoots.contains(r.node.id) {
+            guard let range = range(r.node.docIndex) else { continue }
+            let new = lines(r), old = rows[range]
+            let same = new.count == old.count && zip(new, old).allSatisfy { a, b in
+                a.left?.item === b.left?.item && a.left?.part == b.left?.part && a.left?.span == b.left?.span
+                    && a.right?.item === b.right?.item && a.right?.part == b.right?.part && a.right?.span == b.right?.span
+            }
+            if !same { rebuild(r) }
+        }
+    }
 
     /// A scalar as a row writes it: a string in quotes, a 64-bit integer as its digits, anything else as the shell does.
     static func text(_ v: BSON, max: Int = 300) -> String {
@@ -351,8 +391,11 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
             headerRows.append(rows.count)
             rows.append(contentsOf: lines(r))
         }
+        hoveredRow = nil
+        stuck = []
         table.reloadData()
         updateBar()
+        rehover()
     }
 
     /// The rows of one document again (it opened or closed, or something inside it): the others stay as they are.
@@ -367,8 +410,11 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         table.beginUpdates()
         table.removeRows(at: IndexSet(integersIn: start..<end), withAnimation: [])
         table.insertRows(at: IndexSet(integersIn: start..<(start + new.count)), withAnimation: [])
+        hoveredRow = nil
+        stuck = []
         table.endUpdates()
         updateBar()
+        rehover()
     }
 
     /// The rows of a document: its header, then its fields. Two columns when there is room: its plain fields at the
@@ -470,6 +516,9 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         fontRevision = revision
         compact = TablePrefs.value.mongoTreeCompact
         raw = TablePrefs.value.mongoCardsRaw
+        regularFont = CodeFont.ns(.code, compact ? -1.5 : 0, weight: .regular)
+        mediumFont = CodeFont.ns(.code, compact ? -1.5 : 0, weight: .medium)
+        sideFont = .systemFont(ofSize: compact ? 9.5 : 11)
         lineHeight = ceil(GridMetrics.lineHeight(font()))
         rowPadding = compact ? 6 : 11
         table.rowHeight = lineHeight + rowPadding
@@ -536,7 +585,17 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     /// The rows' font: the Code font, a point and a half smaller when compact.
-    private func font(_ weight: NSFont.Weight = .regular) -> NSFont { CodeFont.ns(.code, compact ? -1.5 : 0, weight: weight) }
+    private func font(_ weight: NSFont.Weight = .regular) -> NSFont {
+        switch weight {
+        case .regular: return regularFont
+        case .medium: return mediumFont
+        default: return CodeFont.ns(.code, compact ? -1.5 : 0, weight: weight)
+        }
+    }
+    /// Made once for the fonts chosen (`applyFont`): every row asks for them.
+    private var regularFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private var mediumFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+    private var sideFont = NSFont.systemFont(ofSize: 11)
 
     /// Where the values of the children of `parent` start: past its longest key (up to a limit, so one long key does
     /// not push every value away). A document in two columns has one for each.
@@ -695,16 +754,151 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         rebuild(item.root)
     }
 
-    /// The pointer is over `row` (-1: over none): its document's buttons show.
+    // MARK: rows drawn and rows with a cell
+
+    /// Whether a row has its cell (a `LineCell`, with its labels and buttons) or is drawn by its row view
+    /// (`DocCardRowView.parts`). A row with views cost about five times a drawn one to bring in (its views, their
+    /// layers, their layout: measured by `--cards-demo - bench`), and nearly every row is only looked at. A row has
+    /// its cell while something in it can be used: the pointer is over it (its text can be selected, its chevron
+    /// clicked, its tooltip and its date's card show), it is the header of an open card or of the card the pointer
+    /// is over (the buttons), or some of its text is selected.
+    private func wantsLive(_ row: Int) -> Bool {
+        guard rows.indices.contains(row) else { return false }
+        if row == hoveredRow { return true }
+        let l = rows[row]
+        if l.header, isOpen(l.root) || hoveredDoc == l.root.node.docIndex { return true }
+        return holdsFocus(row)
+    }
+
+    /// The row's cell has the keyboard (a text selected in it).
+    private func holdsFocus(_ row: Int) -> Bool {
+        guard let cell = cell(row), let first = table.window?.firstResponder as? NSView else { return false }
+        return first.isDescendant(of: cell)
+    }
+
+    /// The cell of a row that has one (`wantsLive`).
+    func cell(_ row: Int) -> LineCell? { (table.rowView(atRow: row, makeIfNecessary: false) as? DocCardRowView)?.cell }
+
+    /// Cells taken from rows that no longer need one, to use again.
+    private var spare: [LineCell] = []
+
+    /// Gives a row view its cell, over all of it (the table knows nothing of these cells: it asks for none), or
+    /// takes it away and has the row view draw the row.
+    private func setLive(_ v: DocCardRowView, row: Int, _ want: Bool) {
+        guard rows.indices.contains(row) else { return }
+        guard want else {
+            if let cell = v.cell {
+                cell.removeFromSuperview()
+                v.cell = nil
+                if spare.count < 40 { spare.append(cell) }
+            }
+            v.parts = parts(row)
+            return
+        }
+        let cell = v.cell ?? spare.popLast() ?? {
+            let c = LineCell()
+            c.build(controller: self)
+            return c
+        }()
+        if cell.superview !== v {
+            cell.frame = v.bounds
+            cell.autoresizingMask = [.width, .height]
+            v.addSubview(cell)
+            v.cell = cell
+        }
+        let line = rows[row]
+        cell.header = line.header
+        fill(cell.a, line.left?.item)
+        if let right = line.right?.item { fill(cell.right(), right) } else if let b = cell.b { fill(b, nil) }
+        cell.slots = (line.left, line.right)
+        cell.place()
+        v.parts = []
+    }
+
+    /// Gives these rows their cell, or takes it away, as `wantsLive` says now.
+    private func refreshLive(_ list: [Int]) {
+        for r in Set(list) where rows.indices.contains(r) {
+            guard let v = table.rowView(atRow: r, makeIfNecessary: false) as? DocCardRowView else { continue }
+            let want = wantsLive(r)
+            if want != (v.cell != nil) { setLive(v, row: r, want) }
+        }
+    }
+
+    /// What a row view draws of a row: each of its items as its cell would show it.
+    private func parts(_ row: Int) -> [DocCardRowView.Part] {
+        let line = rows[row]
+        var out: [DocCardRowView.Part] = []
+        for slot in [line.left, line.right] {
+            guard let slot else { continue }
+            let item = slot.item, n = item.node, isRoot = n.steps.isEmpty
+            let open = isRoot ? isOpen(item) : isExpanded(item)
+            let c = content(item, open: open)
+            let f = cellFrame(item)
+            let branch = isRoot ? canOpen(item) || open : isBranch(item)
+            out.append(DocCardRowView.Part(id: n.id, x: f.x, width: f.width, header: line.header, part: slot.part, span: slot.span, text: c.text,
+                                           mark: c.mark, inset: rowPadding / 2, chevron: branch ? (open, isRoot) : nil, side: isRoot ? c.side : "",
+                                           sideFont: sideFont, line: lineHeight, one: lineHeight + rowPadding))
+        }
+        return out
+    }
+
+    /// The pointer is over `row` (-1: over none): the row has its cell, and its document's buttons show.
     func hover(row: Int) {
-        let doc = rows.indices.contains(row) ? rows[row].root.node.docIndex : nil
-        guard doc != hoveredDoc else { return }
-        let old = hoveredDoc
+        let r: Int? = rows.indices.contains(row) ? row : nil
+        let doc = r.map { rows[$0].root.node.docIndex }
+        guard r != hoveredRow || doc != hoveredDoc else { return }
+        let oldRow = hoveredRow, old = hoveredDoc
+        hoveredRow = r
         hoveredDoc = doc
+        var list = [oldRow, r].compactMap { $0 } + Array(stuck)
+        for d in [old, doc] { if let d, headerRows.indices.contains(d) { list.append(headerRows[d]) } }
+        refreshLive(list)
+        stuck = Set(list.filter { $0 != hoveredRow && holdsFocus($0) })
+        guard old != doc else { return }
         for d in [old, doc] {
             guard let d, headerRows.indices.contains(d) else { continue }
-            if let cell = table.view(atColumn: 0, row: headerRows[d], makeIfNecessary: false) as? LineCell { cell.a.setHover(d == doc) }
+            cell(headerRows[d])?.a.setHover(d == doc)
         }
+    }
+
+    /// Off for the demo's pictures and timings, which must not depend on where the pointer happens to be.
+    static var followsPointer = true
+
+    /// The row under the pointer now (the rows were made again, or scrolled under it).
+    private func rehover() {
+        guard Self.followsPointer, let w = table.window else { return }
+        let p = table.convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        guard table.visibleRect.contains(p) else { return }
+        let r = table.row(at: p)
+        // The pointer's document stays the hovered one (its buttons) until the pointer says otherwise.
+        if rows.indices.contains(r), rows[r].root.node.docIndex == hoveredDoc { hover(row: r) }
+    }
+
+    /// Scrolled: the floating buttons, and the row under the pointer is another one. While it scrolls no row has
+    /// the pointer's cell (rows going by are only drawn); the one it stops on gets it.
+    @objc func scrolled() {
+        updateBar()
+        if let r = hoveredRow {
+            hoveredRow = nil
+            refreshLive([r])
+        }
+        guard !rehoverPending else { return }
+        rehoverPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.rehoverPending = false
+                self?.rehover()
+            }
+        }
+    }
+
+    /// The chevron of the item at a point of the table, when the row there is drawn (no button to take the click).
+    func chevronItem(at p: NSPoint) -> Item? {
+        guard let item = item(at: p), cell(table.row(at: p)) == nil else { return nil }
+        let isRoot = item.parent == nil
+        guard isRoot ? canOpen(item) || isOpen(item) : isBranch(item) else { return nil }
+        let x = cellFrame(item).x
+        return p.x >= x && p.x < x + Self.slot ? item : nil
     }
 
     /// The buttons of the open document at the top of the view stay in sight: once its header's own would scroll
@@ -738,7 +932,11 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         guard item?.node.id != selectedID || item !== selectedItem else { return }
         selectedItem = item
         selectedID = item?.node.id
-        table.enumerateAvailableRowViews { v, _ in (v.view(atColumn: 0) as? LineCell)?.showSelection(self.selectedID) }
+        table.enumerateAvailableRowViews { v, _ in
+            guard let v = v as? DocCardRowView else { return }
+            v.selectedID = self.selectedID
+            v.cell?.showSelection(self.selectedID)
+        }
     }
 
     /// The row an item is in.
@@ -822,7 +1020,12 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { DocCardRowView() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        if let v = tableView.makeView(withIdentifier: DocCardRowView.reuseID, owner: self) as? DocCardRowView { return v }
+        let v = DocCardRowView()
+        v.identifier = DocCardRowView.reuseID
+        return v
+    }
 
     /// A document's header is taller by the gap that separates its card from the one above; a line is as tall as
     /// the taller of its two sides.
@@ -844,26 +1047,21 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         v.gap = cardGap
         v.deleted = marks.deleted.contains(rows[row].root.node.docIndex)
         v.radius = compact ? 8 : 11
+        v.selectedID = selectedID
+        setLive(v, row: row, wantsLive(row))
         v.needsDisplay = true
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let col = tableColumn, rows.indices.contains(row) else { return nil }
-        let id = col.identifier
-        let cell = (tableView.makeView(withIdentifier: id, owner: self) as? LineCell) ?? {
-            let c = LineCell()
-            c.identifier = id
-            c.build(controller: self)
-            return c
-        }()
-        let line = rows[row]
-        cell.header = line.header
-        fill(cell.a, line.left?.item)
-        if let right = line.right?.item { fill(cell.right(), right) } else if let b = cell.b { fill(b, nil) }
-        cell.slots = (line.left, line.right)
-        cell.place()
-        return cell
+    /// A row view going back to be used again leaves its cell.
+    func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
+        guard let v = rowView as? DocCardRowView, let cell = v.cell else { return }
+        cell.removeFromSuperview()
+        v.cell = nil
+        if spare.count < 40 { spare.append(cell) }
     }
+
+    /// The table has no cells of its own: a row is drawn by its row view, or has a cell put over it (`setLive`).
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? { nil }
 
     private func fill(_ cell: CardCell, _ item: Item?) {
         cell.item = item
@@ -882,7 +1080,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         cell.label.attributedStringValue = c.text
         cell.sideTip = c.sideTip
         cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot ? canOpen(item) || open : isBranch(item), side: c.side,
-                  hover: isRoot && hoveredDoc == n.docIndex, sideFont: .systemFont(ofSize: compact ? 9.5 : 11),
+                  hover: isRoot && hoveredDoc == n.docIndex, sideFont: sideFont,
                   inset: rowPadding / 2, mark: c.mark, selected: n.id == selectedID)
     }
 
@@ -893,7 +1091,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         let deleted = marks.deleted.contains(n.docIndex)
         var background: NSColor? = nil
         var tip: String? = nil, sideTip: String? = nil
-        let regular = font(), medium = font(.medium)
+        let regular = regularFont, medium = mediumFont
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let s = NSMutableAttributedString()
@@ -1134,7 +1332,12 @@ final class DocumentCardsTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard let c = controller else { return }
-        c.select(c.item(at: convert(event.locationInWindow, from: nil)))
+        let p = convert(event.locationInWindow, from: nil)
+        if let item = c.chevronItem(at: p) {
+            if item.parent == nil { c.setOpen(item, !c.isOpen(item)) } else { c.toggle(item) }
+            return
+        }
+        c.select(c.item(at: p))
         if event.clickCount == 2 { c.primaryAction() }
     }
 
@@ -1225,7 +1428,15 @@ final class ButtonPill {
         glass.contentView = inside
     }
 
-    private var fit: NSSize { let f = buttons.stack.fittingSize; return NSSize(width: ceil(f.width), height: ceil(f.height)) }
+    /// The buttons' size: asked at every scroll step and every layout, worked out when what they say changes.
+    private var fitted: (state: String, size: NSSize)?
+    private var fit: NSSize {
+        if let fitted, fitted.state == buttons.state { return fitted.size }
+        let f = buttons.stack.fittingSize
+        let size = NSSize(width: ceil(f.width), height: ceil(f.height))
+        fitted = (buttons.state, size)
+        return size
+    }
     var size: NSSize { let f = fit; return NSSize(width: f.width + 28, height: f.height + 6) }
 
     func place(_ origin: NSPoint) {
@@ -1273,11 +1484,16 @@ final class CardButtons {
 
     /// `canOpen`: there is something to open (or it is open): without it the first button is left out.
     func set(doc: Int, open: Bool, canOpen: Bool = true) {
-        for b in all { b.tag = doc }
+        if all[0].tag != doc { for b in all { b.tag = doc } }
+        let new = "\(open)|\(canOpen)"
+        guard new != state else { return }
+        state = new
         if fold.isHidden == canOpen { fold.isHidden = !canOpen }
         fold.title = open ? L("Close") : L("Open")
         fold.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
     }
+    /// What the buttons say now (their size depends on it).
+    private(set) var state = ""
 }
 
 /// A row of the table: the cell of what is at its left (or all across) and the one of what is at its right, each
@@ -1349,7 +1565,10 @@ final class CardCell: NSView {
     /// Made when first needed: most cells are plain fields, with neither.
     private var pill: ButtonPill?
     private var chevron: NSButton?
-    private var top: NSLayoutConstraint?
+    private var chevronSize = NSSize.zero
+    /// The room above the text, and the size of what the right end says (a header).
+    private var inset: CGFloat = 4
+    private var sideSize = NSSize.zero
     private var doc: Int?, isOpen = false, canOpen = true
     var sideTip: String? { didSet { type.toolTip = sideTip } }
     /// The date this line is, when it is one.
@@ -1380,59 +1599,112 @@ final class CardCell: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
+        if changed { layoutParts() }
+    }
+
+    override var isFlipped: Bool { true }
+
+    /// Everything inside is placed by frames: with constraints, laying out the rows that scroll in took half of a
+    /// scroll step's time (measured by `--cards-demo - bench`).
+    private func layoutParts() {
+        let says = !type.isHidden
+        let g = Self.geometry(size: bounds.size, inset: inset, side: says ? (sideSize, type.firstBaselineOffsetFromTop) : nil,
+                              labelBaseline: says ? label.firstBaselineOffsetFromTop : 0, line: controller?.lineHeight ?? chevronSize.height,
+                              chevronHeight: chevronSize.height)
+        if says, type.frame != g.side { type.frame = g.side }
+        if label.frame != g.label { label.frame = g.label }
+        if let chevron, !chevron.isHidden, chevron.frame != g.chevron { chevron.frame = g.chevron }
         placePill()
+    }
+
+    /// Where a cell's parts are, from its top left: also where a row view draws them when the row has no cell
+    /// (`DocCardRowView.parts`). The text takes the cell from the chevron's room to the right margin (the width its
+    /// height was measured for, `DocumentCardsController.textWidth`), under the inset; a header's right end says
+    /// when the document was made, on the text's first baseline; the chevron is beside the first line.
+    static func geometry(size: NSSize, inset: CGFloat, side: (size: NSSize, baseline: CGFloat)?, labelBaseline: CGFloat, line: CGFloat,
+                         chevronHeight: CGFloat) -> (label: NSRect, side: NSRect, chevron: NSRect) {
+        // A label's frame is two points wider at each side than its text.
+        let x = DocumentCardsController.slot
+        var right = size.width - (textMargins - 2) + 2
+        var sideRect = NSRect.zero
+        if let side {
+            let tx = size.width - side.size.width
+            sideRect = NSRect(x: tx, y: inset + labelBaseline - side.baseline, width: side.size.width, height: side.size.height)
+            right = min(right, tx - 6)
+        }
+        let label = NSRect(x: x, y: inset, width: max(0, right - x), height: max(0, size.height - inset))
+        let chevron = NSRect(x: 0, y: inset + floor((line - chevronHeight) / 2), width: DocumentCardsController.slot, height: chevronHeight)
+        return (label, sideRect, chevron)
+    }
+
+    static func configure(_ label: NSTextField) {
+        label.isSelectable = true
+        label.allowsEditingTextAttributes = true
+        label.cell?.wraps = true
+        label.cell?.isScrollable = false
+        label.cell?.truncatesLastVisibleLine = true
+        label.maximumNumberOfLines = 0
+    }
+
+    /// The fields a row view draws its texts with: made like a cell's own, so a row looks the same drawn or with
+    /// its cell.
+    static let drawLabel: NSTextField = {
+        let l = CardLabel(labelWithString: "")
+        configure(l)
+        return l
+    }()
+    static let drawSide: NSTextField = {
+        let t = NSTextField(labelWithString: "")
+        t.alignment = .right
+        t.textColor = .tertiaryLabelColor
+        return t
+    }()
+    /// The chevron's height, as its button's.
+    static let chevronHeight: CGFloat = {
+        let b = CardButtons.button("chevron.right", "", "", target: nil, #selector(NSResponder.doCommand(by:)))
+        b.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
+        return ceil(b.cell?.cellSize.height ?? 14)
+    }()
+    private static var chevronImages: [String: NSImage] = [:]
+    /// The chevron as a row view draws it: `strong` on a header.
+    static func chevronImage(open: Bool, strong: Bool) -> NSImage? {
+        let key = "\(open)\(strong)"
+        if let i = chevronImages[key] { return i }
+        let config = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+            .applying(.init(paletteColors: [strong ? .labelColor : .secondaryLabelColor]))
+        guard let i = (open ? chevronDown : chevronRight)?.withSymbolConfiguration(config) else { return nil }
+        chevronImages[key] = i
+        return i
     }
 
     func build(controller: DocumentCardsController) {
         self.controller = controller
         wantsLayer = true
         label.controller = controller
-        label.isSelectable = true
+        Self.configure(label)
         dateHover = DateHover(view: label) { [weak self] in self?.date }
-        label.allowsEditingTextAttributes = true
-        label.cell?.wraps = true
-        label.cell?.isScrollable = false
-        label.cell?.truncatesLastVisibleLine = true
-        label.maximumNumberOfLines = 0
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(label)
         type.alignment = .right
         type.textColor = .tertiaryLabelColor
-        type.translatesAutoresizingMaskIntoConstraints = false
-        type.setContentHuggingPriority(.required, for: .horizontal)
-        type.setContentCompressionResistancePriority(.required, for: .horizontal)
+        type.isHidden = true
         addSubview(type)
-        let top = label.topAnchor.constraint(equalTo: topAnchor, constant: 4)
-        self.top = top
-        NSLayoutConstraint.activate([
-            top,
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DocumentCardsController.slot + 2),
-            // The row's height is the text's (`DocumentCardsController.height`): the label takes it all.
-            label.bottomAnchor.constraint(equalTo: bottomAnchor),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.textMargins - 2)).withPriority(.defaultHigh),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: type.leadingAnchor, constant: -10),
-            type.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            type.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
-        ])
     }
 
     private func makeChevron() -> NSButton {
         let v = CardButtons.button("chevron.right", "", "", target: self, #selector(chevronClicked))
         v.toolTip = nil
         v.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
-        v.translatesAutoresizingMaskIntoConstraints = false
+        v.image = Self.chevronRight
+        chevronSize = NSSize(width: DocumentCardsController.slot, height: Self.chevronHeight)
         addSubview(v)
-        NSLayoutConstraint.activate([
-            v.leadingAnchor.constraint(equalTo: leadingAnchor),
-            v.widthAnchor.constraint(equalToConstant: DocumentCardsController.slot),
-            v.centerYAnchor.constraint(equalTo: type.centerYAnchor),
-        ])
         chevron = v
         return v
     }
+
+    static let chevronRight = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+    static let chevronDown = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
 
     @objc private func chevronClicked() {
         guard let item, let controller else { return }
@@ -1442,23 +1714,31 @@ final class CardCell: NSView {
     /// `doc`: the document's index on a header, nil on a field. `open`: the card is open, or the object or array.
     /// `branch`: it can be opened. `side`: what the right end says.
     func show(doc: Int?, open: Bool, branch: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?, selected: Bool) {
-        top?.constant = inset
+        self.inset = inset
         self.doc = doc
         isOpen = doc != nil && open
         canOpen = branch
         // A field has nothing at its ends: its text is as wide as its height was measured for.
-        type.stringValue = doc != nil && !text.isEmpty ? text : " "
-        type.font = sideFont
+        let says = doc != nil && !text.isEmpty
+        if type.isHidden == says { type.isHidden = !says }
+        if says, type.stringValue != text || type.font != sideFont {
+            type.stringValue = text
+            type.font = sideFont
+            let size = type.cell?.cellSize ?? .zero
+            sideSize = NSSize(width: ceil(size.width), height: ceil(size.height))
+        }
         if branch {
             let v = chevron ?? makeChevron()
-            v.isHidden = false
-            v.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+            if v.isHidden { v.isHidden = false }
+            let image = open ? Self.chevronDown : Self.chevronRight
+            if v.image !== image { v.image = image }
             v.contentTintColor = doc != nil ? .labelColor : .secondaryLabelColor
-        } else {
-            chevron?.isHidden = true
+        } else if let chevron, !chevron.isHidden {
+            chevron.isHidden = true
         }
+        layoutParts()
         setHover(hover)
-        self.mark = mark
+        if self.mark != mark { self.mark = mark }
         self.selected = selected
     }
 
@@ -1477,14 +1757,105 @@ final class CardCell: NSView {
     }
 }
 
-private extension NSLayoutConstraint {
-    func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint { priority = p; return self }
-}
-
 /// A row of the table as a piece of its document's card: the card is one rounded panel behind all the rows of a
 /// document, drawn row by row (the first rounds its top, below the gap; the last rounds its bottom). A staged
 /// deletion tints it. Each row draws once and keeps it (a layer), so scrolling draws nothing again.
 final class DocCardRowView: NeutralRowView {
+    static let reuseID = NSUserInterfaceItemIdentifier("DocCardRow")
+    /// The row's cell, while it has one (`DocumentCardsController.wantsLive`).
+    var cell: LineCell?
+
+    /// An item of the row as the row draws it (a row with no cell: `DocumentCardsController.wantsLive`): what its
+    /// `CardCell` would show, where it would.
+    struct Part {
+        let id: String
+        let x: CGFloat, width: CGFloat
+        let header: Bool
+        let part: Int, span: Int
+        let text: NSAttributedString
+        let mark: NSColor?
+        let inset: CGFloat
+        let chevron: (open: Bool, strong: Bool)?
+        let side: String
+        let sideFont: NSFont
+        let line: CGFloat, one: CGFloat
+    }
+    var parts: [Part] = [] {
+        didSet {
+            needsDisplay = true
+            setAccessibilityLabel(parts.isEmpty ? nil : parts.map(\.text.string).joined(separator: ", "))
+        }
+    }
+    var selectedID: String? {
+        didSet { if selectedID != oldValue, parts.contains(where: { $0.id == selectedID || $0.id == oldValue }) { needsDisplay = true } }
+    }
+
+    private func draw(_ p: Part) {
+        var r = NSRect(x: p.x, y: 0, width: p.width, height: bounds.height)
+        if p.header {
+            r.origin.y = gap
+            r.size.height = max(0, bounds.height - gap)
+        } else if p.span > 1 {
+            r.origin.y = -CGFloat(p.part) * p.one
+            r.size.height = CGFloat(p.span) * p.one
+        }
+        let selected = p.id == selectedID
+        if p.mark != nil || selected {
+            (p.mark ?? NSColor.controlAccentColor.withAlphaComponent(0.13)).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
+            if p.mark != nil, selected {
+                NSColor.controlAccentColor.setStroke()
+                let b = NSBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), xRadius: 4.25, yRadius: 4.25)
+                b.lineWidth = 1.5
+                b.stroke()
+            }
+        }
+        // The texts are drawn as strings, where a label would put them (two points in from its frame's sides). A
+        // header's right end is measured as its label is, to sit on the same baseline.
+        var sided: (size: NSSize, baseline: CGFloat)?
+        var baseline: CGFloat = 0
+        if !p.side.isEmpty {
+            let label = CardCell.drawLabel, side = CardCell.drawSide
+            label.attributedStringValue = p.text
+            baseline = label.firstBaselineOffsetFromTop
+            side.stringValue = p.side
+            side.font = p.sideFont
+            let size = side.cell?.cellSize ?? .zero
+            sided = (NSSize(width: ceil(size.width), height: ceil(size.height)), side.firstBaselineOffsetFromTop)
+        }
+        let g = CardCell.geometry(size: r.size, inset: p.inset, side: sided, labelBaseline: baseline, line: p.line, chevronHeight: CardCell.chevronHeight)
+        // The text, by a label of the size the cell's would have: the same wrapping and cut as a cell's. Drawn
+        // twice, because that is what a label on screen amounts to: its translucent colours (the keys, the dimmed
+        // notes) come out darker than the colour drawn once, by exactly a second coat (measured on the demo's
+        // pictures: 61 against 121 for the keys), and a row must look the same drawn or with its cell.
+        let at = g.label.offsetBy(dx: r.minX, dy: r.minY)
+        let label = CardCell.drawLabel
+        if label.frame.size != at.size { label.setFrameSize(at.size) }
+        label.attributedStringValue = p.text
+        if let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState()
+            context.translateBy(x: at.minX, y: at.minY)
+            label.cell?.draw(withFrame: label.bounds, in: label)
+            label.cell?.draw(withFrame: label.bounds, in: label)
+            context.restoreGState()
+        }
+        if sided != nil {
+            let at = g.side.offsetBy(dx: r.minX, dy: r.minY)
+            NSAttributedString(string: p.side, attributes: [.font: p.sideFont, .foregroundColor: NSColor.tertiaryLabelColor])
+                .draw(with: at.insetBy(dx: 2, dy: 0), options: [.usesLineFragmentOrigin])
+        }
+        if let c = p.chevron, let image = CardCell.chevronImage(open: c.open, strong: c.strong) {
+            let box = g.chevron.offsetBy(dx: r.minX, dy: r.minY), s = image.size
+            let scale = window?.backingScaleFactor ?? 2
+            let at = NSRect(x: (box.midX - s.width / 2) * scale, y: (box.midY - s.height / 2) * scale, width: s.width * scale, height: s.height * scale)
+            // Twice, as the text: a button's dimmed chevron shows as dark as that.
+            for _ in 0..<2 {
+                image.draw(in: NSRect(x: at.minX.rounded() / scale, y: at.minY.rounded() / scale, width: s.width, height: s.height),
+                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        }
+    }
+
     var top = false
     var bottom = false
     var gap: CGFloat = 8
@@ -1498,7 +1869,9 @@ final class DocCardRowView: NeutralRowView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var isOpaque: Bool { false }
+    /// Opaque (the view's ground under the card, as the scroll view has it): text drawn on a layer with nothing
+    /// behind it comes out thinner and paler than a label's.
+    override var isOpaque: Bool { true }
 
     /// The card's piece is drawn for the row's size: at another size it is drawn again (a kept picture would be
     /// stretched, and the card would run past the view's edge).
@@ -1524,9 +1897,12 @@ final class DocCardRowView: NeutralRowView {
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
+        DocumentCardsController.ground.setFill()
+        bounds.fill()
         let fill = DocumentCardsController.cardFill
         (deleted ? ValueColors.deletedFill.blended(withFraction: 0.5, of: fill) ?? fill : fill).setFill()
         piece.fill()
+        for p in parts { draw(p) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
