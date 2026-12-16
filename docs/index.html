@@ -183,12 +183,7 @@
   .tile .art.pad { padding-bottom: 26px; align-items: stretch; }
   .tile .art.pad > * { flex: 1; min-width: 0; }
   /* Two cuts of one picture, one right under the other, framed as one. */
-  .tile figure.joined { width: 100%; margin: 0; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 14px 40px -22px rgba(20, 20, 60, .45); }
-  .tile figure.joined .cut { background: url(img/environment-variables.png) no-repeat; background-size: 100% auto; }
   /* The upper cut takes whatever height the tile has left: the picture is white under the JSON, so it only grows. */
-  .tile figure.joined .cut.top { flex: 1 1 auto; background-position: 0 0; }
-  .tile figure.joined .cut.top::before { content: ""; display: block; padding-top: 27.83%; }
-  .tile figure.joined .cut.bottom { flex: none; aspect-ratio: 1078 / 132; background-position: 0 100%; }
   /* A close-up: the picture fills what is left of the tile, cut on the sides instead of shrunk to a stamp. */
   .tile .art.crop { position: relative; align-items: stretch; min-height: 250px; }
   .tile .art.crop img.shot { position: absolute; left: 26px; top: 0; width: calc(100% - 52px); height: 100%; object-fit: cover; object-position: var(--at, 32% 0); }
