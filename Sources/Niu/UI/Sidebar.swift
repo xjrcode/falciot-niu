@@ -1296,6 +1296,7 @@ private struct SidebarFooter: View {
                 DatabasePicker(model: ws, tag: c.tag)
             }
             Spacer(minLength: 0)
+            if let ws = main.selectedWorkspace, ws.kind != .csv { NewObjectMenu(model: ws) }
             Button { main.openDataFolder() } label: { Image(systemName: "folder") }
                 .buttonStyle(.borderless)
                 .iconControl(L("Open the data folder"), help: L("Open the data folder") + "\n" + (store.folder.path as NSString).abbreviatingWithTildeInPath)
@@ -1309,6 +1310,50 @@ private struct SidebarFooter: View {
     }
 }
 
+
+/// The footer's + button: what can be created on the connection on screen, in its focused database. On a SQL
+/// connection each choice opens a query tab with the statement to fill in and run (`NewObject`); nothing is run by
+/// choosing. MongoDB: New Collection… (asks the name, creates it).
+private struct NewObjectMenu: View {
+    @Environment(MainModel.self) var main
+    let model: WorkspaceModel
+
+    var body: some View {
+        let space = model.space
+        Menu {
+            switch space.session.backend {
+            case .sql:
+                if let d = space.session.sql {
+                    let all = NewObject.available(d.dialect, mariadb: model.kind == .mariadb)
+                    ForEach(all.filter { !$0.isServerLevel }) { o in item(o, d.dialect, space) }
+                    let server = all.filter(\.isServerLevel)
+                    if !server.isEmpty {
+                        Divider()
+                        ForEach(server) { o in item(o, d.dialect, space) }
+                    }
+                    Divider()
+                }
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            case .mongo:
+                Button { main.sheet = .newCollection(model.session.config.id, space: space.id) } label: {
+                    Label(L("New Collection…"), systemImage: "tray")
+                }
+                Divider()
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            case .redis:
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            }
+        } label: { Image(systemName: "plus") }
+        .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize()
+        .iconControl(L("New"), help: L("New table, view, function and more: opens a query with the statement to fill in"))
+    }
+
+    private func item(_ o: NewObject, _ d: SQLDialect, _ space: DatabaseSpace) -> some View {
+        Button { model.openQueryTab(o.template(d, schema: space.currentSchema), in: space) } label: {
+            Label(L(o.rawValue) + "…", systemImage: o.icon)
+        }
+    }
+}
 
 /// Colour dot (the connection's tag) + the database new query tabs use (the focused one); a menu with every database
 /// (the open ones ticked: choosing one brings it forward, choosing another opens it beside them), and the schemas of

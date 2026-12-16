@@ -224,6 +224,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
   zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives
   the JSON itself. Not applied above 30 million characters shown.
+- Sidebar footer, + button (`NewObjectMenu`): what can be created in the focused database. SQL: New Table, View,
+  Index, Function, Procedure, Trigger, Sequence, Schema, Database, Role or User, as the dialect has them
+  (`NewObject.available`); each opens a query tab with the statement to fill in (`NewObject.template`, qualified
+  with the schema on screen) and runs nothing. MongoDB: New Collection… Not shown on CSV connections.
 - MongoDB find fields: find, projection and sort are always shown, each a small code editor (coloured, several
   lines, growing with its text); ⌘↩ finds, Return is a new line. The count of what a filter matches has a server
   time limit (`countLimitMS`, 4 s): a filter no index serves reads the whole collection to count, and the session

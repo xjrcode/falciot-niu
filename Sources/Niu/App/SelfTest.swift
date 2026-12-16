@@ -396,6 +396,7 @@ enum SelfTest {
         SelfTestBullDiscovery.run(check)
         SelfTestQueueBoard.run(check)
         SelfTestMongoQueryBuilder.run(check)
+        SelfTestNewObjects.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)
         SelfTestMongoStaging.run(check)

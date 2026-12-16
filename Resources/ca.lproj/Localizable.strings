@@ -699,6 +699,15 @@
 "%d items" = "%d elements";
 "%d more columns not shown" = "%d columnes més sense mostrar";
 "%d more not shown" = "%d més sense mostrar";
+"New Table" = "Taula nova";
+"New View" = "Vista nova";
+"New Index" = "Índex nou";
+"New Function" = "Funció nova";
+"New Procedure" = "Procediment nou";
+"New Schema" = "Esquema nou";
+"New Database" = "Base de dades nova";
+"New" = "Nou";
+"New table, view, function and more: opens a query with the statement to fill in" = "Taula, vista, funció i més: obre una consulta amb la sentència per omplir";
 "Cards" = "Fitxes";
 "… %d more lines" = "… %d línies més";
 "Open or Close All of This Document" = "Obre o tanca tot aquest document";

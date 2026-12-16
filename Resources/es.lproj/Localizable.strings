@@ -699,6 +699,15 @@
 "%d items" = "%d elementos";
 "%d more columns not shown" = "%d columnas más sin mostrar";
 "%d more not shown" = "%d más sin mostrar";
+"New Table" = "Tabla nueva";
+"New View" = "Vista nueva";
+"New Index" = "Índice nuevo";
+"New Function" = "Función nueva";
+"New Procedure" = "Procedimiento nuevo";
+"New Schema" = "Esquema nuevo";
+"New Database" = "Base de datos nueva";
+"New" = "Nuevo";
+"New table, view, function and more: opens a query with the statement to fill in" = "Tabla, vista, función y más: abre una consulta con la sentencia para rellenar";
 "Cards" = "Fichas";
 "… %d more lines" = "… %d líneas más";
 "Open or Close All of This Document" = "Abre o cierra todo este documento";
