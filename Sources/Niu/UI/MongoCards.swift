@@ -966,9 +966,14 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
                     write(n.value, max: whole ? Self.maxText : 300, row)
                 }
                 if !whole, text.count > 80 { tip = TooltipText.make(text) }
+                // A text that is a date says how long ago (or in how long) like a date does.
+                if !raw, let m = DateHint.parse(text) {
+                    add("   " + Self.dateText(m.ms).ago, .tertiaryLabelColor, regular, row)
+                    tip = DateHint.tip(m.ms, zoned: m.zoned)
+                }
             case .datetime:
                 write(n.value, max: 300, row)
-                if !raw { tip = MongoJSON.shortValue(n.value, max: 80) }
+                if case .datetime(let ms) = n.value { tip = DateHint.tip(ms) }
             default:
                 write(n.value, max: 300, row)
             }

@@ -261,6 +261,12 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   no document of the page has is not offered. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
   line (`CodeEditor.returnRuns`); with the list open Return takes the candidate. Tab there goes to the next field
   and ⇧Tab to the one before (the window's key view loop), instead of indenting.
+- Dates' hint (`DateHint`), everywhere a date shows: hovering it says how long ago or in how long it is, the
+  moment in UTC, in the Mac's time zone and as a timestamp. A text is a date when it is one whole (`2024-05-01`,
+  with a time, with a zone or not; without a zone it is read as UTC and the hint says so). Cards: Dates and such
+  texts, which also have the "ago" after them. Tree: the value column. Grids (tables, query results, MongoDB's
+  Table): the cells of the columns whose first value reads as a date (`Coordinator.dateIDs`, hint rects on the row
+  view, the text made when the hint shows). Not in the JSON view nor the Row panel.
 - Editing one value of a document (`DocEdit`): a string as its own text, a boolean with a true/false control and
   a date with a date control to the second in the Mac's time zone, its UTC form shown beside (`DocEdit.Pick`), so
   neither can be set to something invalid; a date left on its second keeps its milliseconds. Edit as Text turns

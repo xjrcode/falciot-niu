@@ -457,6 +457,9 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
             if summary.count > 60 || summary.contains("↵") {
                 t.toolTip = TooltipText.make(n.value.isContainer ? summary : copyText(of: n.value))
             }
+            // A date, or a text that is one: when it is, said every way (`DateHint`).
+            if case .datetime(let ms) = n.value { t.toolTip = DateHint.tip(ms) }
+            else if case .string(let text) = n.value, let tip = DateHint.tip(text: text) { t.toolTip = tip }
         case "type":
             t.stringValue = n.typeLabel
             t.font = .systemFont(ofSize: compact ? 9.5 : 11)

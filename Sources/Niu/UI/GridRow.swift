@@ -330,7 +330,31 @@ final class GridRowView: NeutralRowView {
         live = l
         if moved { linesPath() }
         showCells()
+        setTips()
         if accessibilityKids != nil { accessibilityKids = nil }
+    }
+
+    private var tipIDs: Set<String> = []
+    private weak var tipGeometry: GridColumnGeometry?
+    /// The cells of date columns say their date every way when hovered (`DataGrid.Coordinator.dateIDs`). The text is
+    /// asked for when the hint shows, not before; set again only when the columns or which are dates change.
+    private func setTips() {
+        let ids = grid?.dateIDs ?? []
+        guard ids != tipIDs || geometry !== tipGeometry else { return }
+        tipIDs = ids
+        tipGeometry = geometry
+        removeAllToolTips()
+        guard let g = geometry, !ids.isEmpty else { return }
+        for (i, id) in g.ids.enumerated() where ids.contains(id) && i < g.frames.count {
+            addToolTip(g.frames[i], owner: self, userData: UnsafeMutableRawPointer(bitPattern: i + 1))
+        }
+    }
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        guard let g = geometry, let userData else { return "" }
+        let i = Int(bitPattern: userData) - 1
+        guard i >= 0, i < g.ids.count else { return "" }
+        return grid?.dateTip(row: row, id: g.ids[i]) ?? ""
     }
 
     /// Columns moved or were resized: the cells go where their columns are now.
@@ -339,6 +363,7 @@ final class GridRowView: NeutralRowView {
         geometry = g
         linesPath()
         showCells()
+        setTips()
         accessibilityKids = nil
     }
 

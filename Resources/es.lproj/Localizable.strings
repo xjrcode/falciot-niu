@@ -2216,3 +2216,4 @@
 "Date and time in your time zone (%@)." = "Fecha y hora en tu zona horaria (%@).";
 "Edit as Text" = "Editar como texto";
 "Write the value in shell syntax, to set another type or null" = "Escribe el valor en sintaxis de shell, para poner otro tipo o null";
+"The value has no time zone: read as UTC." = "El valor no tiene zona horaria: se lee como UTC.";

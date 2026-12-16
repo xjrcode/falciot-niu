@@ -813,6 +813,36 @@ struct DataGrid: NSViewRepresentable {
             return !(showRowNumbers && newColumnIndex == 0)
         }
 
+        private var dateIDsKey = ""
+        private var dateIDsFound: Set<String> = []
+        /// The table columns ("c<data column>") whose values are dates: the first value of the column that is not
+        /// empty, in its first rows, reads as one (`DateHint`). Their cells have the date's hint. Looked at again when
+        /// the data changes.
+        var dateIDs: Set<String> {
+            let key = "\(data.version) \(data.rowSet) \(data.columns.count) \(data.rows.count)"
+            if key == dateIDsKey { return dateIDsFound }
+            dateIDsKey = key
+            var found = Set<String>()
+            if !data.metadata {
+                for ci in data.columns.indices where !data.boolColumns.contains(ci) {
+                    for row in data.rows.prefix(30) where ci < row.count {
+                        guard let v = row[ci], !v.isEmpty else { continue }
+                        if DateHint.parse(v) != nil { found.insert("c\(ci)") }
+                        break
+                    }
+                }
+            }
+            dateIDsFound = found
+            return found
+        }
+
+        /// The hint of the cell of `row` in the table column `id`, when its value is a date.
+        func dateTip(row: Int, id: String) -> String? {
+            guard let ci = Int(id.dropFirst()), row >= 0, row < data.rows.count, ci < data.rows[row].count,
+                  let v = data.rows[row][ci] else { return nil }
+            return DateHint.tip(text: v)
+        }
+
         /// Fills a row view with its row's cells.
         func fill(_ v: GridRowView, row: Int) {
             MainStallWatch.section("grid: cell fill") {
