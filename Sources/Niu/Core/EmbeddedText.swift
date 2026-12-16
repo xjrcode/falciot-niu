@@ -38,7 +38,10 @@ enum EmbeddedText {
             guard lines.count >= 2 else { return nil }
         }
         guard let node = try? Yams.compose(yaml: text) else { return nil }
-        let v = value(node, depth: 0)
+        // A budget of nodes: aliases are walked as many times as they are named, and a few lines of them nested
+        // would otherwise take for ever (and all the memory).
+        var budget = 50_000
+        let v = value(node, depth: 0, budget: &budget)
         switch v {
         case .document(let d)? where !d.isEmpty: return v
         case .array(let a)? where !a.isEmpty: return v
@@ -46,20 +49,21 @@ enum EmbeddedText {
         }
     }
 
-    private static func value(_ node: Node, depth: Int) -> BSON? {
-        guard depth < 64 else { return nil }
+    private static func value(_ node: Node, depth: Int, budget: inout Int) -> BSON? {
+        guard depth < 64, budget > 0 else { return nil }
+        budget -= 1
         switch node {
         case .mapping(let m):
             var pairs: [(String, BSON)] = []
             for (k, v) in m {
-                guard let key = k.scalar?.string, let value = value(v, depth: depth + 1) else { return nil }
+                guard let key = k.scalar?.string, let value = value(v, depth: depth + 1, budget: &budget) else { return nil }
                 pairs.append((key, value))
             }
             return .document(BSONDocument(pairs))
         case .sequence(let s):
             var out: [BSON] = []
             for n in s {
-                guard let v = value(n, depth: depth + 1) else { return nil }
+                guard let v = value(n, depth: depth + 1, budget: &budget) else { return nil }
                 out.append(v)
             }
             return .array(out)
@@ -159,13 +163,20 @@ private struct JSONReader {
             else { break }
         }
         guard i > start, let s = String(bytes: b[start..<i], encoding: .utf8) else { return nil }
-        if whole, let n = Int64(s) { return .int64(n) }
+        // JSON's own grammar (no `+1`, `01`, `.5` nor `1.`).
+        guard s.range(of: #"^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        if whole {
+            // An integer too long for 64 bits would show rounded, and copy so: such a text stays a text.
+            guard let n = Int64(s) else { return nil }
+            return .int64(n)
+        }
         guard let d = Double(s), d.isFinite else { return nil }
         return .double(d)
     }
 
     private mutating func hex4() -> UInt32? {
-        guard i + 4 <= b.count, let s = String(bytes: b[i..<(i + 4)], encoding: .utf8), let v = UInt32(s, radix: 16) else { return nil }
+        guard i + 4 <= b.count, b[i..<(i + 4)].allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 | 0x20 >= 0x61 && $0 | 0x20 <= 0x66) }),
+              let s = String(bytes: b[i..<(i + 4)], encoding: .utf8), let v = UInt32(s, radix: 16) else { return nil }
         i += 4
         return v
     }

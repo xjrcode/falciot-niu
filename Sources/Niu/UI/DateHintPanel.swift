@@ -127,6 +127,9 @@ final class DateHover: NSObject {
         area = a
     }
 
+    /// The view is going away with the pointer perhaps still on it (no exit event will come): the card goes.
+    func retire() { DateHintPanel.shared.leave(self) }
+
     func remove() {
         if let area { view?.removeTrackingArea(area) }
         area = nil

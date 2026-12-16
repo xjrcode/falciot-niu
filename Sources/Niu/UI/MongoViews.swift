@@ -228,10 +228,13 @@ final class MongoCollectionModel: PendingSource {
                 switch self {
                 case .bool(let b): return .bool(b)
                 case .date(let d, let original):
-                    let ms = Int64((d.timeIntervalSince1970 * 1000).rounded())
+                    // (A date at the ends of Int64 does not fit back from a Double: it stays what it was.)
+                    guard let ms = Int64(exactly: (d.timeIntervalSince1970 * 1000).rounded()) else { return .datetime(original) }
                     // The control works in seconds: the same second is the same value, milliseconds and all.
-                    let floor = { (v: Int64) in v >= 0 ? v / 1000 : (v - 999) / 1000 }
-                    return .datetime(floor(ms) == floor(original) ? original : floor(ms) * 1000)
+                    let s = DateHint.seconds(ms)
+                    if s == DateHint.seconds(original) { return .datetime(original) }
+                    let (whole, over) = s.multipliedReportingOverflow(by: 1000)
+                    return .datetime(over ? original : whole)
                 }
             }
         }
@@ -1756,7 +1759,7 @@ private struct QueryFields: View {
                 Button { building.toggle() } label: { Image(systemName: "wand.and.stars").foregroundStyle(.primary) }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
-                    .popover(isPresented: $building, arrowEdge: .bottom) {
+                    .appPopover(isPresented: $building, arrowEdge: .bottom) {
                         MongoQueryBuilderView(model: model) { building = false }
                     }
                     .padding(.top, 5)

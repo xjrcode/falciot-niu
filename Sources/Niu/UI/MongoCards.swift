@@ -788,6 +788,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         guard rows.indices.contains(row) else { return }
         guard want else {
             if let cell = v.cell {
+                cell.a.retire(); cell.b?.retire()
                 cell.removeFromSuperview()
                 v.cell = nil
                 if spare.count < 40 { spare.append(cell) }
@@ -1055,6 +1056,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     /// A row view going back to be used again leaves its cell.
     func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
         guard let v = rowView as? DocCardRowView, let cell = v.cell else { return }
+        cell.a.retire(); cell.b?.retire()
         cell.removeFromSuperview()
         v.cell = nil
         if spare.count < 40 { spare.append(cell) }
@@ -1574,6 +1576,8 @@ final class CardCell: NSView {
     /// The date this line is, when it is one.
     var date: DateHint.Moment?
     private var dateHover: DateHover?
+    /// The cell leaves its row: a date's card waiting to show, or shown, for it goes.
+    func retire() { dateHover?.retire() }
     /// The fill of a staged change, and whether it is the selected item.
     private var mark: NSColor? { didSet { needsDisplay = true } }
     var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }

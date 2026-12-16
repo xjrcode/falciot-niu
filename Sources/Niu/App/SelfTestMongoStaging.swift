@@ -442,6 +442,19 @@ enum SelfTestMongoStaging {
               && MongoCollectionModel.DocEdit.Pick.bool(true).value == .bool(true),
               "edit: a date left on its second keeps its milliseconds, a changed one is whole seconds")
         // The dates' card (`DateHint`, `DateHover`).
+        check(DateHint.seconds(1999) == 1 && DateHint.seconds(-1) == -1 && DateHint.seconds(-1000) == -1 && DateHint.seconds(-1001) == -2
+                && DateHint.seconds(.min) == Int64.min / 1000 - 1 && DateHint.seconds(.max) == Int64.max / 1000,
+              "dates: the second of a millisecond, at the ends too")
+        check(!DateHint.lines(.min, zone: .gmt, locale: Locale(identifier: "en_GB")).seconds.isEmpty
+                && MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: Double(Int64.max) / 1000), original: .max).value == .datetime(.max)
+                && MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: Double(Int64.min) / 1000), original: .min).value == .datetime(.min),
+              "dates: a date at the ends of Int64 has its card and is edited without a trap")
+        var laughs = "a: &a [x, x, x, x, x, x, x, x, x]\n"
+        for (k, p) in zip("bcdefghij", "abcdefghi") { laughs += "\(k): &\(k) [" + Array(repeating: "*\(p)", count: 9).joined(separator: ", ") + "]\n" }
+        check(EmbeddedText.parse(laughs) == nil, "embedded texts: aliases that open out without end are left as text")
+        check(EmbeddedText.parse(#"{"id": 12345678901234567890}"#) == nil && EmbeddedText.parse(#"{"n": 01}"#) == nil
+                && EmbeddedText.parse(#"{"n": +1}"#) == nil && EmbeddedText.parse(#"{"n": -1.5e3, "m": 0}"#) != nil,
+              "embedded texts: an integer too long, or a number JSON does not write, stays a text")
         let at2 = { (t: String) in DateHint.parse(t) }
         check(at2("2023-11-14T22:13:20Z") == .init(ms: 1_700_000_000_000, zoned: true)
               && at2("2023-11-14 22:13:20.5") == .init(ms: 1_700_000_000_500, zoned: false)

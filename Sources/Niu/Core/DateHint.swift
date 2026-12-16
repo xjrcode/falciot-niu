@@ -8,6 +8,10 @@ import Foundation
 /// cells, and the databases write these few forms.
 @MainActor
 enum DateHint {
+    /// The second a millisecond timestamp is in (floor, also before 1970; no overflow at the ends of Int64, which
+    /// some programs write as "never").
+    nonisolated static func seconds(_ ms: Int64) -> Int64 { ms / 1000 - (ms % 1000 < 0 ? 1 : 0) }
+
     struct Moment: Equatable {
         /// Milliseconds since 1970, UTC.
         let ms: Int64
@@ -98,6 +102,7 @@ enum DateHint {
     /// timestamp.
     static func lines(_ ms: Int64, zone: TimeZone = .current, locale: Locale = .current)
         -> (utc: String, zone: String, local: String, seconds: String, milliseconds: String) {
+        // (`seconds`: the second a millisecond is in, also before 1970 and at the ends of Int64.)
         let d = Date(timeIntervalSince1970: Double(ms) / 1000)
         let f = DateFormatter()
         f.locale = locale
@@ -105,7 +110,7 @@ enum DateHint {
         f.timeZone = TimeZone(identifier: "UTC")
         let utc = f.string(from: d)
         f.timeZone = zone
-        let s = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
+        let s = DateHint.seconds(ms)
         return (utc, zone.identifier, f.string(from: d), String(s), String(ms))
     }
 }
