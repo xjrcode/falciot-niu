@@ -110,6 +110,17 @@ extension View {
     /// The hairline between a band and the content: not drawn where the bands are glass panels, which float clear
     /// of the content and need no line.
     func bandDivider() -> some View { modifier(BandDividerModifier()) }
+
+    /// A band that is plain content without Liquid Glass (the state bars of the queue board and of a queue) and a
+    /// glass panel like the others with it. Unlike `chromeSurface()`, it changes nothing while glass is off.
+    func glassBand() -> some View { modifier(GlassBandModifier()) }
+}
+
+private struct GlassBandModifier: ViewModifier {
+    @Environment(\.liquidGlass) private var glass
+    func body(content: Content) -> some View {
+        if glass { content.chromeSurface() } else { content }
+    }
 }
 
 /// `chromeSurface()`: the flat chrome surface, or with Liquid Glass on a floating glass panel a few points inside the

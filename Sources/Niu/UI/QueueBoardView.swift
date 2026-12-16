@@ -210,9 +210,9 @@ struct QueueBoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            filters
-            Divider()
+            Divider().bandDivider()
+            filters.glassBand()
+            Divider().bandDivider()
             grid
         }
         .onAppear { model.refresh(); model.resumeAutoRefresh() }
@@ -310,6 +310,10 @@ struct QueueBoardCardView: View {
     let open: @MainActor () -> Void
     let reload: @MainActor () -> Void
     @State private var hovering = false
+    @Environment(\.liquidGlass) private var glass
+
+    /// The card's shape: rounder as a glass panel.
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: glass ? 14 : 10, style: .continuous) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -337,10 +341,13 @@ struct QueueBoardCardView: View {
             }
         }
         .padding(12)
-        .background(Theme.bullCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(Color.primary.opacity(hovering ? 0.22 : 0.1), lineWidth: 1))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background {
+            // With Liquid Glass the card is a glass panel, drawn behind its text like the bands' (`chromeSurface()`);
+            // a glass container around the grid would draw the glass over the text. Otherwise the flat card.
+            if glass { Color.clear.glassEffect(.regular, in: shape) } else { shape.fill(Theme.bullCard) }
+        }
+        .overlay(shape.strokeBorder(Color.primary.opacity(glass ? (hovering ? 0.16 : 0) : (hovering ? 0.22 : 0.1)), lineWidth: 1))
+        .contentShape(shape)
         .onHover { hovering = $0 }
         .onTapGesture { open() }
         .help(card.error.map { String(format: L("Could not read the counts of %@: %@"), card.queue.name, $0) } ?? card.queue.name)
@@ -358,23 +365,32 @@ struct QueueBoardCardView: View {
 /// stay apart whatever colours one sees. Widths animate, so jobs moving between states are seen moving.
 private struct QueueBoardBar: View {
     let counts: [BullState: Int]?
+    @Environment(\.liquidGlass) private var glass
 
     var body: some View {
         GeometryReader { geo in
             let parts = QueueBoard.bar(counts, width: geo.size.width)
             ZStack(alignment: .leading) {
-                Rectangle().fill(Theme.bullTrack)
+                Rectangle().fill(glass ? AnyShapeStyle(Color.primary.opacity(0.1)) : AnyShapeStyle(Theme.bullTrack))
                 HStack(spacing: 0) {
                     ForEach(Array(parts.enumerated()), id: \.element.part) { i, seg in
                         seg.part.color.frame(width: seg.width)
-                            .overlay(alignment: .leading) { if i > 0 { Theme.bullCard.frame(width: 1) } }
+                            .overlay(alignment: .leading) {
+                                if i > 0 { (glass ? Color.white.opacity(0.7) : Theme.bullCard).frame(width: 1) }
+                            }
                     }
+                }
+                // As glass the bar is a thicker, lit tube: a highlight along the top and a soft edge.
+                if glass {
+                    LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05), .black.opacity(0.08)], startPoint: .top, endPoint: .bottom)
+                        .allowsHitTesting(false)
                 }
             }
             .animation(.easeInOut(duration: 0.35), value: parts)
         }
-        .frame(height: 5)
+        .frame(height: glass ? 8 : 5)
         .clipShape(Capsule())
+        .overlay { if glass { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) } }
         .accessibilityHidden(true)
     }
 }
