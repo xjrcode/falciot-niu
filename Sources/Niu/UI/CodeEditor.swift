@@ -97,6 +97,8 @@ struct CodeEditor: NSViewRepresentable {
     var handle: EditorHandle? = nil
     var editable = true
     var onRun: (() -> Void)? = nil
+    /// Return runs too (a find's fields); a new line is ⇧↩ or ⌥↩.
+    var returnRuns = false
     /// The text view lost the focus (the Row panel's tall fields commit then).
     var onEndEditing: (() -> Void)? = nil
     /// The height the text needs (laid out at the view's width, insets included), after each change.
@@ -225,6 +227,14 @@ struct CodeEditor: NSViewRepresentable {
             if commandSelector == #selector(NSResponder.insertNewline(_:)),
                NSApp.currentEvent?.modifierFlags.contains(.command) == true {
                 parent.onRun?()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)), parent.returnRuns, parent.onRun != nil {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                } else {
+                    parent.onRun?()
+                }
                 return true
             }
             if commandSelector == #selector(NSResponder.insertTab(_:)) {

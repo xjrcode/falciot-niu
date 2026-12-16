@@ -96,16 +96,42 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         var keyColumns: [String: CGFloat] = [:]
         /// The row's height once measured (a wrapped text), and what it was measured with (fonts and width).
         var height: (key: String, value: CGFloat)?
+        /// A document's own field: the side of the card it is on (`lines`).
+        var home: CardSide = .whole
+        /// A document: how its fields were parted in two columns (part of what its key columns were measured with).
+        var split = ""
         /// How deep it is: 0 a document, 1 its fields.
         var depth: Int { var d = 0, i = self; while let p = i.parent { d += 1; i = p }; return d }
         init(_ node: DocNode) { self.node = node }
+        /// It is inside a text read as a document (`parsed`): there is no path to it in the real document.
+        var embedded = false
+        private var parsedAsked = false
+        private var parsedValue: (value: BSON, kind: String)?
+        /// A text that reads as JSON or YAML (`EmbeddedText`): what it holds and which of the two. Read once.
+        var parsed: (value: BSON, kind: String)? {
+            if !parsedAsked {
+                parsedAsked = true
+                if case .string(let t) = node.value { parsedValue = EmbeddedText.parse(t) }
+            }
+            return parsedValue
+        }
+        /// The value as the cards show it: what a text holds when it reads as a document.
+        var shape: BSON { parsed?.value ?? node.value }
+        /// The node with that value (its label, its preview, its children).
+        var shaped: DocNode {
+            guard let p = parsed else { return node }
+            return DocNode(id: node.id, docIndex: node.docIndex, steps: node.steps, key: node.key, value: p.value)
+        }
         func kids() -> [Item] {
             if let loaded { return loaded }
-            let made = DocNode.children(of: node).map(Item.init)
-            for k in made { k.parent = self }
+            let made = DocNode.children(of: shaped).map(Item.init)
+            let inside = embedded || parsed != nil
+            for k in made { k.parent = self; k.embedded = inside }
             loaded = made
             return made
         }
+        /// The real field this is, or is inside of.
+        var host: Item { var i = self; while i.embedded, let p = i.parent { i = p }; return i }
         /// The document this belongs to.
         var root: Item { var i = self; while let p = i.parent { i = p }; return i }
     }
@@ -166,8 +192,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     /// The document the pointer is over (its buttons show).
     private(set) var hoveredDoc: Int?
     /// An open document's buttons, kept at the top of the view while its header is scrolled away.
-    let bar = NSGlassEffectView()
-    private var barButtons: CardButtons?
+    private(set) var bar: ButtonPill?
 
     static let ground = Palette.dynamic(0xFFFFFF, 0x1C1C1E)
     static let cardFill = Palette.dynamic(0xF4F4F5, 0x29292C)
@@ -219,24 +244,18 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         NotificationCenter.default.addObserver(self, selector: #selector(fitColumn), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(updateBar), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        // The floating buttons: over the cards, at the top, in the middle.
-        let buttons = CardButtons(controller: self)
-        barButtons = buttons
-        let inside = NSView()
-        inside.addSubview(buttons.stack)
-        bar.contentView = inside
-        bar.cornerRadius = 15
+        bar = ButtonPill(controller: self)
     }
 
-    /// The floating buttons' place: as wide as they need, in the middle, just under the view's top.
+    /// Where the floating buttons are, from the view's top.
+    static let barTop: CGFloat = 6
+
+    /// The floating buttons' place: in the middle, just under the view's top.
     private func placeBar() {
-        guard let stack = barButtons?.stack else { return }
-        let fit = stack.fittingSize
-        let size = NSSize(width: ceil(fit.width) + 32, height: ceil(fit.height) + 14)
-        let y = scroll.isFlipped ? 8 : scroll.bounds.height - size.height - 8
-        bar.frame = NSRect(x: floor((scroll.bounds.width - size.width) / 2), y: y, width: size.width, height: size.height)
-        bar.contentView?.frame = NSRect(origin: .zero, size: size)
-        stack.frame = NSRect(x: 16, y: 7, width: ceil(fit.width), height: ceil(fit.height))
+        guard let bar else { return }
+        let size = bar.size
+        let y = scroll.isFlipped ? Self.barTop : scroll.bounds.height - size.height - Self.barTop
+        bar.place(NSPoint(x: floor((scroll.bounds.width - size.width) / 2), y: y))
     }
 
     /// Also asked for by the table itself whenever it lays out (`DocumentCardsTableView.tile`): the cards are never
@@ -286,6 +305,10 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
 
+    /// An item that opens: an object or array with something inside, or (unless values are raw) a text that reads
+    /// as one.
+    func isBranch(_ item: Item) -> Bool { Self.isBranch(raw ? item.node.value : item.shape) }
+
     /// Where the bar's fold button reads whether some document is open (`DocumentTreeActions.foldState`).
     weak var foldState: FoldState? { didSet { noteFold() } }
     private func noteFold() { foldState?.set(!openDocs.isEmpty) }
@@ -326,47 +349,93 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         twoRoots.removeAll()
         for r in roots {
             headerRows.append(rows.count)
-            rows.append(Line(root: r, left: Slot(item: r), right: nil, two: false))
-            let kids = r.kids()
-            let open = expanded[r.node.id] ?? []
-            func flatten(_ items: [Item], into out: inout [Item]) {
-                for i in items {
-                    out.append(i)
-                    if open.contains(i.node.id) { flatten(i.kids(), into: &out) }
-                }
-            }
-            // Two columns when there is room and the document has of both kinds: its plain fields at the left, its
-            // objects and arrays, as a tree, at the right.
-            let branches = kids.filter { Self.isBranch($0.node.value) }
-            if wide, !branches.isEmpty, branches.count < kids.count {
-                twoRoots.insert(r.node.id)
-                let plain = kids.filter { !Self.isBranch($0.node.value) }
-                var tree: [Item] = []
-                flatten(branches, into: &tree)
-                // Every row is one line tall: a text that takes more (an open card) takes that many rows of its
-                // column, so the other column goes on beside it.
-                let whole = isOpen(r), one = lineHeight + rowPadding
-                func slots(_ items: [Item]) -> [Slot] {
-                    guard whole else { return items.map { Slot(item: $0) } }
-                    var out: [Slot] = []
-                    for i in items {
-                        let span = max(1, Int(ceil((height(i) - 0.5) / one)))
-                        for part in 0..<span { out.append(Slot(item: i, part: part, span: span)) }
-                    }
-                    return out
-                }
-                let l = slots(plain), t = slots(tree)
-                for i in 0..<max(l.count, t.count) {
-                    rows.append(Line(root: r, left: i < l.count ? l[i] : nil, right: i < t.count ? t[i] : nil, two: true))
-                }
-            } else {
-                var all: [Item] = []
-                flatten(kids, into: &all)
-                for i in all { rows.append(Line(root: r, left: Slot(item: i), right: nil, two: false)) }
-            }
+            rows.append(contentsOf: lines(r))
         }
         table.reloadData()
         updateBar()
+    }
+
+    /// The rows of one document again (it opened or closed, or something inside it): the others stay as they are.
+    private func rebuild(_ r: Item) {
+        let d = r.node.docIndex
+        guard roots.indices.contains(d), roots[d] === r, headerRows.count == roots.count else { rebuild(); return }
+        let start = headerRows[d], end = d + 1 < headerRows.count ? headerRows[d + 1] : rows.count
+        let new = lines(r)
+        rows.replaceSubrange(start..<end, with: new)
+        let delta = new.count - (end - start)
+        if delta != 0, d + 1 < headerRows.count { for i in (d + 1)..<headerRows.count { headerRows[i] += delta } }
+        table.beginUpdates()
+        table.removeRows(at: IndexSet(integersIn: start..<end), withAnimation: [])
+        table.insertRows(at: IndexSet(integersIn: start..<(start + new.count)), withAnimation: [])
+        table.endUpdates()
+        updateBar()
+    }
+
+    /// The rows of a document: its header, then its fields. Two columns when there is room: its plain fields at the
+    /// left, its objects and arrays, as a tree, at the right. The last plain fields go on at the right, to make the
+    /// columns alike, only when nothing there is closed (the objects show whole) or the document has no objects.
+    private func lines(_ r: Item) -> [Line] {
+        var out = [Line(root: r, left: Slot(item: r), right: nil, two: false)]
+        let kids = r.kids()
+        let open = expanded[r.node.id] ?? []
+        func flatten(_ items: [Item], into out: inout [Item]) {
+            for i in items {
+                out.append(i)
+                if open.contains(i.node.id) { flatten(i.kids(), into: &out) }
+            }
+        }
+        let branches = kids.filter { isBranch($0) }
+        guard wide, kids.count > 1, branches.count < kids.count else {
+            twoRoots.remove(r.node.id)
+            for k in kids { k.home = .whole }
+            r.split = ""
+            var all: [Item] = []
+            flatten(kids, into: &all)
+            for i in all { out.append(Line(root: r, left: Slot(item: i), right: nil, two: false)) }
+            return out
+        }
+        twoRoots.insert(r.node.id)
+        let plain = kids.filter { !isBranch($0) }
+        for k in plain { k.home = .left }
+        for k in branches { k.home = .right }
+        r.split = "0"
+        // Every row is one line tall: a text that takes more (an open card) takes that many rows of its column, so
+        // the other column goes on beside it.
+        let whole = isOpen(r), one = lineHeight + rowPadding
+        func slots(_ top: Item) -> [Slot] {
+            var items: [Item] = []
+            flatten([top], into: &items)
+            guard whole else { return items.map { Slot(item: $0) } }
+            var s: [Slot] = []
+            for i in items {
+                let span = max(1, Int(ceil((height(i) - 0.5) / one)))
+                for part in 0..<span { s.append(Slot(item: i, part: part, span: span)) }
+            }
+            return s
+        }
+        var left = plain.map { (item: $0, slots: slots($0)) }, right = branches.map { (item: $0, slots: slots($0)) }
+        var l = left.reduce(0) { $0 + $1.slots.count }, t = right.reduce(0) { $0 + $1.slots.count }
+        var toRight: [(item: Item, slots: [Slot])] = []
+        let shownWhole = right.allSatisfy { $0.slots.allSatisfy { !isBranch($0.item) || open.contains($0.item.node.id) } }
+        while shownWhole, left.count > 1, let last = left.last, max(l - last.slots.count, t + last.slots.count) < max(l, t) {
+            left.removeLast(); toRight.insert(last, at: 0)
+            l -= last.slots.count; t += last.slots.count
+        }
+        if !toRight.isEmpty {
+            for m in toRight { m.item.home = .right }
+            r.split = "\(toRight.count)"
+            right += toRight
+            // On its new side a field's keys may line up elsewhere: a wrapped text is measured again there.
+            if whole {
+                left = left.map { ($0.item, slots($0.item)) }
+                right = right.map { ($0.item, slots($0.item)) }
+            }
+        }
+        let a = left.flatMap(\.slots), b = right.flatMap(\.slots)
+        for i in 0..<max(a.count, b.count) {
+            out.append(Line(root: r, left: i < a.count ? a[i] : nil, right: i < b.count ? b[i] : nil, two: true))
+        }
+        return out
     }
 
     /// What the rows' look depends on: the fonts, compact and raw values.
@@ -392,6 +461,17 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     private var charWidth: CGFloat = 7
 
     func isOpen(_ root: Item) -> Bool { openDocs.contains(root.node.id) }
+
+    /// Whether opening a document's card would show more: it has an object or array with something inside, or a
+    /// text of several lines or longer than its line.
+    func canOpen(_ root: Item) -> Bool {
+        let room = (wide ? cardsWidth / 2 : cardsWidth) - 160
+        return root.kids().contains {
+            if isBranch($0) { return true }
+            guard case .string(let t) = $0.node.value else { return false }
+            return t.contains(where: \.isNewline) || CGFloat(t.utf16.count) * charWidth * 1.05 > room
+        }
+    }
     func isExpanded(_ item: Item) -> Bool { expanded[item.root.node.id]?.contains(item.node.id) ?? false }
 
     /// The side of its card an item is in.
@@ -399,7 +479,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         guard item.parent != nil, twoRoots.contains(item.root.node.id) else { return .whole }
         var top = item
         while let p = top.parent, p.parent != nil { top = p }
-        return Self.isBranch(top.node.value) ? .right : .left
+        return top.home
     }
 
     /// Where a side of the cards is, across.
@@ -435,10 +515,10 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     /// Where the values of the children of `parent` start: past its longest key (up to a limit, so one long key does
     /// not push every value away). A document in two columns has one for each.
     private func keyColumn(_ parent: Item, _ side: CardSide) -> CGFloat {
-        let key = fontRevision + "|" + side.rawValue
+        let key = fontRevision + "|" + side.rawValue + "|" + parent.split
         if let w = parent.keyColumns[key] { return w }
         var kids = parent.kids()
-        if parent.parent == nil, side != .whole { kids = kids.filter { Self.isBranch($0.node.value) == (side == .right) } }
+        if parent.parent == nil, side != .whole { kids = kids.filter { $0.home == side } }
         let f = font(.medium)
         var w: CGFloat = 0
         for k in kids.prefix(400) { w = max(w, ceil((k.node.key as NSString).size(withAttributes: [.font: f]).width)) }
@@ -491,7 +571,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         case .string(let t): return (t.isEmpty ? "\"\"" : (t.count > max ? String(t.prefix(max)) + "…" : t).replacingOccurrences(of: "\n", with: " ↵ "), "", nil)
         case .objectId(let id): return (id.bytes.map { String(format: "%02x", $0) }.joined(), "", nil)
         case .datetime(let ms): let d = dateText(ms); return (d.text, d.ago, nil)
-        case .bool(let b): return (b ? "true" : "false", "", b ? .systemGreen : .tertiaryLabelColor)
+        case .bool(let b): return (b ? "true" : "false", "", b ? .systemGreen : .systemRed)
         case .int64(let i): return (String(i), "", nil)
         default: return (MongoJSON.shortValue(v, max: max), "", nil)
         }
@@ -529,7 +609,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     /// An item's height: one line, but for a text of an open document that takes more (its own lines, or wrapped).
     private func height(_ item: Item) -> CGFloat {
         let n = item.node, one = lineHeight + rowPadding
-        guard !n.steps.isEmpty, case .string(let t) = n.value, isOpen(item.root) else { return one }
+        guard !n.steps.isEmpty, case .string(let t) = n.value, isOpen(item.root), !isBranch(item) else { return one }
         let w = textWidth(item)
         let column = item.parent.map { keyColumn($0, side(item)) } ?? 120
         // Plainly shorter than the line: not measured.
@@ -544,7 +624,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// The ids of every object and array with something inside, under `item`.
     private func branches(under item: Item, into out: inout Set<String>) {
-        for k in item.kids() where Self.isBranch(k.node.value) {
+        for k in item.kids() where isBranch(k) {
             out.insert(k.node.id)
             branches(under: k, into: &out)
         }
@@ -563,7 +643,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
             openDocs.remove(id)
             expanded[id] = nil
         }
-        rebuild()
+        rebuild(root)
         // Closed from further down (the floating buttons): its header comes into sight.
         if !open, headerRows.indices.contains(root.node.docIndex) {
             let r = table.rect(ofRow: headerRows[root.node.docIndex])
@@ -574,7 +654,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
 
     /// Opens or closes an object or array; with ⌥, everything under it too.
     func toggle(_ item: Item) {
-        guard item.parent != nil, Self.isBranch(item.node.value) else { return }
+        guard item.parent != nil, isBranch(item) else { return }
         let deep = NSApp.currentEvent?.modifierFlags.contains(.option) == true
         setExpanded(item, !isExpanded(item), deep: deep)
     }
@@ -586,7 +666,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         if deep { branches(under: item, into: &under) }
         if on { set.insert(item.node.id); set.formUnion(under) } else { set.remove(item.node.id); set.subtract(under) }
         expanded[rid] = set
-        rebuild()
+        rebuild(item.root)
     }
 
     /// The pointer is over `row` (-1: over none): its document's buttons show.
@@ -601,21 +681,27 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         }
     }
 
-    /// Shows the floating buttons while the document at the top of the view is open and its header is out of sight.
+    /// The buttons of the open document at the top of the view stay in sight: once its header's own would scroll
+    /// above their place under the view's top, the same buttons float there (over the header's, so nothing jumps).
     @objc func updateBar() {
+        guard let bar else { return }
         var doc: Int?
         let visible = table.visibleRect
         let r = table.row(at: NSPoint(x: 4, y: visible.minY + 2))
         if rows.indices.contains(r), isOpen(rows[r].root) {
             let d = rows[r].root.node.docIndex
-            if headerRows.indices.contains(d), table.rect(ofRow: headerRows[d]).maxY - 6 <= visible.minY { doc = d }
+            if headerRows.indices.contains(d) {
+                let one = lineHeight + rowPadding
+                let own = table.rect(ofRow: headerRows[d]).minY + cardGap + (one - bar.size.height) / 2
+                if own - visible.minY <= Self.barTop { doc = d }
+            }
         }
         if let doc {
-            barButtons?.set(doc: doc, open: true)
+            bar.buttons.set(doc: doc, open: true)
             placeBar()
-            if bar.superview == nil { scroll.addSubview(bar) }
-        } else if bar.superview != nil {
-            bar.removeFromSuperview()
+            if bar.glass.superview == nil { scroll.addSubview(bar.glass) }
+        } else if bar.glass.superview != nil {
+            bar.glass.removeFromSuperview()
         }
     }
 
@@ -656,7 +742,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     func arrow(open: Bool) {
         guard let item = selectedItem else { return }
         if item.parent == nil { setOpen(item, open); return }
-        if Self.isBranch(item.node.value), isExpanded(item) != open { setExpanded(item, open); return }
+        if isBranch(item), isExpanded(item) != open { setExpanded(item, open); return }
         if !open, let p = item.parent {
             select(p)
             if let r = row(of: p) { table.scrollRowToVisible(r) }
@@ -695,7 +781,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
             item = next
         }
         expanded[roots[doc].node.id] = open
-        rebuild()
+        rebuild(roots[doc])
         guard let row = row(of: item) else { return false }
         select(item)
         table.scrollRowToVisible(row)
@@ -747,7 +833,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         let line = rows[row]
         cell.header = line.header
         fill(cell.a, line.left?.item)
-        fill(cell.b, line.right?.item)
+        if let right = line.right?.item { fill(cell.right(), right) } else if let b = cell.b { fill(b, nil) }
         cell.slots = (line.left, line.right)
         cell.place()
         return cell
@@ -763,7 +849,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         cell.label.toolTip = c.tip
         cell.label.attributedStringValue = c.text
         cell.sideTip = c.sideTip
-        cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot || Self.isBranch(n.value), side: c.side,
+        cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot ? canOpen(item) : isBranch(item), side: c.side,
                   hover: isRoot && hoveredDoc == n.docIndex, sideFont: .systemFont(ofSize: compact ? 9.5 : 11),
                   inset: rowPadding / 2, mark: c.mark, selected: n.id == selectedID)
     }
@@ -832,10 +918,14 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
             let isID = n.steps.first == .key("_id") && n.steps.count == 1
             add(n.key, isID || n.isElement ? .tertiaryLabelColor : .secondaryLabelColor, medium, row)
             add("\t", .labelColor, regular, row)
-            switch n.value {
+            // A text that reads as a document shows as what it holds, with its kind before.
+            let read = !raw && item.parsed != nil && isBranch(item)
+            let shown = read ? item.shaped : n
+            if read, let kind = item.parsed?.kind { add(kind + "  ", .tertiaryLabelColor, regular, row) }
+            switch shown.value {
             case .document, .array:
-                add(n.typeLabel, .secondaryLabelColor, regular, row)
-                if !open { add("   " + n.summary, .tertiaryLabelColor, regular, row) }
+                add(shown.typeLabel, .secondaryLabelColor, regular, row)
+                if !open { add("   " + shown.summary, .tertiaryLabelColor, regular, row) }
             case .string(let full) where whole && full.contains(where: \.isNewline):
                 let text = full.count > Self.maxText ? String(full.prefix(Self.maxText)) + "…" : full
                 let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -896,7 +986,8 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
     func primaryAction() { open(selectedItem) }
 
     func open(_ item: Item?) {
-        guard let n = item?.node, let tree else { return }
+        // Inside a text read as a document: the text is what can be edited.
+        guard let n = item?.host.node, let tree else { return }
         if !n.steps.isEmpty, !n.value.isContainer, n.steps.first != .key("_id"), let f = tree.onEditValue { f(n) }
         else { tree.onEditDocument?(n.docIndex) }
     }
@@ -923,7 +1014,9 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
             i.representedObject = a
             menu.addItem(i)
         }
-        guard let n = (menuItem ?? selectedItem)?.node, let tree, docs.indices.contains(n.docIndex) else { return }
+        // Inside a text read as a document, the menu is the text field's; Copy Value copies what was clicked.
+        let picked = menuItem ?? selectedItem
+        guard let n = picked?.host.node, let tree, docs.indices.contains(n.docIndex) else { return }
         let doc = docs[n.docIndex]
         let deleted = marks.deleted.contains(n.docIndex)
         let isID = n.steps.first == .key("_id")
@@ -953,7 +1046,7 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         // The tree selects one row at a time: the _id of the document the clicked row is in.
         if let id = doc["_id"] { add(MongoIDText.title(1)) { copyToPasteboard(MongoIDText.text(id)) } }
         if !n.steps.isEmpty {
-            let v = n.value, p = n.steps.dotted
+            let v = picked?.node.value ?? n.value, p = n.steps.dotted
             add(L("Copy Value")) { copyToPasteboard(copyText(of: v)) }
             add(L("Copy Field Path")) { copyToPasteboard(p) }
         }
@@ -1079,8 +1172,35 @@ final class CardLabel: NSTextField, NSTextViewDelegate {
     }
 }
 
-/// The buttons of a document: open or close its card, edit, copy, delete. In its header, and floating at the top of
-/// the view while the header of an open card is scrolled away.
+/// The buttons of a document on a pill of glass: in its header, and floating at the top of the view while the header
+/// of an open card is scrolled away (`DocumentCardsController.updateBar`). Placed by frames, and put in and taken
+/// out of its superview rather than hidden.
+@MainActor
+final class ButtonPill {
+    let glass = NSGlassEffectView()
+    let buttons: CardButtons
+    private let inside = NSView()
+
+    init(controller: DocumentCardsController) {
+        buttons = CardButtons(controller: controller)
+        inside.addSubview(buttons.stack)
+        glass.contentView = inside
+    }
+
+    private var fit: NSSize { let f = buttons.stack.fittingSize; return NSSize(width: ceil(f.width), height: ceil(f.height)) }
+    var size: NSSize { let f = fit; return NSSize(width: f.width + 28, height: f.height + 6) }
+
+    func place(_ origin: NSPoint) {
+        let f = fit, s = NSSize(width: f.width + 28, height: f.height + 6)
+        let r = NSRect(origin: origin, size: s)
+        if glass.frame != r { glass.frame = r }
+        glass.cornerRadius = s.height / 2
+        inside.frame = NSRect(origin: .zero, size: s)
+        buttons.stack.frame = NSRect(x: 14, y: 3, width: f.width, height: f.height)
+    }
+}
+
+/// The buttons of a document: open or close its card, edit, copy, delete.
 @MainActor
 final class CardButtons {
     let stack = NSStackView()
@@ -1113,8 +1233,10 @@ final class CardButtons {
         stack.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    func set(doc: Int, open: Bool) {
+    /// `canOpen`: there is something to open (or it is open): without it the first button is left out.
+    func set(doc: Int, open: Bool, canOpen: Bool = true) {
         for b in all { b.tag = doc }
+        if fold.isHidden == canOpen { fold.isHidden = !canOpen }
         fold.title = open ? L("Close") : L("Open")
         fold.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
     }
@@ -1123,7 +1245,9 @@ final class CardButtons {
 /// A row of the table: the cell of what is at its left (or all across) and the one of what is at its right, each
 /// where the controller says (`DocumentCardsController.cellFrame`).
 final class LineCell: NSView {
-    let a = CardCell(), b = CardCell()
+    let a = CardCell()
+    /// Made when a row first has something at its right.
+    private(set) var b: CardCell?
     private weak var controller: DocumentCardsController?
     var header = false
     var slots: (DocumentCardsController.Slot?, DocumentCardsController.Slot?) = (nil, nil)
@@ -1131,10 +1255,17 @@ final class LineCell: NSView {
     func build(controller: DocumentCardsController) {
         self.controller = controller
         clipsToBounds = true
-        for c in [a, b] {
-            c.build(controller: controller)
-            addSubview(c)
-        }
+        a.build(controller: controller)
+        addSubview(a)
+    }
+
+    func right() -> CardCell {
+        if let b { return b }
+        let c = CardCell()
+        if let controller { c.build(controller: controller) }
+        addSubview(c)
+        b = c
+        return c
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -1148,7 +1279,7 @@ final class LineCell: NSView {
         guard let controller else { return }
         let one = controller.lineHeight + controller.rowPadding
         for (c, slot) in [(a, slots.0), (b, slots.1)] {
-            guard let item = c.item else { continue }
+            guard let c, let item = c.item else { continue }
             let f = controller.cellFrame(item)
             var r = NSRect(x: f.x, y: 0, width: f.width, height: bounds.height)
             if header {
@@ -1165,7 +1296,7 @@ final class LineCell: NSView {
     }
 
     func showSelection(_ id: String?) {
-        for c in [a, b] { c.selected = c.item != nil && c.item?.node.id == id }
+        for c in [a, b] { c?.selected = c?.item != nil && c?.item?.node.id == id }
     }
 }
 
@@ -1177,10 +1308,11 @@ final class CardCell: NSView {
     var item: DocumentCardsController.Item?
     private weak var controller: DocumentCardsController?
     private let type = NSTextField(labelWithString: "")
-    private var buttons: CardButtons?
+    /// Made when first needed: most cells are plain fields, with neither.
+    private var pill: ButtonPill?
     private var chevron: NSButton?
     private var top: NSLayoutConstraint?
-    private var isDoc = false, isOpen = false
+    private var doc: Int?, isOpen = false, canOpen = true
     var sideTip: String? { didSet { type.toolTip = sideTip } }
     /// The fill of a staged change, and whether it is the selected item.
     private var mark: NSColor? { didSet { needsDisplay = true } }
@@ -1189,10 +1321,26 @@ final class CardCell: NSView {
     /// What the label leaves free at its sides, besides the chevron's room.
     static let textMargins: CGFloat = 14
 
+    /// A header's buttons: while the pointer is over its card, and always on an open one.
     func setHover(_ on: Bool) {
-        // An open card keeps its buttons in sight.
-        buttons?.stack.isHidden = !(isDoc && (on || isOpen))
-        type.isHidden = !isDoc
+        guard let doc, on || isOpen, let controller else { pill?.glass.removeFromSuperview(); return }
+        let p = pill ?? ButtonPill(controller: controller)
+        pill = p
+        p.buttons.set(doc: doc, open: isOpen, canOpen: canOpen || isOpen)
+        if p.glass.superview == nil { addSubview(p.glass) }
+        placePill()
+    }
+
+    /// In the middle of the header.
+    private func placePill() {
+        guard let p = pill, p.glass.superview != nil else { return }
+        let s = p.size
+        p.place(NSPoint(x: floor((bounds.width - s.width) / 2), y: floor((bounds.height - s.height) / 2)))
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        placePill()
     }
 
     func build(controller: DocumentCardsController) {
@@ -1215,38 +1363,33 @@ final class CardCell: NSView {
         type.setContentHuggingPriority(.required, for: .horizontal)
         type.setContentCompressionResistancePriority(.required, for: .horizontal)
         addSubview(type)
-        let v = CardButtons.button("chevron.right", "", "", target: self, #selector(chevronClicked))
-        v.toolTip = nil
-        v.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
-        v.contentTintColor = .labelColor
-        v.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(v)
-        chevron = v
-        let buttons = CardButtons(controller: controller)
-        self.buttons = buttons
-        let stack = buttons.stack
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let slot = DocumentCardsController.slot
         let top = label.topAnchor.constraint(equalTo: topAnchor, constant: 4)
         self.top = top
         NSLayoutConstraint.activate([
             top,
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: slot + 2),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DocumentCardsController.slot + 2),
             // The row's height is the text's (`DocumentCardsController.height`): the label takes it all.
             label.bottomAnchor.constraint(equalTo: bottomAnchor),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.textMargins - 2)).withPriority(.defaultHigh),
             label.trailingAnchor.constraint(lessThanOrEqualTo: type.leadingAnchor, constant: -10),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: stack.leadingAnchor, constant: -10).withPriority(.defaultHigh),
             type.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             type.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
-            // In the middle of the header.
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: type.centerYAnchor),
+        ])
+    }
+
+    private func makeChevron() -> NSButton {
+        let v = CardButtons.button("chevron.right", "", "", target: self, #selector(chevronClicked))
+        v.toolTip = nil
+        v.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
+        v.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(v)
+        NSLayoutConstraint.activate([
             v.leadingAnchor.constraint(equalTo: leadingAnchor),
-            v.widthAnchor.constraint(equalToConstant: slot),
+            v.widthAnchor.constraint(equalToConstant: DocumentCardsController.slot),
             v.centerYAnchor.constraint(equalTo: type.centerYAnchor),
         ])
+        chevron = v
+        return v
     }
 
     @objc private func chevronClicked() {
@@ -1258,15 +1401,20 @@ final class CardCell: NSView {
     /// `branch`: it can be opened. `side`: what the right end says.
     func show(doc: Int?, open: Bool, branch: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?, selected: Bool) {
         top?.constant = inset
-        isDoc = doc != nil
-        isOpen = isDoc && open
+        self.doc = doc
+        isOpen = doc != nil && open
+        canOpen = branch
         // A field has nothing at its ends: its text is as wide as its height was measured for.
-        type.stringValue = isDoc ? (text.isEmpty ? " " : text) : " "
+        type.stringValue = doc != nil && !text.isEmpty ? text : " "
         type.font = sideFont
-        chevron?.isHidden = !branch
-        chevron?.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
-        chevron?.contentTintColor = isDoc ? .labelColor : .secondaryLabelColor
-        if let doc { buttons?.set(doc: doc, open: open) }
+        if branch {
+            let v = chevron ?? makeChevron()
+            v.isHidden = false
+            v.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+            v.contentTintColor = doc != nil ? .labelColor : .secondaryLabelColor
+        } else {
+            chevron?.isHidden = true
+        }
         setHover(hover)
         self.mark = mark
         self.selected = selected

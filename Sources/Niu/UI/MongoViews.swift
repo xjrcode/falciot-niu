@@ -151,6 +151,14 @@ final class MongoCollectionModel: PendingSource {
     private(set) var resultVersion = 0
     /// When the view was last switched (the checks time the JSON progress against it).
     @ObservationIgnored private(set) var viewModeSince = Date()
+    /// The fields of the documents on screen, for completion in the find's fields (read once per result).
+    @ObservationIgnored private var fieldCache: (version: Int, fields: [MongoCompletion.Field])?
+    func completionFields() -> [MongoCompletion.Field] {
+        if let c = fieldCache, c.version == version { return c.fields }
+        let f = MongoCompletion.fields(docs)
+        fieldCache = (version, f)
+        return f
+    }
     @ObservationIgnored var ask: ((Confirmation) -> Void)?
     /// Save Changes: the window saves every pending change (this tab's and the others').
     @ObservationIgnored var saveAll: (() -> Void)?
@@ -1651,19 +1659,21 @@ struct MongoCollectionView: View {
 }
 
 /// A field of the find (filter, projection, sort): a small code editor, so it is coloured and can take several
-/// lines; it grows with its text up to `maxHeight`. ⌘↩ runs the find; Return is a new line.
+/// lines; it grows with its text up to `maxHeight`. Return (or ⌘↩) runs the find; ⇧↩ or ⌥↩ is a new line. It
+/// completes the names of the fields of the documents on screen and the operators (`MongoCompletion`).
 private struct QueryEditor: View {
     @Binding var text: String
     let prompt: String
     var maxHeight: CGFloat = 90
+    var fields: () -> [MongoCompletion.Field] = { [] }
     let run: () -> Void
     @State private var height: CGFloat = 27
 
     var body: some View {
-        CodeEditor(text: $text, language: .javascript, onRun: run, onContentHeight: { h in
+        CodeEditor(text: $text, language: .javascript, onRun: run, returnRuns: true, onContentHeight: { h in
             let next = min(max(27, h), maxHeight)
             if abs(next - height) > 0.5 { height = next }
-        })
+        }, completion: { text, cursor in MongoCompletion.suggest(text: text, cursor: cursor, fields: fields()) })
         .frame(height: height)
         .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -1706,7 +1716,7 @@ private struct QueryFields: View {
         return VStack(spacing: 5) {
             HStack(alignment: .top, spacing: 6) {
                 label("find", bold: true).frame(width: 74, alignment: .trailing)
-                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, run: submit)
+                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, fields: { model.completionFields() }, run: submit)
                 Button { building.toggle() } label: { Image(systemName: "wand.and.stars") }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
@@ -1719,9 +1729,9 @@ private struct QueryFields: View {
             }
             HStack(alignment: .top, spacing: 6) {
                 label("projection").frame(width: 74, alignment: .trailing)
-                QueryEditor(text: $model.projectionText, prompt: "{ name: 1, _id: 0 }", maxHeight: 90, run: submit)
+                QueryEditor(text: $model.projectionText, prompt: "{ name: 1, _id: 0 }", maxHeight: 90, fields: { model.completionFields() }, run: submit)
                 label("sort")
-                QueryEditor(text: $model.sortText, prompt: "{ createdAt: -1 }", maxHeight: 90, run: submit)
+                QueryEditor(text: $model.sortText, prompt: "{ createdAt: -1 }", maxHeight: 90, fields: { model.completionFields() }, run: submit)
                 label("skip")
                 TextField("", text: $skipText, prompt: Text(verbatim: "0"))
                     .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 76).onSubmit(submit)
@@ -1744,7 +1754,10 @@ private struct AggregatePane: View {
     var body: some View {
         VSplitView {
             VStack(spacing: 0) {
-                CodeEditor(text: $model.pipelineText, language: .javascript, onRun: { model.aggregate() })
+                CodeEditor(text: $model.pipelineText, language: .javascript, onRun: { model.aggregate() },
+                           completion: { text, cursor in
+                               MongoCompletion.suggest(text: text, cursor: cursor, fields: model.completionFields(), pipeline: true)
+                           })
                 Divider()
                 BottomBar {
                     Button { model.aggregate() } label: { Label("Run Pipeline", systemImage: "play.fill") }

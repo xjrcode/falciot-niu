@@ -12,7 +12,11 @@ enum CardsDemo {
         TablePrefs.value.mongoCardsRaw = args.contains("raw")
         _ = NSApplication.shared
         NSApp.appearance = NSAppearance(named: args.contains("dark") ? .darkAqua : .aqua)
-        let docs = SelfTestMongoTree.shapedDocs(6)
+        var docs = SelfTestMongoTree.shapedDocs(6)
+        if args.contains("json"), !docs.isEmpty {
+            docs[0]["config"] = .string(#"{"name":"Caf\u00e9 \"A\"","lines":["one\ntwo",3],"on":false,"deep":{"k":1.5}}"#)
+            docs[0]["notes"] = .string("title: Demo\nitems:\n  - a\n  - b\nlimit: 3\n")
+        }
         let actions = DocumentTreeActions()
         let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: args.contains("narrow") ? 760 : 1100, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
@@ -42,7 +46,7 @@ enum CardsDemo {
         if args.contains("debug"), let c = actions.controller as? DocumentCardsController {
             let o = c.table
             print("clip", c.scroll.contentView.bounds.width, "col", o.tableColumns[0].width, "table", o.frame.width, "rows", c.rows.count,
-                  "bar", c.bar.isHidden, c.bar.frame)
+                  "bar", c.bar?.glass.superview != nil, c.bar?.glass.frame ?? .zero)
         }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 1 }
         host.cacheDisplay(in: host.bounds, to: rep)
