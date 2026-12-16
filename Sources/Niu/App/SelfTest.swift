@@ -11,6 +11,14 @@ enum SelfTest {
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         Paths.profile = root.appendingPathComponent("profile", isDirectory: true)
+        // NIU_SELFTEST_ONLY=drivers: the connectors alone, optionally against the test servers.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "drivers" {
+            SelfTestDrivers.run(root, check)
+            SelfTestMultiDB.bigQuery(check)
+            SelfTestTLS.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=grid: the grid's checks alone (a quick run while working on the grid).
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "grid" {
             SelfTestGrid.run(check)
@@ -401,6 +409,7 @@ enum SelfTest {
         SelfTestMultiDB.run(check)
         SelfTestFonts.run(check)
         SelfTestImport.run(root, check)
+        SelfTestDrivers.run(root, check)
         SelfTestTLS.run(check)
         SelfTestMongoSRV.run(check)
         SelfTestConnectFlow.run(check)

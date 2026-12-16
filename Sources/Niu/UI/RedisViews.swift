@@ -489,7 +489,7 @@ final class RedisConsoleModel {
         Task {
             do {
                 let (r, left) = try await session.perform(origin: .user) { () throws -> (RESP, Int?) in
-                    let r = try d.command(args)
+                    let r = try d.command(data: args)
                     guard let home, d.currentDB != home else { return (r, nil) }
                     let other = d.currentDB
                     try? d.select(home)

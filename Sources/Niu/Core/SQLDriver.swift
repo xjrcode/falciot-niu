@@ -34,7 +34,9 @@ enum SQLDialect {
             // E'…' (backslashes doubled), which reads the same either way.
             let q = v.replacingOccurrences(of: "'", with: "''")
             return v.contains("\\") ? "E'" + q.replacingOccurrences(of: "\\", with: "\\\\") + "'" : "'" + q + "'"
-        default:
+        case .sqlite:
+            // SQLite terminates the SQL source at NUL. Keep the value as TEXT even when it contains one.
+            if v.utf8.contains(0) { return "CAST(X'\(Array(v.utf8).hex)' AS TEXT)" }
             return "'" + v.replacingOccurrences(of: "'", with: "''") + "'"
         }
     }

@@ -90,8 +90,11 @@ final class BigQueryDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
     private func token() throws -> String {
         if let t = accessToken, Date() < tokenExpiry { return t }
         if let sa = serviceAccount {
+            guard let url = URL(string: sa.tokenURI), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else {
+                throw DBError("Invalid service-account token URI")
+            }
             let jwt = try Self.makeJWT(account: sa, now: Date())
-            var req = URLRequest(url: URL(string: sa.tokenURI)!)
+            var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             req.httpBody = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=\(jwt)".data(using: .utf8)
@@ -270,11 +273,11 @@ final class BigQueryDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
             json = try request("GET", resultsPath(nil))
         }
         var rows = json["rows"] as? [[String: Any]] ?? []
-        var pageToken = json["pageToken"] as? String
+        var pageToken = Self.pageToken(json["pageToken"])
         while let t = pageToken, rows.count < Self.maxRows {
             let page = try request("GET", resultsPath(t))
             rows += page["rows"] as? [[String: Any]] ?? []
-            pageToken = page["pageToken"] as? String
+            pageToken = Self.pageToken(page["pageToken"])
         }
         var result = ResultSet()
         let fields = (json["schema"] as? [String: Any])?["fields"] as? [[String: Any]] ?? []
@@ -307,13 +310,18 @@ final class BigQueryDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? s
     }
 
+    static func pageToken(_ value: Any?) -> String? {
+        guard let token = value as? String, !token.isEmpty else { return nil }
+        return token
+    }
+
     private func paged(_ path: String, key: String) throws -> [[String: Any]] {
         var out: [[String: Any]] = []
         var token: String?
         repeat {
             let json = try request("GET", path + (token.map { "&pageToken=\(enc($0))" } ?? ""))
             out += json[key] as? [[String: Any]] ?? []
-            token = json["nextPageToken"] as? String
+            token = Self.pageToken(json["nextPageToken"])
         } while token != nil
         return out
     }
@@ -341,8 +349,15 @@ final class BigQueryDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
         let result = box.get()
         if let e = result.2 { throw DBError("Can't reach Google: \(e.localizedDescription)") }
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
-        let json = (result.0.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-        if status >= 400 || json["error"] != nil {
+        return try responseJSON(result.0, status: status)
+    }
+
+    /// An empty or malformed HTTP response must not be interpreted as a successful query with zero rows.
+    static func responseJSON(_ data: Data?, status: Int) throws -> [String: Any] {
+        guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DBError("Invalid JSON response from Google (HTTP \(status))")
+        }
+        if !(200..<300).contains(status) || json["error"] != nil {
             if let err = json["error"] as? [String: Any], let msg = err["message"] as? String { throw DBError(msg) }
             if let msg = json["error_description"] as? String ?? json["error"] as? String { throw DBError(msg) }
             throw DBError("BigQuery answered with HTTP \(status)")
@@ -489,7 +504,9 @@ final class BigQueryDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
         if type == "TIMESTAMP" { s = timestamp(s) }
         guard nested else { return s }
         switch type {
-        case "INTEGER", "INT64", "FLOAT", "FLOAT64", "BOOLEAN", "BOOL": return s
+        case "FLOAT", "FLOAT64":
+            return Double(s)?.isFinite == true ? s : jsonString(s)
+        case "INTEGER", "INT64", "BOOLEAN", "BOOL": return s
         case "JSON": return s
         default: return jsonString(s)
         }

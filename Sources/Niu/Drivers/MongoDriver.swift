@@ -217,6 +217,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         /// How the certificate is checked; nil: not at all (`tlsInsecure`, "Don't check the certificate").
         var trust: TLSTrust?
         var direct: Bool
+        var loadBalanced = false
         var replicaSet: String?
         /// The `mongodb+srv://` name the hosts were looked up for.
         var srvName: String?
@@ -288,11 +289,16 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         let caFile = uri.options["tlscafile"].flatMap { $0.isEmpty ? nil : $0 } ?? config.opt("mongo.tlsCAFile")
         let source = uri.options["authsource"] ?? (uri.database?.isEmpty == false && user != nil ? uri.database! : config.opt("mongo.authSource", "admin"))
         let replicaSet = uri.options["replicaset"].flatMap { $0.isEmpty ? nil : $0 }
+        let balanced = uri.flag("loadBalanced") == true
+        if balanced && (uri.hosts.count != 1 || uri.options["replicaset"] != nil || uri.flag("directConnection") == true
+                        || (Int(uri.options["srvmaxhosts"] ?? "") ?? 0) > 0) {
+            throw DBError(L("loadBalanced=true requires one host and cannot be combined with replicaSet, directConnection=true or a positive srvMaxHosts."))
+        }
         return Plan(hosts: uri.hosts, user: user, password: password, authSource: source,
                     mechanism: uri.options["authmechanism"], tls: tls,
                     trust: tls ? try trust(caFile: caFile, insecure: insecure, checkName: !(uri.flag("tlsAllowInvalidHostnames") ?? false)) : nil,
-                    direct: uri.flag("directConnection") ?? (!uri.isSRV && uri.hosts.count == 1 && replicaSet == nil),
-                    replicaSet: replicaSet, srvName: srvName)
+                    direct: uri.flag("directConnection") ?? (!balanced && !uri.isSRV && uri.hosts.count == 1 && replicaSet == nil),
+                    loadBalanced: balanced, replicaSet: replicaSet, srvName: srvName)
     }
 
     private static func trust(caFile: String, insecure: Bool, checkName: Bool) throws -> TLSTrust? {
@@ -314,18 +320,15 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         for h in p.hosts {
             do {
                 try open(h.host, h.port, p)
-                if let rs = p.replicaSet, case .string(let set)? = hello["setName"], set != rs {
-                    throw DBError(String(format: L("%@ belongs to the replica set %@, not to %@ (replicaSet)."), "\(h.host):\(h.port)", set, rs))
-                }
                 // Follow a replica set to its primary so writes work. Through SSH the primary is reached through the
                 // tunnel too, by the name the set gives it, which the SSH server resolves.
                 let writable = hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true)
-                if !writable, !p.direct, case .string(let primary)? = hello["primary"], let (ph, pp) = Self.hostPort(primary) {
+                if !writable, !p.direct, !p.loadBalanced, case .string(let primary)? = hello["primary"], let (ph, pp) = Self.hostPort(primary) {
                     let saved = socket, savedHello = hello, savedTarget = connectedTo
                     socket = nil
                     do { try open(ph, pp, p) } catch { socket = saved; hello = savedHello; connectedTo = savedTarget }
                 }
-                onSecondary = !(hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true))
+                onSecondary = !p.loadBalanced && !(hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true))
                     && hello["msg"] != .string("isdbgrid")
                 try authenticate(p)
                 socket?.setReadTimeout(300)
@@ -366,6 +369,15 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         socket = s
         connectedTo = "\(host):\(port)"
         do { try handshake(p) } catch { throw Self.helloFailed(error, host: "\(host):\(port)", tls: p.tls) }
+        // Check every connection, including a primary reached by following a member's hello.
+        if let expected = p.replicaSet {
+            guard let actual = hello["setName"]?.stringValue else {
+                throw DBError(String(format: L("%@ did not report the requested replica set %@ (replicaSet)."), "\(host):\(port)", expected))
+            }
+            if actual != expected {
+                throw DBError(String(format: L("%@ belongs to the replica set %@, not to %@ (replicaSet)."), "\(host):\(port)", actual, expected))
+            }
+        }
     }
 
     /// A TLS failure with what to try for it.
@@ -409,6 +421,14 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             ]))),
         ])
         if let u = p.user { cmd["saslSupportedMechs"] = .string("\(p.authSource).\(u)") }
+        if p.loadBalanced {
+            cmd["loadBalanced"] = .bool(true)
+            hello = try runRaw(cmd, db: "admin")
+            guard case .objectId? = hello["serviceId"] else {
+                throw DBError(L("The server does not support loadBalanced=true."))
+            }
+            return
+        }
         do {
             hello = try runRaw(cmd, db: "admin")
         } catch {
@@ -423,6 +443,9 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     private func authenticate(_ p: Plan) throws {
         guard let user = p.user, !user.isEmpty else { return }
         let password = p.password ?? ""
+        guard !user.utf8.contains(0), !password.utf8.contains(0) else {
+            throw DBError("The user and password cannot contain NUL characters")
+        }
         var mechs: [String] = []
         if let m = p.mechanism?.uppercased(), !m.isEmpty {
             guard m == "SCRAM-SHA-256" || m == "SCRAM-SHA-1" else { throw DBError("The \(m) sign-in method isn't supported (use SCRAM-SHA-256 or SCRAM-SHA-1)") }
@@ -435,10 +458,12 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         if mechs.isEmpty { mechs = ["SCRAM-SHA-256", "SCRAM-SHA-1"] }
         var lastError: Error = DBError("Authentication failed")
         for m in mechs {
-            do { try scram(m, user: user, password: password, db: p.authSource); return } catch { lastError = error }
+            do { try scram(m, user: user, password: password, db: p.authSource); return } catch {
+                if socket == nil { throw error }
+                lastError = error
+            }
         }
         // The server answered and refused: a sign-in failure, said as one. A dropped connection stays what it is.
-        guard socket != nil else { throw lastError }
         throw DBError(Self.authMessage(user: user, authSource: p.authSource, server: lastError.localizedDescription))
     }
 
@@ -447,9 +472,42 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             + L("Check the user and the password, and the auth database: a user created in admin needs admin (authSource=admin).")
     }
 
+    /// SCRAM-SHA-256 uses SASLprep for the password only. SHA-1 hashes the original bytes instead.
+    static func preparedPassword(_ password: String) throws -> String {
+        if password.utf8.allSatisfy({ (0x20...0x7e).contains($0) }) { return password }
+        var mapped = ""
+        for u in password.unicodeScalars {
+            switch u.value {
+            // RFC 3454 B.1 and C.1.2, followed by compatibility normalization (RFC 4013).
+            case 0xAD, 0x34F, 0x1806, 0x180B...0x180D, 0x200B...0x200D, 0x2060, 0xFE00...0xFE0F, 0xFEFF: continue
+            case 0xA0, 0x1680, 0x2000...0x200A, 0x202F, 0x205F, 0x3000: mapped.append(" ")
+            default: mapped.unicodeScalars.append(u)
+            }
+        }
+        let text = mapped.precomposedStringWithCompatibilityMapping
+        let invalid = DBError("The password contains characters not allowed by SCRAM-SHA-256")
+        for u in text.unicodeScalars {
+            if u.properties.isNoncharacterCodePoint || u.properties.generalCategory == .privateUse { throw invalid }
+            switch u.value {
+            case 0...0x1F, 0x7F...0x9F, 0x340, 0x341, 0x6DD, 0x70F, 0x180E, 0x200E...0x200F,
+                 0x2028...0x202E, 0x2061...0x2063, 0x206A...0x206F, 0x2FF0...0x2FFB, 0xFFF9...0xFFFD,
+                 0x1D173...0x1D17A, 0xE0001, 0xE0020...0xE007F: throw invalid
+            default: break
+            }
+        }
+        // A string with any RandALCat character must start and end with one and contain no LCat.
+        let rtl = #"[\p{bc=R}\p{bc=AL}]"#
+        if text.range(of: rtl, options: .regularExpression) != nil {
+            guard text.range(of: #"^\#(rtl)"#, options: .regularExpression) != nil,
+                  text.range(of: #"\#(rtl)$"#, options: .regularExpression) != nil,
+                  text.range(of: #"\p{bc=L}"#, options: .regularExpression) == nil else { throw invalid }
+        }
+        return text
+    }
+
     private func scram(_ mech: String, user: String, password: String, db: String) throws {
         let sha1 = mech == "SCRAM-SHA-1"
-        let secret = sha1 ? Hashes.md5Hex(Array("\(user):mongo:\(password)".utf8)) : password
+        let secret = sha1 ? Hashes.md5Hex(Array("\(user):mongo:\(password)".utf8)) : try Self.preparedPassword(password)
         let client = ScramClient(hash: sha1 ? .sha1 : .sha256, user: user, password: secret)
         var reply = try runRaw(BSONDocument([
             ("saslStart", .int32(1)), ("mechanism", .string(mech)),
@@ -474,6 +532,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             ]), db: db)
             rounds += 1
         }
+        guard reply["done"] == .bool(true) else { throw DBError("The server did not finish signing in") }
     }
 
     func close() {
@@ -549,6 +608,11 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         var c = cmd
         c["$db"] = .string(db)
         let reply = try send(c)
+        // A step-down can leave TCP open. Invalidate this selection for the next command. Never
+        // replay the current command: the caller must see the server's original error.
+        if reply["ok"]?.intValue != 1, [10107, 11602, 13435, 13436, 189].contains(reply["code"]?.intValue ?? 0) {
+            close()
+        }
         try Self.check(reply, allowWriteErrors: allowWriteErrors)
         return reply
     }

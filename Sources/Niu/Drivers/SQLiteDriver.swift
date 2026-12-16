@@ -22,6 +22,7 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
     deinit { close() }
 
     func connect() throws {
+        close()
         if path != ":memory:" && !FileManager.default.fileExists(atPath: path) {
             throw DBError("The file \(path) doesn't exist")
         }
@@ -92,6 +93,7 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
 
     func send(_ sql: String) throws -> [ResultSet] {
         guard let db else { throw DBError("The connection is closed") }
+        guard !sql.utf8.contains(0) else { throw DBError("SQLite statements cannot contain a NUL character") }
         var results: [ResultSet] = []
         var remaining = Array(sql.utf8)
         while true {
@@ -153,12 +155,12 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
         case SQLITE_FLOAT: return String(sqlite3_column_double(s, i))
         case SQLITE_BLOB:
             let len = Int(sqlite3_column_bytes(s, i))
-            guard let p = sqlite3_column_blob(s, i) else { return "" }
-            let bytes = [UInt8](UnsafeRawBufferPointer(start: p, count: len))
-            return "0x" + Array(bytes.prefix(4096)).hex
+            guard let p = sqlite3_column_blob(s, i) else { return "0x" }
+            return "0x" + Array(UnsafeRawBufferPointer(start: p, count: min(len, 4096))).hex
         default:
             guard let t = sqlite3_column_text(s, i) else { return "" }
-            return String(cString: t)
+            let bytes = UnsafeBufferPointer(start: t, count: Int(sqlite3_column_bytes(s, i)))
+            return String(decoding: bytes, as: UTF8.self)
         }
     }
 
@@ -179,27 +181,30 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
             throw DBError(String(cString: sqlite3_errmsg(db)))
         }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_exec(db, "BEGIN", nil, nil, nil)
+        func check(_ rc: Int32) throws {
+            guard rc == SQLITE_OK else { throw DBError(String(cString: sqlite3_errmsg(db))) }
+        }
+        try check(sqlite3_exec(db, "BEGIN", nil, nil, nil))
+        var committed = false
+        defer { if !committed { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
         for row in rows {
-            sqlite3_reset(stmt)
+            try check(sqlite3_reset(stmt))
             for i in 0..<columns.count {
                 let idx = Int32(i + 1)
-                guard i < row.count, let v = row[i] else { sqlite3_bind_null(stmt, idx); continue }
-                switch types[i] {
-                case "INTEGER":
-                    if let n = Int64(v) { sqlite3_bind_int64(stmt, idx, n) } else { sqlite3_bind_text(stmt, idx, v, -1, SQLITE_TRANSIENT_PTR) }
-                case "REAL":
-                    if let d = Double(v) { sqlite3_bind_double(stmt, idx, d) } else { sqlite3_bind_text(stmt, idx, v, -1, SQLITE_TRANSIENT_PTR) }
-                default:
-                    sqlite3_bind_text(stmt, idx, v, -1, SQLITE_TRANSIENT_PTR)
+                guard i < row.count, let v = row[i] else { try check(sqlite3_bind_null(stmt, idx)); continue }
+                if types[i] == "INTEGER", let n = Int64(v) {
+                    try check(sqlite3_bind_int64(stmt, idx, n))
+                } else if types[i] == "REAL", let d = Double(v) {
+                    try check(sqlite3_bind_double(stmt, idx, d))
+                } else {
+                    try check(sqlite3_bind_text64(stmt, idx, v, UInt64(v.utf8.count), SQLITE_TRANSIENT_PTR, UInt8(SQLITE_UTF8)))
                 }
             }
             if sqlite3_step(stmt) != SQLITE_DONE {
-                let msg = String(cString: sqlite3_errmsg(db))
-                sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-                throw DBError(msg)
+                throw DBError(String(cString: sqlite3_errmsg(db)))
             }
         }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
+        try check(sqlite3_exec(db, "COMMIT", nil, nil, nil))
+        committed = true
     }
 }

@@ -30,7 +30,7 @@ enum SelfTestMultiDB {
     // MARK: offline
 
     /// What a dataset's connection sends (no server: BigQuery is checked offline only).
-    private static func bigQuery(_ check: (Bool, String) -> Void) {
+    static func bigQuery(_ check: (Bool, String) -> Void) {
         let body = BigQueryDriver.queryBody(sql: "SELECT * FROM orders", project: "my-proj", dataset: "sales", location: "EU")
         let ds = body["defaultDataset"] as? [String: String]
         check(ds == ["projectId": "my-proj", "datasetId": "sales"] && body["query"] as? String == "SELECT * FROM orders"

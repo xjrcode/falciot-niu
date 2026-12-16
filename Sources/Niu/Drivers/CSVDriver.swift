@@ -21,7 +21,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
     private(set) var files: [String: URL] = [:]
     /// How each file is written, as it was read.
     private(set) var formats: [String: CSVFileFormat] = [:]
-    private let log = CSVWriteLog()
+    private var log = CSVWriteLog()
     /// Tables whose next write may replace a file changed on disk (Overwrite, after `conflict`).
     private var overwrite: Set<String> = []
     /// The table whose file had changed on disk, when the last write was refused for that (see `takeConflict`).
@@ -36,6 +36,9 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
     }
 
     func connect() throws {
+        close()
+        var ready = false
+        defer { if !ready { close() } }
         try engine.connect()
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
@@ -50,7 +53,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
             urls = [URL(fileURLWithPath: path)]
         }
         for url in urls { try load(url) }
-        guard let db = engine.db else { return }
+        guard let db = engine.db else { throw DBError("The connection is closed") }
         let ctx = Unmanaged.passUnretained(log).toOpaque()
         sqlite3_set_authorizer(db, { ctx, code, a1, a2, _, _ in
             if let ctx { Unmanaged<CSVWriteLog>.fromOpaque(ctx).takeUnretainedValue().note(code, a1, a2) }
@@ -67,9 +70,18 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
         }, ctx)
         log.recording = true
         engine.statementRunner = { [unowned self] s, step in try self.run(s, step) }
+        ready = true
     }
 
-    func close() { engine.close() }
+    func close() {
+        engine.statementRunner = nil
+        engine.close()
+        log = CSVWriteLog()
+        files.removeAll()
+        formats.removeAll()
+        overwrite.removeAll()
+        conflict = nil
+    }
 
     private func tableName(for url: URL) -> String {
         var base = url.deletingPathExtension().lastPathComponent

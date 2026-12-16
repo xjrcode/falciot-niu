@@ -41,6 +41,8 @@ final class Socket {
     deinit { close() }
 
     var isOpen: Bool { connection != nil }
+    /// Only a failure known before submitting a query allows a transparent reconnect.
+    var canSend: Bool { isOpen && !wire.hasFailed }
 
     /// `tlsLater`: the protocol talks in plain text before `startTLS` (PostgreSQL's SSLRequest,
     /// MySQL's SSL request, SQL Server's PRELOGIN).
@@ -385,6 +387,7 @@ private final class Wire: @unchecked Sendable {
     var currentMode: Mode { locked { mode } }
     var isUndecided: Bool { locked { mode == .undecided } }
     var hasInput: Bool { locked { !inbox.isEmpty } }
+    var hasFailed: Bool { locked { failure != nil } }
     var handshakeFraming: TLSFraming? { locked { framing } }
 
     // MARK: connection and framer events
