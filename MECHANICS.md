@@ -212,6 +212,17 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   breadcrumb leads back). A field's view is named by its document and path, so text typed and not committed is
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
+- MongoDB query builder (`MongoQueryBuilder`, the wand beside the find field, a popover): conditions of field,
+  operator (= ≠ > ≥ < ≤, contains, starts with, is one of, exists, does not exist, is null) and value, all (AND) or
+  any (OR); the fields returned (with Hide _id); and the sort (fields, ascending or descending). Fields are picked
+  from the dotted paths of the documents on the page (objects opened three levels, arrays not; up to 400) or typed.
+  A value is read by the field's type on the page: text for a string field, an ObjectId for 24 hex digits in an
+  ObjectId field, a date for an ISO date in a date field; otherwise shell syntax (`42`, `true`, `null`) and, failing
+  that, the text itself. Text searches are escaped regular expressions, case-insensitive. All conditions go in one
+  document, `$and` when a field repeats, `$or` for any; a condition without a field is left out. The popover shows
+  the find it would write; Apply replaces the find, projection and sort fields and runs it (asking first with staged
+  edits, as any find). It does not read an existing find back into conditions; its state lasts while the tab does.
+  The limit stays the page size of the bottom bar.
 - The sheet that sets one MongoDB value edits a string as its own text (`DocEdit.plain`: real line breaks, no quotes
   or escapes, no Format button, saved as typed); other values stay in shell syntax.
 - Grid cells (every grid) have a tooltip with the whole value when the cell does not show it all (wider than its
@@ -781,6 +792,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     too. The count and paging are unchanged. Foreign-key arrows and "referenced by" marks show on the columns read.
   - The Row panel and Copy as SQL INSERT have the columns read only (the others were not fetched). Export reads its
     own rows: its sheet offers every column, those not read start unticked.
+  - The Row panel in its Table order lists the fields as the grid has its columns, an order dragged there included
+    (`RowDetail.ordered`); in A–Z it goes by name whatever the grid does.
   - With A–Z the grid's columns come by name. An order dragged in the grid (below) goes over the order chosen here:
     it stays when Apply only changes the columns shown (a column shown again comes back where it was), and gives way
     when Apply changes the order (Table ↔ A–Z), which can be dragged again afterwards.

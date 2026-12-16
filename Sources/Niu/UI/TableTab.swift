@@ -1809,7 +1809,15 @@ struct RowDetail: View {
 
     /// The fields `cols` (grid columns) in the panel's order.
     static func ordered(_ m: TableTabModel, _ cols: [Int], _ order: TableSettings.ColumnOrder) -> [Int] {
-        ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
+        // "Table" is the grid as it stands: with columns dragged there (`columnOrder`), the fields follow them.
+        if order == .table, let dragged = m.columnOrder, !dragged.isEmpty {
+            let name = { (i: Int) in i < m.grid.columns.count ? m.grid.columns[i].name : "" }
+            var byName: [String: Int] = [:]
+            for i in cols where byName[name(i)] == nil { byName[name(i)] = i }
+            let arranged = GridColumns.arranged(dragged, shown: cols.map(name)).compactMap { byName[$0] }
+            if arranged.count == cols.count { return arranged }
+        }
+        return ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
     }
 
     private static let topID = "rowpanel-top"

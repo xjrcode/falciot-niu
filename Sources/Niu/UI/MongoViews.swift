@@ -225,6 +225,22 @@ final class MongoCollectionModel: PendingSource {
     /// Find (the button, ⌘↩, Return in a query field): asks first when there are staged edits.
     func userFind(resetPage: Bool = false) { guarded { [weak self] in self?.find(resetPage: resetPage) } }
 
+    /// The query builder's conditions, fields and sort, kept while the tab lives (`MongoQueryBuilderView`).
+    var builder = MongoQueryBuilder.State()
+
+    /// Writes the builder's find, projection and sort into their fields (replacing what they had) and runs it.
+    func applyBuilder() {
+        let known = MongoQueryBuilder.fields(docs)
+        let t = MongoQueryBuilder.texts(builder, samples: Dictionary(known.map { ($0.path, $0.sample) }, uniquingKeysWith: { a, _ in a }))
+        guarded { [weak self] in
+            guard let self else { return }
+            self.filterText = t.filter
+            self.projectionText = t.projection
+            self.sortText = t.sort
+            self.find(resetPage: true)
+        }
+    }
+
     func run() {
         switch section {
         case .documents: find()
@@ -1600,6 +1616,7 @@ struct MongoCollectionView: View {
 private struct QueryFields: View {
     @Bindable var model: MongoCollectionModel
     @State private var more = false
+    @State private var building = false
 
     var body: some View {
         VStack(spacing: 5) {
@@ -1608,6 +1625,12 @@ private struct QueryFields: View {
                 TextField("", text: $model.filterText, prompt: Text(verbatim: "{ field: 'value' }"))
                     .font(Theme.codeMono).textFieldStyle(.roundedBorder)
                     .onSubmit { model.userFind(resetPage: true) }
+                Button { building.toggle() } label: { Image(systemName: "wand.and.stars") }
+                    .buttonStyle(.borderless)
+                    .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
+                    .popover(isPresented: $building, arrowEdge: .bottom) {
+                        MongoQueryBuilderView(model: model) { building = false }
+                    }
                 Button { more.toggle() } label: { Image(systemName: more ? "chevron.up" : "slider.horizontal.3") }
                     .buttonStyle(.borderless).iconControl(L("Projection and sort"))
                 Button("Find") { model.userFind(resetPage: true) }.keyboardShortcut(.return, modifiers: .command).primaryButton()
