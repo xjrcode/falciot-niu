@@ -10,23 +10,136 @@ files in a folder you choose: no account, no cloud, no telemetry.
 
 ![Niu](docs/img/hero-light.png)
 
-## What it does
+## Contents
 
-- **Nine kinds of data in one window:** PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV files, BigQuery, Redis
-  and MongoDB.
-- **Browse and edit rows:** filters, sorting, paging, foreign keys you can follow, and changes staged for review
-  before anything is written.
-- **Structure:** tables, columns, indexes and constraints, changed with the SQL shown first.
-- **SQL editor** with completion that knows your schema, formatting, history and saved queries.
-- **MongoDB** as a tree, as JSON or as a table, with a shell, aggregations and indexes; copy a collection to another
-  connection without exporting it. **Redis** keys of every type, a console, and Bull / BullMQ queues.
-- **Backups and restores** that check before they write.
-- **Connections, organised:** groups, environment tags, filter and sort, SSH tunnels through your Mac's own ssh, and
-  verified TLS. Import the connections you already have in TablePlus, DBeaver or Studio 3T.
-- **MCP server** so an AI assistant can read your data. It is off until you turn it on and never leaves your Mac.
-- English, Spanish and Catalan.
+- [Careful with your data](#careful-with-your-data)
+- [Engines](#engines)
+- [Rows](#rows)
+- [Structure](#structure)
+- [SQL editor](#sql-editor)
+- [MongoDB](#mongodb)
+- [Redis and queues](#redis-and-queues)
+- [Backups and restores](#backups-and-restores)
+- [Connections](#connections)
+- [AI assistants (MCP)](#ai-assistants-mcp)
+- [Look and feel](#look-and-feel)
+- [Install](#install) · [Build it yourself](#build-it-yourself) · [Privacy](#privacy)
 
 The [website](https://xjrcode.github.io/falciot-niu/) shows all of it with screenshots.
+
+## Careful with your data
+
+A database client can do real damage in one click, so Niu shows what is about to happen and waits.
+
+- **Edits wait for review.** Every change to a row or a document is staged. Review Changes shows the exact
+  statements, and a save runs in one transaction where the engine allows it.
+- **Structure shows its SQL.** Columns, indexes, keys, triggers and views are changed from forms, and you read the
+  SQL before it runs.
+- **Restores look first.** A backup is only renamed into place when it is complete. A database that is not empty is
+  inspected before a restore, and nothing is dropped unless you tick it.
+- **Production asks twice.** Restoring into a connection tagged Production needs an explicit confirmation, and an AI
+  assistant can only ever read it.
+
+## Engines
+
+Each engine is spoken to directly by Niu's own drivers, so there is nothing else to install.
+
+| Engine | What you get |
+| --- | --- |
+| PostgreSQL | Tables, views, materialized views, functions, sequences, enum types, roles and replication slots |
+| MySQL and MariaDB | Tables, views, functions and procedures, triggers, ENUM columns, users and privileges |
+| SQL Server | Tables, views and triggers, with paging, filters and saving done the SQL Server way |
+| SQLite | A database file opened directly, from Niu or from Finder, in SQLite's defensive mode |
+| CSV | A file or a folder of `.csv`, `.tsv` and `.txt` files, queried with SQL and saved back to the file |
+| BigQuery | Projects and datasets with a service-account key or your Mac's gcloud sign-in |
+| Redis | Keys of every type with their TTL, a console, Bull and BullMQ queues. Works with Valkey |
+| MongoDB | Collections as a tree, as JSON or as a table, with a shell, aggregations and indexes |
+
+Several databases of one server open side by side, each with its own tabs.
+
+## Rows
+
+![Rows](docs/img/filters-light.png)
+
+- A fast grid with a row panel beside it.
+- **Filters without typing SQL:** column, operator and value rows joined with AND or OR, raw SQL when you need it,
+  and "Filter by This Value" from a right-click on a cell. A table's filters and sort are remembered.
+- **Foreign keys you can follow:** jump to the referenced row, or see the rows that point at this one.
+- **Your columns:** choose which columns a table reads, drag titles to reorder them; both are remembered per table.
+- **Export and import:** CSV, JSON and SQL INSERT out; CSV in, with a dry run before anything is written.
+- **CSV files are saved in place,** keeping their delimiter, encoding, line breaks and header; Niu asks first if the
+  file changed on disk.
+
+## Structure
+
+- Columns, indexes and keys, staged like row edits.
+- Triggers, sequences and enum types, created, edited and dropped from a form.
+- Auto-increment and identity: see the next value and change it, with a warning when it is too low.
+- View definitions edited in the SQL editor.
+- Table information (row counts, sizes, activity) from the catalog, never counted unless you ask.
+
+## SQL editor
+
+![SQL editor](docs/img/completion-light.png)
+
+- **Completion from your schema:** tables, columns, aliases, functions and enum labels, matched at the start of a
+  word, anywhere inside or as letters in order. Only the columns of the tables your query names are offered.
+- **The statement that will run is marked** when the editor holds several (⌘↩ runs it).
+- **Format** (⌘I) changes nothing but whitespace and the case of keywords.
+- **History and saved queries** beside the editor, searchable.
+- **Query log** (⌥⇧⌘C): the statements sent on every connection, filtered by connection, by who sent it or by text.
+
+## MongoDB
+
+![MongoDB](docs/img/mongo-tree-light.png)
+
+A collection opens in three ways, switched with one control, sharing the same colours and staged edits:
+
+- **Tree:** each value with its BSON type, any field pinned as a column, values edited in place.
+- **JSON:** coloured Extended JSON with line numbers, folding and find.
+- **Table:** sort from a header, flatten an object into columns, drill into an object or array at any depth.
+
+Plus filters in shell syntax (`ObjectId('…')`, `ISODate('…')`, unquoted keys), a shell, aggregations, indexes, import
+and export (JSON, NDJSON, CSV), and copying a collection from one server to another with every type, `_id` and index.
+
+## Redis and queues
+
+Strings, hashes, lists, sets, sorted sets and streams with their TTL, and a console. Bull and BullMQ queues kept in
+Redis get their own view and a queue board with each queue's completed, active, pending and failed jobs, refreshed
+every few seconds, with retry, promote and clean.
+
+## Backups and restores
+
+PostgreSQL, MySQL, MariaDB, SQLite and MongoDB, with Niu's own engine (it works through SSH tunnels and TLS with
+nothing to install) or the official tools when they are on your Mac. A plain SQL file is read before it runs, and any
+command outside a short list of harmless ones stops the restore until you decide.
+
+## Connections
+
+- **Environment tags** from Local to Production, a sidebar section per environment, and groups.
+- **SSH tunnels** through your Mac's own `ssh`: your config, aliases, ProxyJump, the agent and known_hosts work as in
+  Terminal.
+- **TLS, verified:** the server's certificate and name are checked; a self-signed server needs an explicit,
+  per-connection opt-out.
+- **Passwords:** encrypted, each bound to the server it was saved for, and by default kept out of the connection
+  files so the data folder can live in a git repository.
+- **Import** the connections you already have in TablePlus, DBeaver or Studio 3T.
+
+## AI assistants (MCP)
+
+Niu includes a local [Model Context Protocol](https://modelcontextprotocol.io/) server, off until you switch it on.
+An assistant on your Mac can list connections, look at tables and run queries through Niu.
+
+- Read-only unless you allow writes; connections tagged Production are always read-only.
+- Loopback only, and every call needs a token that Niu generates.
+- Passwords, connection strings and key files are never part of what it returns.
+- Every statement it sends shows up in the query log with an MCP badge.
+- Settings › MCP adds Niu to Claude Code or Codex in one click, and removes it again.
+
+## Look and feel
+
+Built with SwiftUI and AppKit. Light or dark, tabs on top or on the side, a sidebar in three densities, one font for
+data and another for code, and optional **Liquid Glass** panels (Settings › Appearance). English, Spanish and Catalan.
 
 ## Install
 

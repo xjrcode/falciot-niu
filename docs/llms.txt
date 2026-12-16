@@ -1,0 +1,31 @@
+# Niu
+
+> Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV files, BigQuery, Redis and MongoDB. Connections are plain YAML files in a folder the user chooses. No account, no cloud, no telemetry.
+
+- Platform: macOS 26 or later, Apple silicon. Signed with a Developer ID and notarised by Apple. Updates itself.
+- Price and licence: free, Apache License 2.0.
+- Languages: English, Spanish, Catalan.
+
+## Features
+
+- Engines: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV and TSV files queried with SQL, BigQuery, Redis (and Valkey), MongoDB. Niu's own drivers; nothing else to install.
+- Rows: a grid with a row panel, filters without SQL, sorting, paging, foreign keys followed in both directions, column order and chosen columns remembered per table. Export CSV, JSON and SQL INSERT; import CSV with a dry run.
+- Safety: every row edit and structure change is staged and shown as the exact statements in Review Changes before it is saved; saves run in one transaction where the engine allows it.
+- Structure: columns, indexes, keys, triggers, sequences, enum types, view definitions, auto-increment values, table information.
+- SQL editor: completion from the database's catalog, formatting, the statement that will run is marked, searchable history, saved queries.
+- MongoDB: tree, Extended JSON and table views, filters in shell syntax, shell, aggregations, indexes, staged edits, import and export (JSON, NDJSON, CSV), copying collections between servers.
+- Redis: keys of every type with TTL, a console, Bull and BullMQ queues with a queue board, retry, promote and clean.
+- Backups and restores: PostgreSQL, MySQL, MariaDB, SQLite and MongoDB, with Niu's own engine or the official tools; a restore inspects a non-empty database first and Production asks twice.
+- Connections: groups, environment tags from Local to Production, SSH tunnels through the Mac's own ssh, verified TLS, import from TablePlus, DBeaver and Studio 3T.
+- AI assistants: a local Model Context Protocol (MCP) server, off by default, loopback only, token required, read-only unless allowed, Production always read-only, secrets never returned.
+- Query log: every statement sent on every connection, including those of an MCP client.
+- Appearance: light, dark, optional Liquid Glass panels, tabs on top or on the side, separate fonts for data and code.
+
+## Links
+
+- [Website](https://xjrcode.github.io/falciot-niu/)
+- [Download (latest release)](https://github.com/xjrcode/falciot-niu/releases/latest)
+- [Source code](https://github.com/xjrcode/falciot-niu)
+- [Changelog](https://github.com/xjrcode/falciot-niu/blob/main/CHANGELOG.md)
+- [How each part behaves (MECHANICS.md)](https://github.com/xjrcode/falciot-niu/blob/main/MECHANICS.md)
+- Sibling app for APIs: [Vola](https://xjrcode.github.io/falciot-vola/)
