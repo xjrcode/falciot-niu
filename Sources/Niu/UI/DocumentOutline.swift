@@ -458,8 +458,14 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
                 t.toolTip = TooltipText.make(n.value.isContainer ? summary : copyText(of: n.value))
             }
             // A date, or a text that is one: when it is, said every way (`DateHint`).
-            if case .datetime(let ms) = n.value { t.toolTip = DateHint.tip(ms) }
-            else if case .string(let text) = n.value, let tip = DateHint.tip(text: text) { t.toolTip = tip }
+            let moment: DateHint.Moment?
+            if case .datetime(let ms) = n.value { moment = DateHint.Moment(ms: ms, zoned: true) }
+            else if case .string(let text) = n.value { moment = DateHint.parse(text) }
+            else { moment = nil }
+            if moment != nil { t.toolTip = nil }
+            // Its card when the pointer rests on it (`DateHintPanel`); the cell is reused, so always set.
+            if cell.dateHover == nil, moment != nil { cell.dateHover = DateHover(view: t) }
+            cell.dateHover?.moment = { moment }
         case "type":
             t.stringValue = n.typeLabel
             t.font = .systemFont(ofSize: compact ? 9.5 : 11)
@@ -609,6 +615,8 @@ final class DocumentOutlineView: NSOutlineView {
 /// (the type colours, red strings included, do not read on the accent) and the pending mark gives way to the
 /// selection; otherwise the type colour and the mark show.
 final class TreeCell: NSTableCellView {
+    /// The value cell's date card, once a date has been in it.
+    var dateHover: DateHover?
     private var textColor: NSColor?
     private var mark: NSColor?
 

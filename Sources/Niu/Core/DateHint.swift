@@ -1,6 +1,6 @@
 import Foundation
 
-/// What hovering a date says, wherever a date is shown (a table's cell, a document's field): how long ago or in how
+/// What a date's card says (`DateHintPanel`), wherever a date is shown (a table's cell, a document's field): how long ago or in how
 /// long it is, the moment in UTC, in the Mac's time zone, and as a timestamp.
 ///
 /// A text is a date when it is one whole: `2024-05-01`, `2024-05-01 10:00:00`, `2024-05-01T10:00:00.123Z`, with a
@@ -93,21 +93,11 @@ enum DateHint {
         relative.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000), relativeTo: now)
     }
 
-    /// The hint of a moment. `zoned` false adds that the value had no zone and was read as UTC.
-    static func tip(_ ms: Int64, zoned: Bool = true, now: Date = Date(), zone: TimeZone = .current) -> String {
+    /// The moment written every way: in UTC, in `zone` (with its name) and as a timestamp.
+    static func lines(_ ms: Int64, zone: TimeZone = .current) -> (utc: String, zone: String, local: String, seconds: String, milliseconds: String) {
         let d = Date(timeIntervalSince1970: Double(ms) / 1000)
         let local = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: zone).format(d)
         let s = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
-        var out = ago(ms, now: now)
-            + "\nUTC  " + (MongoJSON.isoString(ms: ms) ?? "?")
-            + "\n" + zone.identifier + "  " + local
-            + "\nTimestamp  " + String(s) + " s  ·  " + String(ms) + " ms"
-        if !zoned { out += "\n" + L("The value has no time zone: read as UTC.") }
-        return out
-    }
-
-    /// The hint of a text that is a date; nil when it is not one.
-    static func tip(text: String) -> String? {
-        parse(text).map { tip($0.ms, zoned: $0.zoned) }
+        return (MongoJSON.isoString(ms: ms) ?? "?", zone.identifier, local, String(s), String(ms))
     }
 }

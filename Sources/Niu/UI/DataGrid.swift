@@ -816,7 +816,7 @@ struct DataGrid: NSViewRepresentable {
         private var dateIDsKey = ""
         private var dateIDsFound: Set<String> = []
         /// The table columns ("c<data column>") whose values are dates: the first value of the column that is not
-        /// empty, in its first rows, reads as one (`DateHint`). Their cells have the date's hint. Looked at again when
+        /// empty, in its first rows, reads as one (`DateHint`). Their cells show the date's card. Looked at again when
         /// the data changes.
         var dateIDs: Set<String> {
             let key = "\(data.version) \(data.rowSet) \(data.columns.count) \(data.rows.count)"
@@ -836,11 +836,11 @@ struct DataGrid: NSViewRepresentable {
             return found
         }
 
-        /// The hint of the cell of `row` in the table column `id`, when its value is a date.
-        func dateTip(row: Int, id: String) -> String? {
+        /// The date the cell of `row` in the table column `id` is, when it is one.
+        func dateMoment(row: Int, id: String) -> DateHint.Moment? {
             guard let ci = Int(id.dropFirst()), row >= 0, row < data.rows.count, ci < data.rows[row].count,
                   let v = data.rows[row][ci] else { return nil }
-            return DateHint.tip(text: v)
+            return DateHint.parse(v)
         }
 
         /// Fills a row view with its row's cells.

@@ -2217,3 +2217,5 @@
 "Edit as Text" = "Edita com a text";
 "Write the value in shell syntax, to set another type or null" = "Escriu el valor en sintaxi de shell, per posar-hi un altre tipus o null";
 "The value has no time zone: read as UTC." = "El valor no té zona horària: es llegeix com a UTC.";
+"Seconds" = "Segons";
+"Milliseconds" = "Mil·lisegons";

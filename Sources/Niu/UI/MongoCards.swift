@@ -873,6 +873,12 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
         let open = isRoot ? isOpen(item) : isExpanded(item)
         let c = content(item, open: open)
         cell.label.toolTip = c.tip
+        // A date, or a text that is one, shows its card when the pointer rests on it (`DateHintPanel`).
+        switch n.value {
+        case .datetime(let ms) where !isRoot: cell.date = DateHint.Moment(ms: ms, zoned: true)
+        case .string(let t) where !isRoot && !raw: cell.date = DateHint.parse(t)
+        default: cell.date = nil
+        }
         cell.label.attributedStringValue = c.text
         cell.sideTip = c.sideTip
         cell.show(doc: isRoot ? n.docIndex : nil, open: open, branch: isRoot ? canOpen(item) || open : isBranch(item), side: c.side,
@@ -969,11 +975,9 @@ final class DocumentCardsController: NSObject, NSTableViewDataSource, NSTableVie
                 // A text that is a date says how long ago (or in how long) like a date does.
                 if !raw, let m = DateHint.parse(text) {
                     add("   " + Self.dateText(m.ms).ago, .tertiaryLabelColor, regular, row)
-                    tip = DateHint.tip(m.ms, zoned: m.zoned)
                 }
             case .datetime:
                 write(n.value, max: 300, row)
-                if case .datetime(let ms) = n.value { tip = DateHint.tip(ms) }
             default:
                 write(n.value, max: 300, row)
             }
@@ -1190,6 +1194,9 @@ final class CardLabel: NSTextField, NSTextViewDelegate {
 
     override func menu(for event: NSEvent) -> NSMenu? { rowMenu ?? super.menu(for: event) }
 
+    /// The plain pointer, not the text one: the lines are things to click first, text to select second.
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+
     /// While some of the text is selected (the field editor is in): the item's menu, with Copy for the selection first.
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         guard let m = rowMenu else { return menu }
@@ -1243,7 +1250,7 @@ final class CardButtons {
         b.isBordered = false
         b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         b.imageHugsTitle = true
-        b.contentTintColor = .secondaryLabelColor
+        b.contentTintColor = .labelColor
         b.font = .systemFont(ofSize: 11, weight: .medium)
         b.toolTip = tip
         b.setAccessibilityLabel(tip)
@@ -1345,6 +1352,9 @@ final class CardCell: NSView {
     private var top: NSLayoutConstraint?
     private var doc: Int?, isOpen = false, canOpen = true
     var sideTip: String? { didSet { type.toolTip = sideTip } }
+    /// The date this line is, when it is one.
+    var date: DateHint.Moment?
+    private var dateHover: DateHover?
     /// The fill of a staged change, and whether it is the selected item.
     private var mark: NSColor? { didSet { needsDisplay = true } }
     var selected = false { didSet { if selected != oldValue { needsDisplay = true } } }
@@ -1379,6 +1389,7 @@ final class CardCell: NSView {
         wantsLayer = true
         label.controller = controller
         label.isSelectable = true
+        dateHover = DateHover(view: label) { [weak self] in self?.date }
         label.allowsEditingTextAttributes = true
         label.cell?.wraps = true
         label.cell?.isScrollable = false
