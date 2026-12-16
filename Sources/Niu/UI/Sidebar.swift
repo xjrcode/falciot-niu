@@ -355,9 +355,19 @@ extension View {
 
 private struct PathIndent: ViewModifier {
     @Environment(\.sidebarPath) private var path
+    @Environment(\.sidebarDisclosure) private var disclosure
     func body(content: Content) -> some View {
         let _ = MainStallWatch.count("sidebar: leveled modifier")
-        return content.sidebarIndent(level: path.count).frame(maxWidth: .infinity, alignment: .leading).sidebarDensityRow()
+        let row = content.sidebarIndent(level: path.count).frame(maxWidth: .infinity, alignment: .leading)
+        // A folder's label (the Databases not open): a double click opens or closes it, like its chevron. One tap
+        // gesture that reads the click count, as the rows do, so nothing waits for the double-click interval.
+        if let disclosure {
+            row.contentShape(Rectangle())
+                .gesture(TapGesture().onEnded { if NSApp.currentEvent?.clickCount == 2 { disclosure.toggle() } })
+                .sidebarDensityRow()
+        } else {
+            row.sidebarDensityRow()
+        }
     }
 }
 

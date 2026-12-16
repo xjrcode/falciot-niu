@@ -100,8 +100,8 @@ final class DateHintPanel {
 
     @MainActor
     private final class InsideTracker: NSObject {
-        @objc func mouseEntered(with event: NSEvent) { DateHintPanel.shared.pointerInside(true) }
-        @objc func mouseExited(with event: NSEvent) { DateHintPanel.shared.pointerInside(false) }
+        @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { DateHintPanel.shared.pointerInside(true) }
+        @objc(mouseExited:) func mouseExited(with event: NSEvent) { DateHintPanel.shared.pointerInside(false) }
     }
 }
 
@@ -133,13 +133,16 @@ final class DateHover: NSObject {
         DateHintPanel.shared.leave(self)
     }
 
-    @objc func mouseEntered(with event: NSEvent) {
+    // A tracking area sends its owner `mouseEntered:` and `mouseExited:`: the Objective-C names are given here,
+    // since on a class that is not a responder Swift would name these methods `mouseEnteredWith:` and they would
+    // never be called.
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {
         guard let view, let window = view.window, let m = moment() else { return }
         let r = view.convert(rect ?? view.visibleRect, to: nil)
         DateHintPanel.shared.enter(self, m, at: window.convertToScreen(r))
     }
 
-    @objc func mouseExited(with event: NSEvent) { DateHintPanel.shared.leave(self) }
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) { DateHintPanel.shared.leave(self) }
 }
 
 private struct DateHintCard: View {

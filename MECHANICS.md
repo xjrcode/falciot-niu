@@ -261,6 +261,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   no document of the page has is not offered. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
   line (`CodeEditor.returnRuns`); with the list open Return takes the candidate. Tab there goes to the next field
   and ⇧Tab to the one before (the window's key view loop), instead of indenting.
+- Sidebar folder labels that are not selectable rows (the "Databases" not open of a connection, drawn with
+  `sidebarLeveled`): a double click on the label opens or closes the folder, like its chevron (`PathIndent`).
 - Dates' card (`DateHint`, `DateHintPanel`), everywhere a date shows: the pointer resting on it shows a small
   glass panel (not a tooltip, so the pointer can go into it) with how long ago or in how long it is, the moment in
   UTC, in the Mac's time zone and as seconds and milliseconds; a click on a line copies it. It leaves when the

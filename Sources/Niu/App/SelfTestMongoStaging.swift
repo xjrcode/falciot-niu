@@ -441,6 +441,21 @@ enum SelfTestMongoStaging {
         check(sameSecond == .datetime(at) && another == .datetime(1_700_000_060_000) && before1970 == .datetime(-1_500)
               && MongoCollectionModel.DocEdit.Pick.bool(true).value == .bool(true),
               "edit: a date left on its second keeps its milliseconds, a changed one is whole seconds")
+        // The dates' card (`DateHint`, `DateHover`).
+        let at2 = { (t: String) in DateHint.parse(t) }
+        check(at2("2023-11-14T22:13:20Z") == .init(ms: 1_700_000_000_000, zoned: true)
+              && at2("2023-11-14 22:13:20.5") == .init(ms: 1_700_000_000_500, zoned: false)
+              && at2("2023-11-15T00:13:20.123+02:00") == .init(ms: 1_700_000_000_123, zoned: true)
+              && at2("2023-11-14 17:13:20-05") == .init(ms: 1_700_000_000_000, zoned: true)
+              && at2("1970-01-01") == .init(ms: 0, zoned: false) && at2("1969-12-31T23:59:59Z")?.ms == -1000
+              && at2("2024-02-29")?.ms == 1_709_164_800_000,
+              "date hint: a text that is a date is read, with its zone or as UTC")
+        check(at2("2023-02-29") == nil && at2("2023-13-01") == nil && at2("2023-11-14T25:00:00Z") == nil && at2("2023-11-14 x") == nil
+              && at2("hello world") == nil && at2("") == nil && at2("2023-11-14T22:13:20Zx") == nil && at2("12345678901") == nil,
+              "date hint: a text that is not a date is not read as one")
+        check(DateHover.instancesRespond(to: NSSelectorFromString("mouseEntered:"))
+              && DateHover.instancesRespond(to: NSSelectorFromString("mouseExited:")),
+              "date hint: a place with a date answers the tracking area's messages")
         check(MongoPrefs.collectionKey(connection: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, db: "shop", collection: "orders")
               == "00000000-0000-0000-0000-000000000001/shop/orders", "settings: pins are kept per connection, database and collection")
     }
