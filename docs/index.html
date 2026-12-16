@@ -264,8 +264,8 @@
     <img src="img/icon.png" alt="" width="36" height="36">
     <strong>Niu</strong>
     <nav aria-label="Sections">
-      <a href="#careful">Careful</a>
       <a href="#features">Features</a>
+      <a href="#queues">Queues</a>
       <a href="#privacy">Privacy</a>
       <a href="#more">More</a>
       <a href="#faq">FAQ</a>
@@ -289,23 +289,23 @@
     <div class="stage" id="stage" aria-label="A walk through Niu">
       <div class="frame">
         <figure class="slide on"><img data-shot="light" src="img/hero-light.png" alt="Niu: Browse and edit rows, with the row panel beside the grid"><img data-shot="dark" src="img/hero-dark.png" alt="Niu: Browse and edit rows, with the row panel beside the grid"><figcaption>Browse and edit rows, with the row panel beside the grid</figcaption></figure>
-        <figure class="slide"><img src="img/filters-light.png" alt="Niu: Filters without typing SQL" loading="lazy"><figcaption>Filters without typing SQL</figcaption></figure>
+        <figure class="slide"><img src="img/review-light.png" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><figcaption>Every change is listed before it is written; drag to reorder</figcaption></figure>
+        <figure class="slide"><img src="img/fk-light.png" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><figcaption>Foreign keys you can follow, in both directions</figcaption></figure>
         <figure class="slide"><img src="img/structure-light.png" alt="Niu: Structure changes show their SQL first" loading="lazy"><figcaption>Structure changes show their SQL first</figcaption></figure>
         <figure class="slide"><img data-shot="light" src="img/completion-light.png" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><img data-shot="dark" src="img/completion-dark.png" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><figcaption>Completion from the database&#x27;s own catalog</figcaption></figure>
-        <figure class="slide"><img src="img/history-light.png" alt="Niu: Query history and saved queries beside the editor" loading="lazy"><figcaption>Query history and saved queries beside the editor</figcaption></figure>
         <figure class="slide"><img src="img/mongo-tree-light.png" alt="Niu: MongoDB documents as a tree, field by field" loading="lazy"><figcaption>MongoDB documents as a tree, field by field</figcaption></figure>
-        <figure class="slide"><img src="img/mongo-table-light.png" alt="Niu: …or as a table you can drill into" loading="lazy"><figcaption>…or as a table you can drill into</figcaption></figure>
+        <figure class="slide"><img src="img/queues-light.png" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><figcaption>Every Bull and BullMQ queue on one live board</figcaption></figure>
         <figure class="slide"><img src="img/backup-light.png" alt="Niu: Backups and restores that check before they write" loading="lazy"><figcaption>Backups and restores that check before they write</figcaption></figure>
         <figure class="slide"><img src="img/connections-light.png" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><figcaption>Connections by environment, from Local to Production</figcaption></figure>
       </div>
       <div class="steps" role="group" aria-label="Show a part of the app">
       <button type="button" class="on">Rows<i></i></button>
-      <button type="button">Filters<i></i></button>
+      <button type="button">Review<i></i></button>
+      <button type="button">Foreign keys<i></i></button>
       <button type="button">Structure<i></i></button>
       <button type="button">SQL editor<i></i></button>
-      <button type="button">History<i></i></button>
       <button type="button">MongoDB<i></i></button>
-      <button type="button">Mongo table<i></i></button>
+      <button type="button">Queues<i></i></button>
       <button type="button">Backups<i></i></button>
       <button type="button">Connections<i></i></button>
       </div>
@@ -319,19 +319,6 @@
     </div>
   </div>
 </div>
-
-<section class="alt" id="careful">
-  <div class="wrap">
-    <h2>Careful with your data</h2>
-    <p class="sub">A database client can do real damage in one click. Niu shows you what is about to happen, and waits. Passwords get the same care: encrypted, and each one bound to the server it was saved for.</p>
-    <div class="sync">
-      <div class="card reveal"><span class="state" aria-hidden="true"><span class="ring"></span><span class="word">Checked</span></span><h3>Edits wait for review</h3><p>Every change to a row or a document is staged. Review Changes shows the exact statements, and a save runs in one transaction where the engine allows it.</p></div>
-      <div class="card reveal"><span class="state" aria-hidden="true"><span class="ring"></span><span class="word">Checked</span></span><h3>Structure shows its SQL</h3><p>Columns, indexes, keys, triggers and views are changed from forms, and you read the SQL before it runs.</p></div>
-      <div class="card reveal"><span class="state" aria-hidden="true"><span class="ring"></span><span class="word">Checked</span></span><h3>Restores look first</h3><p>A backup is only renamed into place when it is complete. A database that is not empty is inspected before a restore, and nothing is dropped unless you tick it.</p></div>
-      <div class="card reveal"><span class="state" aria-hidden="true"><span class="ring"></span><span class="word">Checked</span></span><h3>Production asks twice</h3><p>Restoring into a connection tagged Production needs an explicit confirmation, and an AI assistant can only ever read it.</p></div>
-    </div>
-  </div>
-</section>
 
 <section id="features">
   <div class="wrap">
@@ -356,18 +343,47 @@
         </div>
       </article>
 
-      <article class="tile w4 reveal" id="data">
-        <span class="tag">Rows</span>
-        <h3>Browse and edit rows with confidence</h3>
-        <p>A fast grid with a row panel beside it. Follow a foreign key to the row it points to, or see the rows that point at this one. Each table remembers its filters, sort, column order and chosen columns, and each tab its place. Export CSV, JSON and SQL INSERT; import CSV with a dry run first.</p>
-        <div class="art"><figure><img class="shot" data-shot="light" src="img/hero-light.png" width="2200" height="1375" alt="The Niu data grid with a table of orders and the row panel beside it" loading="lazy"><img class="shot" data-shot="dark" src="img/hero-dark.png" width="2200" height="1375" alt="The Niu data grid with a table of orders and the row panel beside it" loading="lazy"></figure></div>
+      <article class="tile w6 split reveal" id="review">
+        <div class="text">
+          <span class="tag">Review Changes</span>
+          <h3>See every statement before it is written</h3>
+          <p>Edit cells, delete rows and add new ones across several tables: nothing is sent yet. Review Changes lists the exact statements, with the old and the new value of every field.</p>
+          <ul>
+            <li><strong>Reorder them.</strong> Drag a statement, or use the arrows, to decide what runs first.</li>
+            <li><strong>Undo one.</strong> Each statement has its own revert; Discard All drops the lot.</li>
+            <li><strong>All or nothing.</strong> They run in that order in one transaction: if one fails, nothing is saved.</li>
+            <li><strong>Structure too.</strong> Columns, indexes, triggers, roles and views are staged the same way.</li>
+          </ul>
+        </div>
+        <div class="art"><figure><img class="shot" src="img/review-light.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"></figure></div>
       </article>
 
-      <article class="tile w2 reveal" id="filters">
-        <span class="tag">Filters</span>
-        <h3>Filter without typing SQL</h3>
-        <p>Column, operator and value rows joined with AND or OR, raw SQL when you need it, and “Filter by This Value” from a right-click on any cell.</p>
-        <div class="art crop" style="--at: 46% 0"><img class="shot" src="img/filters-light.png" width="2200" height="1375" alt="Filter rows above the Niu data grid" loading="lazy"></div>
+      <article class="tile reveal" id="data">
+        <span class="tag">Foreign keys</span>
+        <h3>Follow a foreign key, in or out</h3>
+        <p>An arrow beside a value jumps to the row it points to. The other arrow, on the key, lists the tables that reference this row, with how many rows each has, and opens those rows. The same links sit in the row panel under “Referenced by”.</p>
+        <div class="art"><figure><img class="shot" src="img/fk-light.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"></figure></div>
+      </article>
+
+      <article class="tile reveal" id="filters">
+        <span class="tag">Quick filters</span>
+        <h3>Filter from the cell you are looking at</h3>
+        <p>Right-click a value and choose “Filter by This Value”, or select several rows to filter by all of theirs. For more, filter rows of column, operator and value joined with AND or OR, or raw SQL. A table remembers its filters and its sort.</p>
+        <div class="art"><figure><img class="shot" src="img/filter-value-light.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"></figure></div>
+      </article>
+
+      <article class="tile w4 reveal" id="columns">
+        <span class="tag">Columns</span>
+        <h3>Wide tables, tamed: pick your columns, sort them A–Z</h3>
+        <p>The Columns button chooses which columns a table reads and shows, with a search field. Lists of columns, in the chooser, in the filter and in the row panel, switch between the table's order and alphabetical. Drag a column title to move it. All of it is remembered per table.</p>
+        <div class="art two"><figure><img class="shot" src="img/columns-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"></figure><figure><img class="shot" src="img/row-az-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"></figure></div>
+      </article>
+
+      <article class="tile w2 reveal" id="csv">
+        <span class="tag">CSV</span>
+        <h3>Query a CSV file with SQL</h3>
+        <p>Open a .csv, .tsv or .txt file, or a folder of them, and each file is a table: filter it, sort it, run SQL on it. Edit it and save: the file keeps its delimiter, encoding, line breaks and header.</p>
+        <div class="art crop" style="--at: 30% 0"><img class="shot" src="img/csv-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"></div>
       </article>
 
       <article class="tile w6 split reveal" id="structure">
@@ -377,6 +393,8 @@
           <p>Columns, indexes and keys, plus the parts that usually send you back to the documentation. Changes are staged like row edits.</p>
           <ul>
             <li><strong>Triggers, sequences and enum types:</strong> created, edited and dropped from a form.</li>
+            <li><strong>Functions, procedures and views:</strong> listed in the sidebar, each opening with its definition.</li>
+            <li><strong>Replication slots</strong> of a PostgreSQL server, with their state.</li>
             <li><strong>Auto-increment and identity:</strong> see the next value and change it, with a warning when it is too low.</li>
             <li><strong>View definitions:</strong> edit a view's query in the SQL editor and save it the way the engine keeps its options.</li>
             <li><strong>Table information:</strong> row counts, sizes and activity from the catalog, never counted unless you ask.</li>
@@ -399,14 +417,27 @@
         <div class="art three"><figure><img class="shot" src="img/mongo-tree-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a tree of fields with their BSON types" loading="lazy"></figure><figure><img class="shot" src="img/mongo-json-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as coloured Extended JSON" loading="lazy"></figure><figure><img class="shot" src="img/mongo-table-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a table" loading="lazy"></figure></div>
       </article>
 
-      <article class="tile reveal" id="redis">
-        <span class="tag">Redis and queues</span>
-        <h3>Redis keys, a console and a Bull / BullMQ queue board</h3>
-        <p>Strings, hashes, lists, sets, sorted sets and streams, each with its TTL, and a console for anything else. The queues kept in Redis get their own view: a board with every queue's completed, active, pending and failed jobs, refreshed every few seconds, with retry, promote and clean.</p>
-        <div class="art pad"><div class="flow" role="group" aria-label="What Niu shows in Redis">
-          <div class="box"><h4>Key types</h4><div class="chips"><span class="chip">string</span><span class="chip">hash</span><span class="chip">list</span><span class="chip">set</span><span class="chip">sorted set</span><span class="chip">stream</span></div></div>
+      <article class="tile w6 reveal" id="queues">
+        <span class="tag">Redis queues</span>
+        <h3>Bull and BullMQ queues, live</h3>
+        <p>Niu finds the queues kept in a Redis server and gives them a board: one card per queue with a bar of its completed, active, waiting and failed jobs, totals by state on top, and the failed count in red. It refreshes by itself every 3 seconds, so you watch a backlog drain or a queue start failing as it happens.</p>
+        <ul>
+          <li><strong>See why a job failed:</strong> the failed list shows each job's reason and attempts; select one for its data, options, error and logs.</li>
+          <li><strong>Act on it:</strong> retry one job or all the failed ones, promote a delayed job, remove, clean, pause and resume the queue.</li>
+          <li><strong>Add and edit:</strong> create a new job, or edit the data of an existing one, in a JSON editor.</li>
+          <li><strong>Redis itself:</strong> strings, hashes, lists, sets, sorted sets and streams with their TTL, and a console. Works with Valkey.</li>
+        </ul>
+        <div class="art two"><figure><img class="shot" src="img/queues-light.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"></figure><figure><img class="shot" src="img/queue-jobs-light.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"></figure></div>
+      </article>
+
+      <article class="tile reveal" id="roles">
+        <span class="tag">Users and roles</span>
+        <h3>Manage who can do what</h3>
+        <p>PostgreSQL roles and MySQL and MariaDB users have their own tab: create one from a form, switch its attributes, and see what it has been granted, object by object, with the default privileges. Changes are staged and reviewed like everything else.</p>
+        <div class="art pad"><div class="flow" role="group" aria-label="What Niu shows for a role">
+          <div class="box"><h4>A role</h4><div class="chips"><span class="chip">attributes</span><span class="chip">connection limit</span><span class="chip">member of</span></div></div>
           <div class="arrow" aria-hidden="true">→</div>
-          <div class="box"><h4>Queue jobs</h4><div class="chips"><span class="chip out">completed</span><span class="chip out">active</span><span class="chip out">pending</span><span class="chip out">failed</span></div></div>
+          <div class="box"><h4>Its privileges</h4><div class="chips"><span class="chip out">tables</span><span class="chip out">columns</span><span class="chip out">sequences</span><span class="chip out">functions</span><span class="chip out">defaults</span></div></div>
         </div></div>
       </article>
 
