@@ -5,6 +5,15 @@ What changed in each version of Niu. The section of the version being built is p
 ## 0.3.5
 
 - **Liquid Glass, if you like it.** Settings › Appearance › Liquid Glass › Glass panels turns the tab strip, each tab's header, the filter bar and the bottom bars into floating glass panels. Off by default.
+- **MongoDB: a Cards view, and it is the first one.** Each document is a card: its plain fields at the left, its objects and arrays as a tree at the right, values written for reading (dates in your format with how long ago, `true` and `false` with a dot). A card opens whole with its texts wrapped; small objects show opened out by themselves. Open, Edit, Copy and Delete sit on a pill in the card's header and stay at the top while you scroll an open card. The view selector is now Cards, Tree, JSON, Table, and Settings › MongoDB chooses which one a collection opens with.
+- **MongoDB: texts that are JSON or YAML show as what they hold.** In the cards such a text opens like an object, with `JSON` or `YAML` before its type.
+- **MongoDB: the find completes.** The filter, projection and sort fields offer the field names of the documents on screen and the operators as you type. Return runs the find, ⇧↩ makes a new line and Tab goes to the next field. A query builder (the wand) writes the find from fields, operators and values.
+- **MongoDB: a boolean is edited with true or false and a date with a date picker.** Edit as Text still takes any value in shell syntax.
+- **MongoDB: the Table view has a Row panel**, with its fields editable in place.
+- **Dates explain themselves.** Rest the pointer on a date, in the cards, the tree or any grid, and a small card says how long ago it was (or in how long it will be), the date in UTC and in your time zone, and its timestamp in seconds and milliseconds. A click on a line copies it.
+- The time under the results reads in seconds from one second on (`11,08 s`), with the exact milliseconds in its tooltip. A MongoDB find also says the size of the documents it brought.
+- Sidebar: a `+` button creates tables, views, functions, users and collections, and a double click on the Databases folder opens it.
+- Queues: the state bars and the job cards follow Liquid Glass.
 
 ## 0.3.4
 

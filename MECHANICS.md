@@ -261,6 +261,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   with 50 documents, debug build: a page 97 ms before and 30 after, a scroll step of three rows 8.9 ms and 2.9,
   open all 133 ms and 41. At another width only the open cards are measured again, and an open card in two columns
   gets its rows again only if its texts now take other rows.
+- Time under the results (`formatElapsed`, `ElapsedText`: table, query and MongoDB tabs): milliseconds under a
+  second, seconds from there ("11,08 s"), minutes from a minute; the tooltip has the exact milliseconds. A MongoDB
+  find also says the size of the documents it brought (their BSON, `MongoCollectionModel.received`).
 - Texts that are documents (Cards): a string that reads whole as JSON (it starts with `{` or `[`) or as YAML
   (several lines, every line at the margin a `key:` or `- item`, or a `---` first line) shows as what it holds,
   with JSON or YAML before its kind, and opens like an object (`EmbeddedText`, `Item.parsed/shape`; an own strict

@@ -178,6 +178,8 @@ final class MongoCollectionModel: PendingSource {
     /// A find or an aggregate is on its way: the views show `RunningOverlay` (elapsed time, Cancel).
     var running = false
     var elapsed: TimeInterval = 0
+    /// The size of the documents the last find brought, in bytes (the bar under them says it).
+    var received = 0
     /// When the request shown as running started.
     var runStarted: Date?
     /// The count of the last find, asked after its page is shown (the page does not wait for it).
@@ -334,6 +336,8 @@ final class MongoCollectionModel: PendingSource {
                 guard token == runToken else { return }   // cancelled, or a newer request
                 running = false
                 elapsed = Date().timeIntervalSince(start)
+                // What came: the documents' size as the server sends them (BSON).
+                received = list.reduce(0) { $0 + $1.encode().count }
                 serverDocs = list
                 resultVersion += 1
                 docs = list.map { staging.current($0) }
@@ -1660,6 +1664,12 @@ struct MongoCollectionView: View {
                 Spacer()
                 OffsetChip(offset: model.skip) { model.goTo(skip: 0) }
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                Text(verbatim: "·").foregroundStyle(.secondary)
+                ElapsedText(seconds: model.elapsed).lineLimit(1).layoutPriority(1)
+                if model.received > 0 {
+                    Text(verbatim: "· " + formatBytes(Int64(model.received))).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .help(L("Size of the documents received"))
+                }
                 Button { model.goTo(skip: model.skip - model.limit) } label: { Image(systemName: "chevron.left") }.disabled(model.skip == 0)
                     .iconControl(L("Previous page"))
                 Button { model.goTo(skip: model.skip + model.limit) } label: { Image(systemName: "chevron.right") }
@@ -1677,11 +1687,10 @@ struct MongoCollectionView: View {
 
     private var rangeText: String {
         let from = model.skip
-        let ms = String(format: L("%d ms"), Int(model.elapsed * 1000))
-        if model.docs.isEmpty { return L("No documents") + " · " + ms }
-        if let t = model.total { return String(format: L("%d–%d of %d"), from + 1, from + model.docs.count, t) + " · " + ms }
+        if model.docs.isEmpty { return L("No documents") }
+        if let t = model.total { return String(format: L("%d–%d of %d"), from + 1, from + model.docs.count, t) }
         let range = String(format: L("%d–%d"), from + 1, from + model.docs.count)
-        return range + (model.counting ? " · " + L("counting…") : "") + " · " + ms
+        return range + (model.counting ? " · " + L("counting…") : "")
     }
 }
 
@@ -2153,7 +2162,7 @@ struct MongoShellView: View {
                         }
                         Spacer()
                         if model.output == nil { Text(verbatim: String(format: L("%d documents"), model.docs.count)).foregroundStyle(.secondary) }
-                        Text(verbatim: String(format: L("%d ms"), Int(model.elapsed * 1000))).monospacedDigit().foregroundStyle(.secondary)
+                        ElapsedText(seconds: model.elapsed)
                     }
                 }
                 .frame(minHeight: 150)

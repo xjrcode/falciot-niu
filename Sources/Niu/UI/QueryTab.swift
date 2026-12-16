@@ -316,7 +316,7 @@ struct QueryTabView: View {
                     Text(verbatim: r.columns.isEmpty ? (r.message ?? "") : String(format: L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(verbatim: String(format: L("%d ms"), Int(model.elapsed * 1000))).monospacedDigit().foregroundStyle(.secondary)
+                ElapsedText(seconds: model.elapsed)
                 if let r = current, !r.columns.isEmpty {
                     Button { model.exportSheet = TableExportModel(query: model, result: min(model.selectedResult, model.results.count - 1)) } label: {
                         Image(systemName: "square.and.arrow.up")

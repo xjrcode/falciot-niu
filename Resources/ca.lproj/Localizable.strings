@@ -2219,3 +2219,4 @@
 "The value has no time zone: read as UTC." = "El valor no té zona horària: es llegeix com a UTC.";
 "Seconds" = "Segons";
 "Milliseconds" = "Mil·lisegons";
+"Size of the documents received" = "Mida dels documents rebuts";

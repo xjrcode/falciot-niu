@@ -146,6 +146,26 @@ func formatBytes(_ n: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
 }
 
+/// How long something took, as the bars under the results say it: milliseconds under a second ("412 ms"), seconds
+/// from there ("11,08 s", one decimal from ten seconds), minutes and seconds from a minute ("2 min 05 s"). The
+/// exact milliseconds are the tooltip (`ElapsedText`).
+func formatElapsed(_ t: TimeInterval) -> String {
+    let ms = Int((t * 1000).rounded(.down))
+    if ms < 1000 { return String(format: L("%d ms"), ms) }
+    if t < 60 { return t.formatted(.number.precision(.fractionLength(t < 10 ? 2 : 1)).locale(Localization.locale)) + " s" }
+    let s = Int(t.rounded())
+    return String(format: "%d min %02d s", s / 60, s % 60)
+}
+
+/// The time a result took, short, with the exact milliseconds when the pointer rests on it.
+struct ElapsedText: View {
+    let seconds: TimeInterval
+    var body: some View {
+        Text(verbatim: formatElapsed(seconds)).monospacedDigit().foregroundStyle(.secondary)
+            .help(String(format: L("%d ms"), Int((seconds * 1000).rounded(.down))))
+    }
+}
+
 /// Shared: a DateFormatter is costly to create, and tables call `formatMillis` for every row they draw.
 /// Formatting with one instance from several threads is safe (macOS 10.9 and later).
 private let millisFormatter: DateFormatter = {
