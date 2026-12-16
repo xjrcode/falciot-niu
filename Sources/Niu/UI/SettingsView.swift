@@ -371,6 +371,7 @@ struct AppearanceSettings: View {
                 }
             }
             ColumnOrderSettingsCard()
+            MongoViewSettingsCard()
             FontSettingCard(role: .table)
             FontSettingCard(role: .code)
             SettingCard(title: L("SQL formatting")) {
@@ -398,6 +399,23 @@ struct AppearanceSettings: View {
 /// Column order: the three places that list a table's columns, each its own setting. The first two are the settings
 /// the in-place controls change (the Column list's and the Row panel's Table / A–Z), shown live both ways
 /// (`TablePrefs` is observed); the grid's is the default for a table without an order of its own (`GridColumnChoice`).
+struct MongoViewSettingsCard: View {
+    var body: some View {
+        SettingCard(title: L("MongoDB documents")) {
+            SettingRow(title: L("Line breaks in JSON"),
+                       detail: L("The JSON view shows a string's line breaks as lines instead of \\n. Also the view's own button. What is copied is always the JSON itself.")) {
+                Toggle("", isOn: Binding(get: { TablePrefs.value.mongoJSONLineBreaks }, set: { v in TablePrefs.update { $0.mongoJSONLineBreaks = v } }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: L("Compact tree"),
+                       detail: L("The tree view with smaller text and tighter rows, to read more of a large document. Also the view's own button.")) {
+                Toggle("", isOn: Binding(get: { TablePrefs.value.mongoTreeCompact }, set: { v in TablePrefs.update { $0.mongoTreeCompact = v } }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
+        }
+    }
+}
+
 struct ColumnOrderSettingsCard: View {
     var body: some View {
         SettingCard(title: L("Column order")) {

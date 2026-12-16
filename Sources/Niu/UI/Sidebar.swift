@@ -1031,6 +1031,7 @@ private struct ItemMenu: View {
             Button("Export…") { model.transferCollection(t.name, export: true, in: space) }
             Button("Import…") { model.transferCollection(t.name, export: false, in: space) }
             Divider()
+            Button("New Collection…") { main.sheet = .newCollection(connectionID, space: space.id) }
             Button("Drop Collection…", role: .destructive) {
                 main.confirmation = Confirmation(title: String(format: L("Drop %@?"), t.name),
                                                  message: L("Every document and index in the collection is removed."),
@@ -1066,6 +1067,7 @@ private struct ItemMenu: View {
     /// A database section: work in it, back it up, close it.
     @ViewBuilder private func spaceItems(_ s: DatabaseSpace) -> some View {
         Button("New Query Tab") { model.openQueryTab(in: s) }
+        if model.kind == .mongo { Button("New Collection…") { main.sheet = .newCollection(connectionID, space: s.id) } }
         Button("Reload") { model.refreshObjects(in: s) }
         PasteCollectionItem(main: main, target: connectionID, database: s.name)
         backupItems(s.name)

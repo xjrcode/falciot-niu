@@ -147,6 +147,11 @@ struct MainView: View {
             BackupSheet(model: b) { main.sheet = nil }
         case .collectionCopy(let c):
             CollectionCopySheet(model: c) { main.sheet = nil }
+        case .newCollection(let id, let space):
+            NamePrompt(title: L("New Collection"), detail: L("An empty collection is created in the database and opened."), text: "") { name in
+                main.sheet = nil
+                if let name { main.createCollection(id, space: space, name: name) }
+            }
         case .renameGroup(let old):
             NamePrompt(title: L("Rename Group"), detail: nil, text: old) { name in
                 main.sheet = nil

@@ -212,6 +212,19 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   breadcrumb leads back). A field's view is named by its document and path, so text typed and not committed is
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
+- MongoDB tree view (`DocumentTree`): drawn as documents, not as a table. Each document is a card (a gap above it),
+  each row reads `key: value` with the value in its type's colour and the type dimmed at the right; an object or
+  array shows its kind and count, then a dim preview. No header or column lines. Pinned fields are written on the
+  document's own row (`path: value`) in place of the preview; unpin from that row's menu or the field's. Compact
+  (the bar's button, or Settings › MongoDB documents) makes the text two points smaller and the rows tighter.
+- MongoDB JSON view, line breaks (the bar's button, or Settings): each `\n` inside a string is shown as a line break
+  with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
+  zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives
+  the JSON itself. Not applied above 30 million characters shown.
+- MongoDB find: the row under the find field (projection, sort) also has skip and limit; Find applies them (a new
+  limit starts from the first document unless a skip was typed). The query builder has a Limit too, and its fields
+  are picked from a list that typing filters (`FieldPicker`).
+- New Collection… (a MongoDB database's menu and a collection's): asks a name, creates the empty collection, opens it.
 - MongoDB query builder (`MongoQueryBuilder`, the wand beside the find field, a popover): conditions of field,
   operator (= ≠ > ≥ < ≤, contains, starts with, is one of, exists, does not exist, is null) and value, all (AND) or
   any (OR); the fields returned (with Hide _id); and the sort (fields, ascending or descending). Fields are picked

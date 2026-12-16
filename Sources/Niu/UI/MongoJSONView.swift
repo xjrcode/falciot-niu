@@ -64,7 +64,11 @@ enum JSONColors {
 struct JSONTextStyle: @unchecked Sendable {
     let font: NSFont
     let cursor: NSCursor
-    @MainActor static func current() -> JSONTextStyle { JSONTextStyle(font: JSONColors.font(), cursor: .pointingHand) }
+    /// Strings show their line breaks as lines (`JSONFoldController.softBreaks`).
+    var lineBreaks = false
+    @MainActor static func current() -> JSONTextStyle {
+        JSONTextStyle(font: JSONColors.font(), cursor: .pointingHand, lineBreaks: TablePrefs.value.mongoJSONLineBreaks)
+    }
 }
 
 /// How far the JSON view is in laying out a result, for the overlay that says so (`JSONBuildingOverlay`).
@@ -289,6 +293,9 @@ final class JSONFoldController: NSObject {
                 tv.scroll(.zero)
             }
             }
+            // The setting changed while this was being built.
+            self.lineBreaks = style.lineBreaks
+            self.setLineBreaks(TablePrefs.value.mongoJSONLineBreaks)
         }
     }
 
@@ -456,6 +463,60 @@ final class JSONFoldController: NSObject {
         rerender([], lines: nil) { [weak self] in if let top { self?.scroll(toLine: top) } }
     }
 
+    private var lineBreaks = TablePrefs.value.mongoJSONLineBreaks
+
+    /// Strings with their line breaks as lines, or as JSON writes them: what is shown is drawn again in place.
+    func setLineBreaks(_ on: Bool) {
+        guard on != lineBreaks else { return }
+        lineBreaks = on
+        guard !building, layout != nil else { return }
+        renderAll(keepingTopLine: topLine())
+    }
+
+    /// Above this many characters shown, strings stay as JSON writes them (the pass over the text would cost too much).
+    nonisolated static let softBreaksLimit = 30_000_000
+
+    /// Turns each `\n` escape inside a string of `s` (pretty JSON, as shown) into a line break, in place and without
+    /// changing its length: the two characters become a zero-width space and a line separator (U+2028, a new line
+    /// of the same paragraph), `\r` before it two zero-width spaces. Offsets into the text stay what they were, so
+    /// folding, colours, marks and copying (always from the JSON itself) are untouched. Returns the paragraphs changed
+    /// with the column their string starts at, for a hanging indent.
+    nonisolated static func softBreaks(_ s: NSMutableString) -> [(paragraph: NSRange, column: Int)] {
+        let n = s.length
+        guard n > 0, n <= softBreaksLimit else { return [] }
+        var u = [unichar](repeating: 0, count: n)
+        s.getCharacters(&u, range: NSRange(location: 0, length: n))
+        var out: [(NSRange, Int)] = []
+        var inString = false, lineStart = 0, column = 0, touched: Int? = nil, any = false
+        var i = 0
+        while i < n {
+            let c = u[i]
+            if c == 0x0A {   // a string never spans lines of pretty JSON: start clean on each
+                if let t = touched { out.append((NSRange(location: lineStart, length: i - lineStart), t)) }
+                inString = false; touched = nil; lineStart = i + 1
+            } else if !inString {
+                if c == 0x22 { inString = true; column = i - lineStart }
+            } else if c == 0x22 {
+                inString = false
+            } else if c == 0x5C, i + 1 < n {
+                let e = u[i + 1]
+                if e == 0x6E {
+                    u[i] = 0x200B; u[i + 1] = 0x2028
+                    if touched == nil { touched = column }
+                    any = true
+                } else if e == 0x72, i + 3 < n, u[i + 2] == 0x5C, u[i + 3] == 0x6E {
+                    u[i] = 0x200B; u[i + 1] = 0x200B
+                }
+                i += 2
+                continue
+            }
+            i += 1
+        }
+        if let t = touched { out.append((NSRange(location: lineStart, length: n - lineStart), t)) }
+        if any { s.setString(String(utf16CodeUnits: u, count: n)) }
+        return out
+    }
+
     private func renderAll(keepingTopLine top: Int?) {
         rerender(collapsed, lines: nil) { [weak self] in if let top { self?.scroll(toLine: top) } }
     }
@@ -606,8 +667,24 @@ final class JSONFoldController: NSObject {
             i = f.endLine + 1
         }
         slice(pos, l.lineStarts[b] + l.lineLength(b))
+        let hanging = style.lineBreaks ? softBreaks(out) : []
         let text = NSMutableAttributedString(string: out as String, attributes: [.font: style.font, .foregroundColor: NSColor.labelColor])
         text.beginEditing()
+        if !hanging.isEmpty {
+            // The lines of a string start under its first character (capped: a deep value keeps room to be read).
+            let advance = ("0" as NSString).size(withAttributes: [.font: style.font]).width
+            var styles: [Int: NSParagraphStyle] = [:]
+            for (range, column) in hanging.prefix(20_000) {
+                let col = min(column + 1, 40)
+                let p = styles[col] ?? {
+                    let p = NSMutableParagraphStyle()
+                    p.headIndent = CGFloat(col) * advance
+                    styles[col] = p
+                    return p
+                }()
+                text.addAttribute(.paragraphStyle, value: p, range: range)
+            }
+        }
         for (r, line) in placeholders {
             // A collapsed value with a staged change inside: its placeholder is marked like the change.
             text.addAttributes([.foregroundColor: NSColor.secondaryLabelColor,
@@ -1029,6 +1106,8 @@ struct MongoJSONView: NSViewRepresentable {
     var marks = MongoMarks()
     /// Changes only with a new result (a find): a new `version` of the same result keeps what is collapsed.
     var result: Int? = nil
+    /// Strings show their line breaks as lines (the setting; passed so a change draws the view again).
+    var lineBreaks = false
     var onEditDocument: ((Int) -> Void)? = nil
     var onEditValue: ((Int, String) -> Void)? = nil
     var onPaste: (() -> Void)? = nil
@@ -1054,6 +1133,7 @@ struct MongoJSONView: NSViewRepresentable {
             wire()
             controller.show(docs, version: version, marks: marks, keep: result != nil && result == controller.result)
             controller.result = result
+            controller.setLineBreaks(lineBreaks)
         }
     }
 }

@@ -46,11 +46,9 @@ struct MongoQueryBuilderView: View {
                 Text("Fields returned").font(.headline)
                 Spacer()
                 Toggle("Hide _id", isOn: $model.builder.hideID).toggleStyle(.checkbox).controlSize(.small)
-                Menu {
-                    ForEach(known.filter { !model.builder.projected.contains($0.path) }, id: \.path) { f in
-                        Button(f.path) { model.builder.projected.append(f.path) }
-                    }
-                } label: { Label("Add Field", systemImage: "plus") }
+                FieldPicker(known: known, exclude: model.builder.projected, pick: { model.builder.projected.append($0) }) {
+                    Label("Add Field", systemImage: "plus")
+                }
                 .controlSize(.small).fixedSize()
             }
             if model.builder.projected.isEmpty {
@@ -90,13 +88,22 @@ struct MongoQueryBuilderView: View {
             }
 
             Divider()
+            HStack(spacing: 8) {
+                Text("Limit").font(.headline)
+                TextField("", text: $model.builder.limit, prompt: Text(verbatim: String(model.limit)))
+                    .textFieldStyle(.roundedBorder).font(Theme.codeMono).frame(width: 80).onSubmit(apply)
+                Text("documents per page").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+            }
+
+            Divider()
             VStack(alignment: .leading, spacing: 2) {
                 preview("find", texts.filter)
                 if !texts.projection.isEmpty { preview("projection", texts.projection) }
                 if !texts.sort.isEmpty { preview("sort", texts.sort) }
             }
             HStack {
-                Text("Fields come from the documents on this page; any other path can be typed. The limit is the page size, in the bottom bar.")
+                Text("Fields come from the documents on this page; any other path can be typed.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Clear") { model.builder = .init() }
@@ -128,13 +135,43 @@ private struct FieldBox: View {
     var body: some View {
         HStack(spacing: 2) {
             TextField("", text: $text, prompt: Text("Field")).textFieldStyle(.roundedBorder).font(Theme.codeMono)
-            Menu {
-                ForEach(known, id: \.path) { f in
-                    Button { text = f.path } label: { Text(verbatim: f.path + "  —  " + MongoDrill.typeLabel(f.sample)) }
-                }
-            } label: { Image(systemName: "chevron.down") }
-            .menuIndicator(.hidden).fixedSize().iconControl(L("Choose a Field"))
+            FieldPicker(known: known, current: text, pick: { text = $0 }) { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless).fixedSize().iconControl(L("Choose a Field"))
         }
         .frame(width: 210)
+    }
+}
+
+/// One of the fields known, for `FieldPicker`'s list.
+private struct FieldChoice: Identifiable {
+    let path: String
+    let type: String
+    var id: String { path }
+}
+
+/// A button that opens the fields known as a list that typing filters (`SearchList`): each path with its type.
+private struct FieldPicker<Label: View>: View {
+    let known: [(path: String, sample: BSON)]
+    var exclude: [String] = []
+    var current = ""
+    let pick: (String) -> Void
+    @ViewBuilder var label: () -> Label
+    @State private var open = false
+
+    var body: some View {
+        Button(action: { open = true }, label: label)
+            .appPopover(isPresented: $open, arrowEdge: .bottom) {
+                let all = known.filter { !exclude.contains($0.path) }.map { FieldChoice(path: $0.path, type: MongoDrill.typeLabel($0.sample)) }
+                SearchList(prompt: L("Filter fields"), width: 400, maxHeight: 340,
+                           entries: { q in q.isEmpty ? all : all.filter { $0.path.localizedCaseInsensitiveContains(q) } },
+                           isCurrent: { $0.path == current },
+                           noMatch: { q, list in list.isEmpty ? String(format: L("No field matches “%@”."), q) : nil },
+                           onPick: { open = false; pick($0.path) },
+                           accessory: { EmptyView() }) { f in
+                    Text(verbatim: f.path).font(Theme.tableMono).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 12)
+                    Text(verbatim: f.type).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
     }
 }

@@ -93,21 +93,26 @@ struct DocNode: Identifiable, Sendable {
     }
 }
 
-/// The documents of a result as an expandable tree (Key, the pinned fields, Value, Type), on an `NSOutlineView`.
+/// The documents of a result as an expandable tree, on an `NSOutlineView` drawn as documents rather than as a table:
+/// each document is a card (`DocCardRowView`), each row reads `key: value` with the value in its type's colour, and
+/// the type is dimmed at the right edge. No header, no column lines. Compact (`TableSettings.mongoTreeCompact`, the
+/// bar's button) makes the text smaller and the rows tighter.
 ///
 /// Rows are made on the main thread as they are needed: the documents of the page when the result arrives (one row
 /// each, with a one-line preview), the fields of a row when it is expanded. There is no build in the background and so
 /// no state in which the documents are there and the tree is not: the rows always match `docs`.
 ///
-/// Pinned fields (a collection tab's, remembered per collection) are columns between Key and Value with each document's
-/// value on its row. Staged edits are marked as in a table's grid: a changed value yellow, a document to be deleted
+/// Pinned fields (a collection tab's, remembered per collection) are written on each document's own row, after its
+/// label (`path: value`), in place of the preview of its fields. Staged edits are marked as in a table's grid: a changed value yellow, a document to be deleted
 /// red, and a dot on the key of each row that holds a change further down.
 struct DocumentTree: NSViewRepresentable {
     let docs: [BSONDocument]
     let version: Int
     var marks = MongoMarks()
-    /// Dotted paths shown as columns of the document rows.
+    /// Dotted paths shown on the document rows.
     var pins: [String] = []
+    /// Smaller text and tighter rows (the setting; passed so a change draws the tree again).
+    var compact = false
     var onEditDocument: ((Int) -> Void)? = nil
     var onEditValue: ((DocNode) -> Void)? = nil
     var onDuplicate: ((Int) -> Void)? = nil
@@ -195,25 +200,27 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
     private(set) var marks = MongoMarks()
     private(set) var pins: [String] = []
     private var fontRevision = ""
-    private let headerMenu = NSMenu()
+    private var compact = false
 
     static var editedColor: NSColor { ValueColors.pendingFill }
     static var deletedColor: NSColor { ValueColors.deletedFill }
 
     override init() {
         super.init()
-        for (id, title, width, minWidth) in [("key", L("Key"), 250.0, 120.0), ("value", L("Value"), 420.0, 160.0), ("type", L("Type"), 90.0, 60.0)] {
+        for (id, width, minWidth) in [("field", 600.0, 200.0), ("type", 120.0, 60.0)] {
             let col = NSTableColumn(identifier: .init(id))
-            col.title = title
             col.width = width
             col.minWidth = minWidth
-            if id == "key" { col.maxWidth = 600 }
+            if id == "type" { col.maxWidth = 120 }
             outline.addTableColumn(col)
-            if id == "key" { outline.outlineTableColumn = col }
+            if id == "field" { outline.outlineTableColumn = col }
         }
-        outline.usesAlternatingRowBackgroundColors = true
-        outline.style = .inset
-        outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        outline.headerView = nil
+        outline.usesAlternatingRowBackgroundColors = false
+        outline.backgroundColor = .clear
+        outline.style = .plain
+        outline.intercellSpacing = .zero
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         outline.allowsMultipleSelection = false
         outline.autosaveExpandedItems = false
         outline.indentationPerLevel = 14
@@ -225,8 +232,6 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         let menu = NSMenu()
         menu.delegate = self
         outline.menu = menu
-        headerMenu.delegate = self
-        outline.headerView?.menu = headerMenu
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -243,10 +248,10 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     func show(_ docs: [BSONDocument], version: Int, marks: MongoMarks = MongoMarks(), pins: [String] = []) {
         defer { noteFold() }
-        let fontChanged = CodeFont.model.tableRevision != fontRevision
+        let fontChanged = CodeFont.model.tableRevision != fontRevision || TablePrefs.value.mongoTreeCompact != compact
         if fontChanged { applyFont() }
         let pinsChanged = pins != self.pins
-        if pinsChanged { self.pins = pins; rebuildPinColumns() }
+        if pinsChanged { self.pins = pins }
         guard version != self.version || docs.count != self.docs.count else {
             if fontChanged || pinsChanged || marks != self.marks { self.marks = marks; outline.reloadData() }
             return
@@ -266,24 +271,17 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         }
     }
 
-    /// One column per pin, between Key and Value, in the order pinned.
-    private func rebuildPinColumns() {
-        for c in outline.tableColumns where c.identifier.rawValue.hasPrefix("pin:") { outline.removeTableColumn(c) }
-        for (i, p) in pins.enumerated() {
-            let col = NSTableColumn(identifier: .init("pin:" + p))
-            col.title = p
-            col.headerToolTip = String(format: L("Pinned field %@ (right-click to unpin)"), p)
-            col.width = 150
-            col.minWidth = 50
-            outline.addTableColumn(col)
-            outline.moveColumn(outline.numberOfColumns - 1, toColumn: 1 + i)
-        }
-    }
-
     private func applyFont() {
         fontRevision = CodeFont.model.tableRevision
-        outline.rowHeight = max(20, ceil(GridMetrics.lineHeight(CodeFont.ns(.table))) + 6)
+        compact = TablePrefs.value.mongoTreeCompact
+        let line = ceil(GridMetrics.lineHeight(font()))
+        outline.rowHeight = compact ? max(14, line + 1) : max(20, line + 6)
+        outline.cardGap = compact ? 4 : 8
+        outline.indentationPerLevel = compact ? 12 : 16
     }
+
+    /// The rows' font: the Tables font, two points smaller when compact.
+    private func font(_ weight: NSFont.Weight = .regular) -> NSFont { CodeFont.ns(.table, compact ? -2 : 0, weight: weight) }
 
     private func expandedIDs() -> Set<String> {
         var out = Set<String>()
@@ -366,7 +364,29 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     // MARK: delegate
 
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { NeutralRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { DocCardRowView() }
+
+    /// A document's row is taller by the gap that separates its card from the one above.
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        (item as? Item)?.node.steps.isEmpty == true ? outline.rowHeight + outline.cardGap : outline.rowHeight
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) { place(rowView, row) }
+
+    /// Tells a row's view where it is in its document's card: the first row, the last one, or in between.
+    private func place(_ view: NSTableRowView, _ row: Int) {
+        guard let v = view as? DocCardRowView, row >= 0, row < outline.numberOfRows else { return }
+        let top = outline.level(forRow: row) == 0
+        let bottom = row + 1 >= outline.numberOfRows || outline.level(forRow: row + 1) == 0
+        let deleted = node(atRow: row).map { marks.deleted.contains($0.docIndex) } ?? false
+        if v.top != top || v.bottom != bottom || v.gap != outline.cardGap || v.deleted != deleted {
+            v.top = top; v.bottom = bottom; v.gap = outline.cardGap; v.deleted = deleted
+            v.needsDisplay = true
+        }
+    }
+
+    /// After rows came or went: the cards' ends may be on other rows.
+    private func placeAll() { outline.enumerateAvailableRowViews { v, r in self.place(v, r) } }
 
     /// ⌥-click on a triangle: everything under the row opens or closes with it. Done here from the click's own event
     /// (`NSApp.currentEvent`), so it holds whatever AppKit does with the option key itself.
@@ -374,6 +394,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     func outlineViewItemDidExpand(_ notification: Notification) {
         noteFold()
+        placeAll()
         guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
               let item = notification.userInfo?["NSObject"] as? Item else { return }
         cascading = true
@@ -383,6 +404,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
         noteFold()
+        placeAll()
         guard !cascading, NSApp.currentEvent?.modifierFlags.contains(.option) == true,
               let item = notification.userInfo?["NSObject"] as? Item else { return }
         cascading = true
@@ -393,7 +415,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let col = tableColumn, let n = (item as? Item)?.node else { return nil }
         let id = col.identifier
-        let reuse = NSUserInterfaceItemIdentifier(id.rawValue.hasPrefix("pin:") ? "pin" : id.rawValue)
+        let reuse = id
         let cell = (outlineView.makeView(withIdentifier: reuse, owner: self) as? TreeCell) ?? {
             let c = TreeCell()
             c.identifier = reuse
@@ -414,51 +436,63 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         guard let t = cell.textField else { return cell }
         let deleted = marks.deleted.contains(n.docIndex)
         var background: NSColor? = deleted ? Self.deletedColor : nil
-        var ownColours = false   // an attributed text keeps its colours (the key with its orange dot)
         t.toolTip = nil
-        switch id.rawValue {
-        case "key":
-            t.font = CodeFont.ns(.table, weight: n.steps.isEmpty ? .semibold : .regular)
-            t.textColor = n.steps.first == .key("_id") && n.steps.count == 1 ? .secondaryLabelColor : .labelColor
-            // A row whose value is not changed itself but holds a change further down: a dot after its key.
-            if !deleted, !isMarked(n), marks.holdsChange(n.docIndex, n.steps) {
-                let s = NSMutableAttributedString(string: n.key, attributes: [.font: t.font!, .foregroundColor: t.textColor!])
-                s.append(NSAttributedString(string: "  ●", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.systemOrange]))
-                t.attributedStringValue = s
-                ownColours = true
-                t.toolTip = L("Changes not saved yet inside this value")
-            } else {
-                t.stringValue = n.key
+        if id.rawValue == "type" {
+            // A document or array has its kind and count beside its key already.
+            t.stringValue = n.value.isContainer ? "" : n.typeLabel
+            t.font = .systemFont(ofSize: compact ? 9.5 : 11)
+            t.alignment = .right
+            t.textColor = .tertiaryLabelColor
+            cell.show(text: t.textColor, mark: background)
+            return cell
+        }
+        let regular = font(), bold = font(.semibold)
+        let s = NSMutableAttributedString()
+        func add(_ text: String, _ color: NSColor, _ f: NSFont) { s.append(NSAttributedString(string: text, attributes: [.font: f, .foregroundColor: color])) }
+        let isRoot = n.steps.isEmpty
+        if isRoot {
+            add(n.key, .labelColor, bold)
+            let doc = docs.indices.contains(n.docIndex) ? docs[n.docIndex] : nil
+            var pinned = false
+            for p in pins {
+                let steps = p.split(separator: ".", omittingEmptySubsequences: false).map { MongoStep.key(String($0)) }
+                guard let doc, let v = MongoDrill.value(in: doc, steps) else { continue }
+                pinned = true
+                add("    " + p + ": ", .secondaryLabelColor, regular)
+                let at = s.length
+                add(MongoTablePreview.text(v, max: 200), v.isContainer ? .secondaryLabelColor : NSColor(bsonColor(v)), regular)
+                if !deleted, marks.touches(n.docIndex, steps) {
+                    s.addAttribute(.backgroundColor, value: Self.editedColor, range: NSRange(location: at, length: s.length - at))
+                }
             }
-        case "value":
+            // Without pins, a preview of its fields.
+            if !pinned { add("    " + n.summary, .tertiaryLabelColor, regular) }
+        } else {
+            let isID = n.steps.first == .key("_id") && n.steps.count == 1
+            add(n.key, isID || n.isElement ? .secondaryLabelColor : .labelColor, bold)
+            add(": ", .secondaryLabelColor, regular)
             let summary = n.summary
-            t.stringValue = summary
-            t.font = CodeFont.ns(.table)
-            t.textColor = n.value.isContainer ? .secondaryLabelColor : NSColor(bsonColor(n.value))
+            if n.value.isContainer {
+                add(n.typeLabel, .secondaryLabelColor, regular)
+                add("   " + summary, .tertiaryLabelColor, regular)
+            } else {
+                add(summary, NSColor(bsonColor(n.value)), regular)
+            }
             if !deleted, isMarked(n) { background = Self.editedColor }
-            // The value with its real line breaks (the cell shows ↵ on one line), capped (TooltipText).
+            // The value with its real line breaks (the row shows ↵ on one line), capped (TooltipText).
             // (A document or array keeps its one-line preview: printing it whole for every row would cost too much.)
             if summary.count > 60 || summary.contains("↵") {
                 t.toolTip = TooltipText.make(n.value.isContainer ? summary : copyText(of: n.value))
             }
-        case "type":
-            t.stringValue = n.typeLabel
-            t.font = .systemFont(ofSize: 11)
-            t.textColor = .secondaryLabelColor
-        default:
-            // A pinned field: its value on the document's row only.
-            let p = String(id.rawValue.dropFirst(4))
-            let steps = p.split(separator: ".", omittingEmptySubsequences: false).map { MongoStep.key(String($0)) }
-            if n.steps.isEmpty, docs.indices.contains(n.docIndex), let v = MongoDrill.value(in: docs[n.docIndex], steps) {
-                t.stringValue = MongoTablePreview.text(v, max: 200)
-                t.textColor = v.isContainer ? .secondaryLabelColor : NSColor(bsonColor(v))
-                if !deleted, marks.touches(n.docIndex, steps) { background = Self.editedColor }
-            } else {
-                t.stringValue = ""
-            }
-            t.font = CodeFont.ns(.table)
         }
-        cell.show(text: ownColours ? nil : t.textColor, mark: background)
+        // A row whose value is not changed itself but holds a change further down: a dot at its end.
+        if !deleted, !isMarked(n), marks.holdsChange(n.docIndex, n.steps) {
+            s.append(NSAttributedString(string: "  ●", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.systemOrange]))
+            if t.toolTip == nil { t.toolTip = L("Changes not saved yet inside this value") }
+        }
+        t.alignment = .left
+        t.attributedStringValue = s
+        cell.show(text: nil, mark: background)
         return cell
     }
 
@@ -494,16 +528,6 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
             i.representedObject = a
             menu.addItem(i)
         }
-        if menu === headerMenu {
-            let c = outline.headerView.map { $0.column(at: $0.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil)) } ?? -1
-            guard c >= 0, c < outline.tableColumns.count, let f = tree?.onTogglePin else { return }
-            let id = outline.tableColumns[c].identifier.rawValue
-            if id.hasPrefix("pin:") {
-                let p = String(id.dropFirst(4))
-                add(String(format: L("Unpin %@"), p)) { f(p) }
-            }
-            return
-        }
         let row = outline.clickedRow >= 0 ? outline.clickedRow : outline.selectedRow
         guard let n = node(atRow: row), let tree, docs.indices.contains(n.docIndex) else { return }
         let doc = docs[n.docIndex]
@@ -523,7 +547,11 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         }
         if !n.steps.isEmpty, !n.value.isContainer, let f = tree.onFilterBy { add(L("Filter by This Value")) { f(n) } }
         if let p = Self.pinPath(n), let f = tree.onTogglePin {
-            add(pins.contains(p) ? String(format: L("Unpin %@"), p) : String(format: L("Pin %@ as a Column"), p)) { f(p) }
+            add(pins.contains(p) ? String(format: L("Unpin %@"), p) : String(format: L("Pin %@ to the Document Rows"), p)) { f(p) }
+        }
+        // On a document's row: its pins, to take off without opening it.
+        if n.steps.isEmpty, let f = tree.onTogglePin {
+            for p in pins { add(String(format: L("Unpin %@"), p)) { f(p) } }
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         add(L("Copy Document")) { copyToPasteboard(MongoEJSON.pretty(doc)) }
@@ -558,6 +586,28 @@ final class DocumentOutlineView: NSOutlineView {
     /// The disclosure triangles of object and array rows, in the primary text colour (the system's own grey read as
     /// faint on our grey rows). A ⌥-click on one opens or closes everything under it (NSOutlineView's own behaviour).
     static var disclosureTint: NSColor { .labelColor }
+
+    /// The space above each document's card (`DocumentOutlineController.applyFont`).
+    var cardGap: CGFloat = 8
+    /// What the cards leave free at the sides, and the text's inset inside them.
+    static let cardInset: CGFloat = 8, cardPadding: CGFloat = 8
+
+    /// A document's row starts below the gap; the first column leaves the card's edge and padding, the last its own.
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var r = super.frameOfCell(atColumn: column, row: row)
+        if level(forRow: row) == 0 { r.origin.y += cardGap; r.size.height -= cardGap }
+        let side = Self.cardInset + Self.cardPadding
+        if column == 0 { r.origin.x += side; r.size.width = max(0, r.size.width - side) }
+        if column == numberOfColumns - 1 { r.size.width = max(0, r.size.width - side) }
+        return r
+    }
+
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        var r = super.frameOfOutlineCell(atRow: row)
+        if level(forRow: row) == 0 { r.origin.y += cardGap / 2 }
+        r.origin.x += Self.cardInset + Self.cardPadding
+        return r
+    }
 
     override func makeView(withIdentifier identifier: NSUserInterfaceItemIdentifier, owner: Any?) -> NSView? {
         let v = super.makeView(withIdentifier: identifier, owner: owner)
@@ -606,5 +656,52 @@ final class TreeCell: NSTableCellView {
         let selected = backgroundStyle == .emphasized
         if let textColor { textField?.textColor = selected ? .alternateSelectedControlTextColor : textColor }
         layer?.backgroundColor = selected ? nil : mark?.cgColor
+    }
+}
+
+/// A row of the document tree as a piece of its document's card: the card is one rounded panel behind all the rows of
+/// a document, drawn row by row (the first rounds its top, below the gap; the last rounds its bottom). The selection
+/// and a staged deletion fill the row's piece of the card.
+final class DocCardRowView: NeutralRowView {
+    var top = false
+    var bottom = false
+    var gap: CGFloat = 8
+    var deleted = false
+    static let radius: CGFloat = 8
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The row's piece of the card. A side that is not an end of the card runs past the row's bounds (and is clipped),
+    /// so only the ends are rounded and the sides' outline joins the next row's.
+    private var piece: NSBezierPath {
+        var r = bounds.insetBy(dx: DocumentOutlineView.cardInset, dy: 0)
+        let over = Self.radius + 2
+        // The gap is above a document's row; "above" is the low y of a flipped view.
+        let up = isFlipped
+        var low = r.minY, high = r.maxY
+        if top { if up { low += gap } else { high -= gap } } else { if up { low -= over } else { high += over } }
+        if !bottom { if up { high += over } else { low -= over } }
+        r.origin.y = low
+        r.size.height = max(0, high - low)
+        return NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: Self.radius, yRadius: Self.radius)
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        let p = piece
+        (deleted ? ValueColors.deletedFill : NSColor.labelColor.withAlphaComponent(0.035)).setFill()
+        p.fill()
+        NSColor.separatorColor.setStroke()
+        p.lineWidth = 1
+        p.stroke()
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        Palette.selection.setFill()
+        piece.fill()
     }
 }

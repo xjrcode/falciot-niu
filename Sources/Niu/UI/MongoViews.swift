@@ -237,6 +237,7 @@ final class MongoCollectionModel: PendingSource {
             self.filterText = t.filter
             self.projectionText = t.projection
             self.sortText = t.sort
+            if let n = Int(self.builder.limit.trimmingCharacters(in: .whitespaces)), (1...PageSizeMenu.maxRows).contains(n) { self.limit = n }
             self.find(resetPage: true)
         }
     }
@@ -1495,6 +1496,7 @@ struct MongoCollectionView: View {
                 switch mode {
                 case .tree:
                     DocumentTree(docs: model.docs, version: model.version, marks: model.marks, pins: model.pins,
+                                 compact: TablePrefs.value.mongoTreeCompact,
                                  onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue($0) },
                                  onDuplicate: { model.duplicate($0) }, onDelete: { model.delete($0) },
                                  onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
@@ -1502,7 +1504,7 @@ struct MongoCollectionView: View {
                                  onRestore: { model.delete($0) }, actions: model.treeActions)
                 case .json:
                     MongoJSONView(controller: model.json, docs: model.docs, version: model.version, marks: model.marks,
-                                  result: model.resultVersion,
+                                  result: model.resultVersion, lineBreaks: TablePrefs.value.mongoJSONLineBreaks,
                                   onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue(doc: $0, dotted: $1) },
                                   onPaste: { model.pasteFromClipboard() })
                     .overlay { JSONBuildingOverlay(progress: model.json.progress) }
@@ -1574,9 +1576,20 @@ struct MongoCollectionView: View {
                 // One button, the one that does something now: Expand All while something is folded (JSON) or
                 // nothing is open (tree), Collapse All otherwise. The context menus keep both.
                 if model.viewMode == .json {
+                    let on = TablePrefs.value.mongoJSONLineBreaks
+                    Button { TablePrefs.update { $0.mongoJSONLineBreaks = !on } } label: { Image(systemName: "text.append") }
+                        .iconControl(L("Line Breaks in Strings"), help: on ? L("Show strings as JSON writes them (\\n)") : L("Show the line breaks of strings as lines"))
+                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                 }
                 if model.viewMode == .tree {
+                    let compact = TablePrefs.value.mongoTreeCompact
+                    Button { TablePrefs.update { $0.mongoTreeCompact = !compact } } label: {
+                        Image(systemName: compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                    }
+                    .iconControl(L("Compact Rows"), help: compact ? L("Comfortable rows: larger text") : L("Compact rows: smaller text, more of the document on screen"))
+                    .accessibilityAddTraits(compact ? .isSelected : [])
                     // As in the JSON view; ⌥-click on a triangle does it for one document or value.
                     FoldAllButton(expands: !model.treeActions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
                                   collapseHelp: L("Collapse All (⌥-click a triangle: everything under it)"),
@@ -1617,6 +1630,26 @@ private struct QueryFields: View {
     @Bindable var model: MongoCollectionModel
     @State private var more = false
     @State private var building = false
+    @State private var limitText = ""
+    @State private var skipText = ""
+
+    private func sync() {
+        limitText = String(model.limit)
+        skipText = String(model.skip)
+    }
+
+    /// Find, with the skip and limit typed: a new limit starts from the first document unless a skip was typed too.
+    private func submit() {
+        func number(_ t: String, _ range: ClosedRange<Int>) -> Int? {
+            Int(t.trimmingCharacters(in: .whitespaces)).flatMap { range.contains($0) ? $0 : nil }
+        }
+        let l = number(limitText, 1...PageSizeMenu.maxRows) ?? model.limit
+        let s = number(skipText, 0...PageSizeMenu.maxOffset) ?? model.skip
+        if s != model.skip { model.setPage(limit: l, skip: s) }
+        else if l != model.limit { model.setPage(limit: l, skip: 0) }
+        else { model.userFind(resetPage: true) }
+        sync()
+    }
 
     var body: some View {
         VStack(spacing: 5) {
@@ -1624,7 +1657,7 @@ private struct QueryFields: View {
                 Text(verbatim: "find").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
                 TextField("", text: $model.filterText, prompt: Text(verbatim: "{ field: 'value' }"))
                     .font(Theme.codeMono).textFieldStyle(.roundedBorder)
-                    .onSubmit { model.userFind(resetPage: true) }
+                    .onSubmit(submit)
                 Button { building.toggle() } label: { Image(systemName: "wand.and.stars") }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
@@ -1633,20 +1666,31 @@ private struct QueryFields: View {
                     }
                 Button { more.toggle() } label: { Image(systemName: more ? "chevron.up" : "slider.horizontal.3") }
                     .buttonStyle(.borderless).iconControl(L("Projection and sort"))
-                Button("Find") { model.userFind(resetPage: true) }.keyboardShortcut(.return, modifiers: .command).primaryButton()
+                Button("Find", action: submit).keyboardShortcut(.return, modifiers: .command).primaryButton()
             }
             if more || !model.projectionText.isEmpty || !model.sortText.isEmpty {
                 HStack(spacing: 6) {
                     Text(verbatim: "projection").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
                     TextField("", text: $model.projectionText, prompt: Text(verbatim: "{ name: 1, _id: 0 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit { model.userFind(resetPage: true) }
+                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit(submit)
                     Text(verbatim: "sort").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     TextField("", text: $model.sortText, prompt: Text(verbatim: "{ createdAt: -1 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit { model.userFind(resetPage: true) }
+                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit(submit)
+                    Text(verbatim: "skip").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    TextField("", text: $skipText, prompt: Text(verbatim: "0"))
+                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 76).onSubmit(submit)
+                        .accessibilityLabel(Text(verbatim: "skip"))
+                    Text(verbatim: "limit").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    TextField("", text: $limitText, prompt: Text(verbatim: "50"))
+                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 64).onSubmit(submit)
+                        .accessibilityLabel(Text(verbatim: "limit"))
                 }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
+        .onAppear(perform: sync)
+        .onChange(of: model.limit) { _, _ in sync() }
+        .onChange(of: model.skip) { _, _ in sync() }
     }
 }
 

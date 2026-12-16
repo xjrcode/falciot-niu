@@ -50,6 +50,8 @@ enum MongoQueryBuilder {
         var projected: [String] = []
         var hideID = false
         var sort: [SortKey] = []
+        /// The page size as typed; empty (or not a number) keeps the one in use.
+        var limit = ""
     }
 
     /// The dotted paths found in `docs` (objects opened up to `depth` levels, arrays not entered), in the order they
