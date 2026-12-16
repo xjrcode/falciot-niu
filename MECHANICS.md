@@ -213,12 +213,12 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
 - MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
-  card in the manner of the system's settings: a rounded panel a shade off the ground, no outline, hairlines
-  between its top-level fields (each row draws its piece, `DocCardRowView`, and keeps it: scrolling draws nothing).
-  A card is closed (header and its first 5 fields, one line each; the header's right end says how many fields it
-  has) or open (every field, everything inside them, every text whole and wrapped): the header's chevron, or Open
-  among the buttons (Open/Close, Edit, Copy, with their names) that show at the header's right while the pointer
-  is over the card. Expand All / Collapse All and the bar's fold button open and close every card. A document's row
+  card in the manner of the system's settings: a rounded panel a shade off the ground, no outline, no lines
+  (each row draws its piece, `DocCardRowView`, and keeps it: scrolling draws nothing).
+  A card is closed (header and all its own fields, one line each, what is inside them closed) or open (everything
+  inside them too, every text whole and wrapped): the header's chevron, or Open among the buttons (Open/Close,
+  Edit, Copy, Delete, with their names) in the middle of the header, there while the pointer is over the card and
+  always on an open one. Expand All / Collapse All and the bar's fold button open and close every card. A document's row
   is always open in the outline; `openDocs` says which cards are open. Header: number, `_id`, pinned fields as
   labels, how long ago it was made (from an ObjectId `_id`). Field rows read as a form: key, then the value at one
   place per parent (`keyColumn`), in its type's colour (no type column). Values are written for reading: dates in

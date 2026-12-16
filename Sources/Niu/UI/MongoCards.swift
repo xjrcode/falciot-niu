@@ -126,8 +126,8 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         c.isScrollable = false
         return c
     }()
-    /// The fields a closed card shows.
-    static let previewFields = 5
+    /// The fields a closed card shows: all of the document's own (what is inside them stays closed).
+    static let previewFields = Int.max
     /// The document the pointer is over (its buttons show).
     private(set) var hoveredDoc: Int?
 
@@ -536,8 +536,7 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         let top = outline.level(forRow: row) == 0
         let bottom = row + 1 >= outline.numberOfRows || outline.level(forRow: row + 1) == 0
         let deleted = node(atRow: row).map { marks.deleted.contains($0.docIndex) } ?? false
-        // A hairline under the header and between the document's own fields, not inside them.
-        let line = !bottom && outline.level(forRow: row + 1) == 1
+        let line = false
         let radius: CGFloat = compact ? 8 : 11
         if v.top != top || v.bottom != bottom || v.gap != outline.cardGap || v.deleted != deleted || v.line != line || v.radius != radius {
             v.top = top; v.bottom = bottom; v.gap = outline.cardGap; v.deleted = deleted; v.line = line
@@ -715,6 +714,12 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     @objc func copyDocument(_ sender: NSButton) {
         guard docs.indices.contains(sender.tag) else { return }
         copyToPasteboard(MongoEJSON.pretty(docs[sender.tag]))
+    }
+
+    /// Stages the document's deletion, or takes it back.
+    @objc func deleteDocument(_ sender: NSButton) {
+        guard docs.indices.contains(sender.tag) else { return }
+        if marks.deleted.contains(sender.tag) { tree?.onRestore?(sender.tag) } else { tree?.onDelete?(sender.tag) }
     }
 
     @objc func editDocument(_ sender: NSButton) {
@@ -970,17 +975,18 @@ final class CardCell: NSTableCellView {
     let label = CardLabel(labelWithString: "")
     private let type = NSTextField(labelWithString: "")
     private let buttons = NSStackView()
-    private var chevron: NSButton?, copyButton: NSButton?, editButton: NSButton?, foldButton: NSButton?
+    private var chevron: NSButton?, copyButton: NSButton?, editButton: NSButton?, foldButton: NSButton?, deleteButton: NSButton?
     private var top: NSLayoutConstraint?, leading: NSLayoutConstraint?
-    private var isDoc = false
+    private var isDoc = false, isOpen = false
     var sideTip: String? { didSet { type.toolTip = sideTip } }
 
     /// What the label leaves free at its sides in a field's row (the row's text is this much narrower than its cell).
     static let textMargins: CGFloat = 14
 
     func setHover(_ on: Bool) {
-        buttons.isHidden = !(isDoc && on)
-        type.isHidden = !isDoc || on
+        // An open card keeps its buttons in sight.
+        buttons.isHidden = !(isDoc && (on || isOpen))
+        type.isHidden = !isDoc
     }
 
     func build(controller: DocumentCardsController) {
@@ -1024,10 +1030,11 @@ final class CardCell: NSTableCellView {
         v.contentTintColor = .labelColor
         v.translatesAutoresizingMaskIntoConstraints = false
         addSubview(v)
-        chevron = v; copyButton = c; editButton = e; foldButton = f
+        let d = button("trash", L("Delete"), L("Delete Document"), #selector(DocumentCardsController.deleteDocument(_:)))
+        chevron = v; copyButton = c; editButton = e; foldButton = f; deleteButton = d
         buttons.orientation = .horizontal
-        buttons.spacing = 14
-        buttons.setViews([f, e, c], in: .trailing)
+        buttons.spacing = 16
+        buttons.setViews([f, e, c, d], in: .center)
         buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.setContentHuggingPriority(.required, for: .horizontal)
         buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1042,10 +1049,11 @@ final class CardCell: NSTableCellView {
             label.bottomAnchor.constraint(equalTo: bottomAnchor),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.textMargins - 2)).withPriority(.defaultHigh),
             label.trailingAnchor.constraint(lessThanOrEqualTo: type.leadingAnchor, constant: -10),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -10),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -10).withPriority(.defaultHigh),
             type.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             type.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
-            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            // In the middle of the header.
+            buttons.centerXAnchor.constraint(equalTo: centerXAnchor),
             buttons.centerYAnchor.constraint(equalTo: type.centerYAnchor),
             v.leadingAnchor.constraint(equalTo: leadingAnchor),
             v.widthAnchor.constraint(equalToConstant: DocumentCardsOutlineView.slot),
@@ -1058,6 +1066,7 @@ final class CardCell: NSTableCellView {
     func show(doc: Int?, open: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?) {
         top?.constant = inset
         isDoc = doc != nil
+        isOpen = open
         // A field's row has nothing at its ends: its text is as wide as its height was measured for.
         type.stringValue = isDoc ? (text.isEmpty ? " " : text) : ""
         type.font = sideFont
@@ -1067,7 +1076,7 @@ final class CardCell: NSTableCellView {
         foldButton?.title = open ? L("Close") : L("Open")
         foldButton?.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
         setHover(hover)
-        for b in [chevron, copyButton, editButton, foldButton] { b?.tag = doc ?? -1 }
+        for b in [chevron, copyButton, editButton, foldButton, deleteButton] { b?.tag = doc ?? -1 }
         layer?.backgroundColor = mark?.cgColor
         layer?.cornerRadius = mark == nil ? 0 : 4
     }
