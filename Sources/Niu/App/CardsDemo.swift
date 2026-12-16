@@ -24,12 +24,20 @@ enum CardsDemo {
         func spin(_ t: TimeInterval) { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(t)) }
         for _ in 0..<10 { spin(0.03) }
         if let c = actions.controller as? DocumentCardsController, let first = c.roots.first {
-            c.outline.expandItem(first, expandChildren: true)
-            if c.roots.count > 2 { c.outline.expandItem(c.roots[2]) }
+            if !args.contains("closed") { c.setOpen(first, true) }
             c.outline.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
             if args.contains("hover") { c.hover(row: 0) }
         }
         for _ in 0..<20 { spin(0.03) }
+        // The scroller flashes over the cards' edge when a card opens: not part of the picture.
+        (actions.controller as? DocumentCardsController)?.scroll.hasVerticalScroller = false
+        for _ in 0..<5 { spin(0.03) }
+        if args.contains("debug"), let c = actions.controller as? DocumentCardsController {
+            let o = c.outline
+            print("clip", c.scroll.contentView.bounds.width, "col", o.tableColumns[0].width, "outline", o.frame.width, "scroll", c.scroll.frame.width,
+                  "row0", o.rowView(atRow: 0, makeIfNecessary: false)?.frame ?? .zero, "cell0", o.frameOfCell(atColumn: 0, row: 0),
+                  "scroller", c.scroll.scrollerStyle.rawValue, c.scroll.verticalScroller?.isHidden ?? true)
+        }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 1 }
         host.cacheDisplay(in: host.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return 1 }

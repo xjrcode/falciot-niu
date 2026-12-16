@@ -213,16 +213,24 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
 - MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
-  white rounded card with a soft shadow on a grey ground, drawn behind the rows (`drawCards`). Header row: number,
-  `_id`, pinned fields as labels, and at the right how long ago it was made (from an ObjectId `_id`); copy, edit and
-  open/close-all buttons show there while the pointer is over the card. Field rows read as a form: key, then the
-  value at one place per parent (`keyColumn`), in its type's colour, its type dimmed at the right. Values are
-  written for reading: dates in the user's format with how long ago, ObjectIds as digits, booleans with a dot,
-  strings without quotes with their line breaks as lines (six, then a line to click for the rest), web addresses
-  as links (also Open Link in the menu). Raw values (the bar's braces button, Settings › MongoDB documents,
-  `mongoCardsRaw`) writes them as the shell does. Selection: an accent wash and bar. Text can be selected by
-  dragging; a double click edits. Compact applies to the Tree and the Cards.
-  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover]` draws it off screen with invented documents.
+  card in the manner of the system's settings: a rounded panel a shade off the ground, no outline, hairlines
+  between its top-level fields (each row draws its piece, `DocCardRowView`, and keeps it: scrolling draws nothing).
+  A card is closed (header and its first 5 fields, one line each; the header's right end says how many fields it
+  has) or open (every field, everything inside them, every text whole and wrapped): the header's chevron, or Open
+  among the buttons (Open/Close, Edit, Copy, with their names) that show at the header's right while the pointer
+  is over the card. Expand All / Collapse All and the bar's fold button open and close every card. A document's row
+  is always open in the outline; `openDocs` says which cards are open. Header: number, `_id`, pinned fields as
+  labels, how long ago it was made (from an ObjectId `_id`). Field rows read as a form: key, then the value at one
+  place per parent (`keyColumn`), in its type's colour (no type column). Values are written for reading: dates in
+  the user's format with how long ago, ObjectIds as digits, booleans with a dot, strings without quotes, web
+  addresses as links (also Open Link in the menu). Raw values (the bar's braces button, Settings › MongoDB
+  documents, `mongoCardsRaw`) writes them as the shell does. The one column follows the visible width (`fitColumn`,
+  also from the outline's `tile`). Selection: an accent wash and bar. Text can be selected by dragging; a double
+  click edits. Compact applies to the Tree and the Cards.
+  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover] [closed]` draws it off screen with invented documents.
+- Code editor colours for the shell syntax (find, projection, sort, pipelines, document editor): a key is a key
+  whether bare or quoted, in the JSON view's key colour; strings in its string colour; braces and commas keep the
+  text colour.
 - MongoDB JSON view, line breaks (the bar's button, or Settings): each `\n` inside a string is shown as a line break
   with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
   zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives

@@ -327,9 +327,22 @@ struct CodeEditor: NSViewRepresentable {
             } else {
                 paint(#"\b(db|true|false|null|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID|Long|Decimal128|Timestamp|BinData|new|Date)\b"#, .systemPink)
                 paint(#"\$[A-Za-z_]+"#, .systemTeal)
-                paint(#"(?m)^\s*[A-Za-z_][A-Za-z0-9_]*(?=\s*:)|[{,]\s*[A-Za-z_][A-Za-z0-9_]*(?=\s*:)"#, .systemPurple)
+                // A key is only its name: the brace or comma before it keeps the text colour, as every other one.
+                if let re = try? NSRegularExpression(pattern: #"(?m)(?:^|[{,])\s*([A-Za-z_$][A-Za-z0-9_$]*)(?=\s*:)"#) {
+                    for m in re.matches(in: text, range: full) { out.append((m.range(at: 1), JSONColors.key, false)) }
+                }
             }
-            paint(#"'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.)*""#, .systemGreen)
+            if language == .sql {
+                paint(#"'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.)*""#, .systemGreen)
+            } else if let re = try? NSRegularExpression(pattern: #"'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*""#) {
+                // A quoted key ('a.b': 1) is a key as much as a bare one; the rest are strings, in the JSON view's colours.
+                for m in re.matches(in: text, range: full) {
+                    var k = NSMaxRange(m.range)
+                    while k < ns.length, let c = Unicode.Scalar(ns.character(at: k)), CharacterSet.whitespacesAndNewlines.contains(c) { k += 1 }
+                    let isKey = k < ns.length && ns.character(at: k) == 58
+                    out.append((m.range, isKey ? JSONColors.key : JSONColors.string, false))
+                }
+            }
             paint(#"--[^\n]*|//[^\n]*|/\*[\s\S]*?\*/"#, .secondaryLabelColor)
             return out
         }
