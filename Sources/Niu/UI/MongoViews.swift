@@ -1512,7 +1512,7 @@ struct MongoCollectionView: View {
                                  onRestore: { model.delete($0) }, actions: model.treeActions)
                 case .cards:
                     DocumentCards(docs: model.docs, version: model.version, marks: model.marks, pins: model.pins,
-                                  compact: TablePrefs.value.mongoTreeCompact,
+                                  compact: TablePrefs.value.mongoTreeCompact, raw: TablePrefs.value.mongoCardsRaw,
                                   onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue($0) },
                                   onDuplicate: { model.duplicate($0) }, onDelete: { model.delete($0) },
                                   onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
@@ -1598,6 +1598,13 @@ struct MongoCollectionView: View {
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
                         .accessibilityAddTraits(on ? .isSelected : [])
                     FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
+                }
+                if model.viewMode == .cards {
+                    let raw = TablePrefs.value.mongoCardsRaw
+                    Button { TablePrefs.update { $0.mongoCardsRaw = !raw } } label: { Image(systemName: "curlybraces") }
+                        .iconControl(L("Raw Values"), help: raw ? L("Values written for reading: dates, links, text without quotes")
+                                                                : L("Raw values: as the shell writes them"))
+                        .accessibilityAddTraits(raw ? .isSelected : [])
                 }
                 if model.viewMode == .tree || model.viewMode == .cards {
                     let compact = TablePrefs.value.mongoTreeCompact

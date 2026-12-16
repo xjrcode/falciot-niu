@@ -9,6 +9,7 @@ enum CardsDemo {
         guard let i = args.firstIndex(of: "--cards-demo"), i + 1 < args.count else { return 2 }
         let path = args[i + 1]
         TablePrefs.value.mongoTreeCompact = args.contains("compact")
+        TablePrefs.value.mongoCardsRaw = args.contains("raw")
         _ = NSApplication.shared
         NSApp.appearance = NSAppearance(named: args.contains("dark") ? .darkAqua : .aqua)
         let docs = SelfTestMongoTree.shapedDocs(6)
@@ -16,7 +17,7 @@ enum CardsDemo {
         let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1100, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: DocumentCards(docs: docs, version: 1, pins: args.contains("pins") ? ["status", "payload.count"] : [],
-                                                         compact: args.contains("compact"), actions: actions)
+                                                         compact: args.contains("compact"), raw: args.contains("raw"), actions: actions)
             .background(Color(nsColor: .windowBackgroundColor)))
         w.contentView = host
         w.orderBack(nil)
@@ -26,6 +27,7 @@ enum CardsDemo {
             c.outline.expandItem(first, expandChildren: true)
             if c.roots.count > 2 { c.outline.expandItem(c.roots[2]) }
             c.outline.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+            if args.contains("hover") { c.hover(row: 0) }
         }
         for _ in 0..<20 { spin(0.03) }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 1 }

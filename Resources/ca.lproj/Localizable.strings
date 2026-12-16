@@ -699,6 +699,13 @@
 "%d items" = "%d elements";
 "%d more columns not shown" = "%d columnes més sense mostrar";
 "%d more not shown" = "%d més sense mostrar";
+"Show less" = "Mostra'n menys";
+"Open Link" = "Obre l'enllaç";
+"Raw Values" = "Valors crus";
+"Values written for reading: dates, links, text without quotes" = "Valors escrits per llegir: dates, enllaços, text sense cometes";
+"Raw values: as the shell writes them" = "Valors crus: tal com els escriu el shell";
+"Raw values in cards" = "Valors crus a les fitxes";
+"The Cards view writes values as the shell does instead of for reading (dates in your format, links, text without quotes). Also the view's own button." = "La vista Fitxes escriu els valors com el shell en lloc de per llegir (dates en el teu format, enllaços, text sense cometes). També és el botó de la mateixa vista.";
 "New Table" = "Taula nova";
 "New View" = "Vista nova";
 "New Index" = "Índex nou";

@@ -699,6 +699,13 @@
 "%d items" = "%d elementos";
 "%d more columns not shown" = "%d columnas más sin mostrar";
 "%d more not shown" = "%d más sin mostrar";
+"Show less" = "Mostrar menos";
+"Open Link" = "Abrir enlace";
+"Raw Values" = "Valores en crudo";
+"Values written for reading: dates, links, text without quotes" = "Valores escritos para leer: fechas, enlaces, texto sin comillas";
+"Raw values: as the shell writes them" = "Valores en crudo: tal como los escribe el shell";
+"Raw values in cards" = "Valores en crudo en las fichas";
+"The Cards view writes values as the shell does instead of for reading (dates in your format, links, text without quotes). Also the view's own button." = "La vista Fichas escribe los valores como el shell en lugar de para leer (fechas en tu formato, enlaces, texto sin comillas). También es el botón de la propia vista.";
 "New Table" = "Tabla nueva";
 "New View" = "Vista nueva";
 "New Index" = "Índice nuevo";

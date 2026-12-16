@@ -2,12 +2,17 @@ import SwiftUI
 import AppKit
 
 /// The documents of a result as cards (the Cards view), on an `NSOutlineView` drawn as documents rather than as a
-/// table: each document is a card (`DocCardRowView`) and each row reads `key: value` in the Code font, the value in
-/// its type's colour (the JSON view's colours), a string in quotes with its line breaks as lines. An object or array
-/// shows its kind and count, and a preview of what it holds only while it is closed. A document's row has, at its
-/// right, buttons to copy it, edit it and open or close all of it; a field's row has its type there, dimmed. The
-/// text can be selected (drag); a double click edits, as in the tree. Pinned fields are written on the document's
-/// row. Compact (`TableSettings.mongoTreeCompact`, the bar's button) makes the text smaller and the rows tighter.
+/// table. Each document is a card: a white rounded panel with a soft shadow on a grey ground, drawn behind its rows
+/// (`DocumentCardsController.drawCards`). Its first row is the card's header: the document's number and `_id`, the
+/// pinned fields as labels (`chip`), and at the right when it was made (read from an ObjectId `_id`); the buttons to
+/// copy it, edit it and open or close all of it show there while the pointer is over the card.
+///
+/// A field's row reads as a form: the key, then the value at the same place for every field of its parent
+/// (`keyColumn`), in its type's colour. Values are written for reading (`TableSettings.mongoCardsRaw` off): a date
+/// in the user's format with how long ago it was, an ObjectId as its digits, a boolean with a dot, a string without
+/// quotes with its line breaks as lines (the first six, then a line to click for the rest), a web address as a
+/// link. Raw values (the bar's button) writes them as the shell does. An object or array shows its kind and count,
+/// and a preview only while closed. The text can be selected (drag); a double click edits, as in the tree.
 ///
 /// Rows are made on the main thread as they are needed, as in the tree (`DocumentTree`), with which it shares the
 /// nodes (`DocNode`), the menu and the marks of staged edits.
@@ -19,6 +24,8 @@ struct DocumentCards: NSViewRepresentable {
     var pins: [String] = []
     /// Smaller text and tighter rows (the setting; passed so a change draws the tree again).
     var compact = false
+    /// Values as the shell writes them (the setting; passed so a change draws the cards again).
+    var raw = false
     var onEditDocument: ((Int) -> Void)? = nil
     var onEditValue: ((DocNode) -> Void)? = nil
     var onDuplicate: ((Int) -> Void)? = nil
@@ -74,13 +81,19 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     final class Item: NSObject {
         let node: DocNode
         var loaded: [Item]?
+        weak var parent: Item?
+        /// Where the values of its children start, and the fonts it was measured with.
+        var keyColumn: (revision: String, width: CGFloat)?
         init(_ node: DocNode) { self.node = node }
         func kids() -> [Item] {
             if let loaded { return loaded }
             let made = DocNode.children(of: node).map(Item.init)
+            for k in made { k.parent = self }
             loaded = made
             return made
         }
+        /// The document's row this row belongs to.
+        var root: Item { var i = self; while let p = i.parent { i = p }; return i }
     }
 
     var tree: DocumentCards?
@@ -93,6 +106,14 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     private(set) var pins: [String] = []
     private var fontRevision = ""
     private var compact = false
+    private var raw = false
+    /// Rows whose long text is shown whole (their ids).
+    private var wholeText: Set<String> = []
+    /// The document the pointer is over (its buttons show).
+    private(set) var hoveredDoc: Int?
+
+    static let ground = Palette.dynamic(0xEFEFF1, 0x19191B)
+    static let cardFill = Palette.dynamic(0xFFFFFF, 0x262629)
 
     static var editedColor: NSColor { ValueColors.pendingFill }
     static var deletedColor: NSColor { ValueColors.deletedFill }
@@ -126,7 +147,8 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        scroll.drawsBackground = true
+        scroll.backgroundColor = Self.ground
         applyFont()
         // The one column is as wide as what shows: the cards end at the view's edge, with their buttons in sight.
         scroll.contentView.postsFrameChangedNotifications = true
@@ -157,7 +179,7 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
     func show(_ docs: [BSONDocument], version: Int, marks: MongoMarks = MongoMarks(), pins: [String] = []) {
         defer { noteFold() }
         fitColumn()
-        let fontChanged = CodeFont.model.tableRevision + "|" + CodeFont.model.codeRevision != fontRevision || TablePrefs.value.mongoTreeCompact != compact
+        let fontChanged = revision != fontRevision
         if fontChanged { applyFont() }
         let pinsChanged = pins != self.pins
         if pinsChanged { self.pins = pins }
@@ -180,36 +202,187 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         }
     }
 
-    private func applyFont() {
-        fontRevision = CodeFont.model.tableRevision + "|" + CodeFont.model.codeRevision
-        compact = TablePrefs.value.mongoTreeCompact
-        lineHeight = ceil(GridMetrics.lineHeight(font()))
-        rowPadding = compact ? 3 : 8
-        outline.rowHeight = lineHeight + rowPadding
-        outline.cardGap = compact ? 5 : 10
-        outline.indentationPerLevel = compact ? 13 : 18
+    /// What the rows' look depends on: the fonts, compact and raw values.
+    private var revision: String {
+        CodeFont.model.tableRevision + "|" + CodeFont.model.codeRevision + "|\(TablePrefs.value.mongoTreeCompact)|\(TablePrefs.value.mongoCardsRaw)"
     }
 
-    private var lineHeight: CGFloat = 16
+    private func applyFont() {
+        fontRevision = revision
+        compact = TablePrefs.value.mongoTreeCompact
+        raw = TablePrefs.value.mongoCardsRaw
+        lineHeight = ceil(GridMetrics.lineHeight(font()))
+        rowPadding = compact ? 4 : 9
+        outline.rowHeight = lineHeight + rowPadding
+        outline.cardGap = compact ? 7 : 12
+        outline.indentationPerLevel = compact ? 13 : 18
+        outline.needsDisplay = true
+    }
+
+    private(set) var lineHeight: CGFloat = 16
     private var rowPadding: CGFloat = 8
 
     /// The rows' font: the Code font, a point and a half smaller when compact.
     private func font(_ weight: NSFont.Weight = .regular) -> NSFont { CodeFont.ns(.code, compact ? -1.5 : 0, weight: weight) }
 
-    /// The most lines of a string a row shows; the rest is said in a last, dimmed line (the editor has it all).
-    static let maxLines = 24
+    /// Where the values of the children of `parent` start: past its longest key (up to a limit, so one long key does
+    /// not push every value away).
+    private func keyColumn(_ parent: Item) -> CGFloat {
+        if let k = parent.keyColumn, k.revision == fontRevision { return k.width }
+        let f = font(.medium)
+        var w: CGFloat = 0
+        for k in parent.kids().prefix(400) { w = max(w, ceil((k.node.key as NSString).size(withAttributes: [.font: f]).width)) }
+        let width = min(w, compact ? 220 : 260) + (compact ? 14 : 18)
+        parent.keyColumn = (fontRevision, width)
+        return width
+    }
 
-    /// A string's lines as a row shows them: the first `maxLines`, and how many are left out.
-    static func lines(_ text: String) -> (shown: [Substring], more: Int) {
+    // MARK: values for reading
+
+    private static let dateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Localization.locale
+        f.dateStyle = .medium
+        f.timeStyle = .medium
+        return f
+    }()
+
+    private static let agoFormat: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.locale = Localization.locale
+        f.unitsStyle = .short
+        f.dateTimeStyle = .named   // "now", "yesterday"
+        return f
+    }()
+
+    /// A date for reading: in the user's format and time zone, and how long ago (or in how long) it is.
+    static func dateText(_ ms: Int64, now: Date = Date()) -> (text: String, ago: String) {
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000)
+        return (dateFormat.string(from: d), agoFormat.localizedString(for: d, relativeTo: now))
+    }
+
+    /// When an ObjectId was made (its first four bytes: seconds since 1970).
+    static func made(_ id: ObjectId) -> Date? {
+        guard id.bytes.count == 12 else { return nil }
+        let t = id.bytes.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return Date(timeIntervalSince1970: Double(t))
+    }
+
+    /// A web address a string is, whole: http or https, no spaces.
+    static func link(_ t: String) -> URL? {
+        guard t.count < 2000, t.hasPrefix("http://") || t.hasPrefix("https://"), !t.contains(where: \.isWhitespace),
+              let u = URL(string: t), u.host?.isEmpty == false else { return nil }
+        return u
+    }
+
+    /// A scalar written for reading: (text, what follows it dimmed, a dot's colour before it).
+    static func readable(_ v: BSON, max: Int = 300) -> (text: String, note: String, dot: NSColor?) {
+        switch v {
+        case .string(let t): return (t.isEmpty ? "\"\"" : (t.count > max ? String(t.prefix(max)) + "…" : t).replacingOccurrences(of: "\n", with: " ↵ "), "", nil)
+        case .objectId(let id): return (id.bytes.map { String(format: "%02x", $0) }.joined(), "", nil)
+        case .datetime(let ms): let d = dateText(ms); return (d.text, d.ago, nil)
+        case .bool(let b): return (b ? "true" : "false", "", b ? .systemGreen : .tertiaryLabelColor)
+        case .int64(let i): return (String(i), "", nil)
+        default: return (MongoJSON.shortValue(v, max: max), "", nil)
+        }
+    }
+
+    /// A pinned field as a label on the card's header: its path dimmed and its value, on a rounded ground.
+    private func chip(_ key: String, _ value: String, _ color: NSColor, fill: NSColor) -> NSAttributedString {
+        let f = font(), small = CodeFont.ns(.code, compact ? -2.5 : -1)
+        let text = NSMutableAttributedString(string: key + " ", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor])
+        text.append(NSAttributedString(string: value, attributes: [.font: small, .foregroundColor: color]))
+        let size = text.size()
+        let h = lineHeight, w = ceil(size.width) + 14
+        let image = NSImage(size: NSSize(width: w, height: h), flipped: false) { r in
+            fill.setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).fill()
+            text.draw(at: NSPoint(x: 7, y: (h - size.height) / 2))
+            return true
+        }
+        let a = NSTextAttachment()
+        a.image = image
+        a.bounds = NSRect(x: 0, y: f.descender, width: w, height: h)
+        let out = NSMutableAttributedString(string: "  ", attributes: [.font: f])
+        out.append(NSAttributedString(attachment: a))
+        return out
+    }
+
+    /// The lines of a string a row shows until it is asked for the rest, and the most it ever shows (the editor has
+    /// it all).
+    static let foldedLines = 6, maxLines = 400
+
+    /// A string's lines as a row shows them, and how many are left out.
+    static func lines(_ text: String, whole: Bool = false) -> (shown: [Substring], more: Int) {
         let all = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        return all.count <= maxLines ? (all, 0) : (Array(all.prefix(maxLines)), all.count - maxLines)
+        let limit = whole ? maxLines : foldedLines
+        // One line over the limit is shown rather than announced.
+        return all.count <= limit + 1 ? (all, 0) : (Array(all.prefix(limit)), all.count - limit)
+    }
+
+    /// Whether the row's text has more lines than it shows folded (it has a last line to click).
+    private func folds(_ n: DocNode) -> Bool {
+        guard !n.steps.isEmpty, case .string(let t) = n.value, t.contains(where: \.isNewline) else { return false }
+        return Self.lines(t).more > 0
     }
 
     /// How many text lines the row of `n` takes.
     private func lineCount(_ n: DocNode) -> Int {
         guard !n.steps.isEmpty, case .string(let t) = n.value, t.contains(where: \.isNewline) else { return 1 }
-        let l = Self.lines(t)
-        return l.shown.count + (l.more > 0 ? 1 : 0)
+        let l = Self.lines(t, whole: wholeText.contains(n.id))
+        return l.shown.count + (folds(n) ? 1 : 0)
+    }
+
+    /// The last line of a long text was clicked: the rest shows, or folds again.
+    func toggleText(row: Int) {
+        guard let n = node(atRow: row), folds(n) else { return }
+        if wholeText.contains(n.id) { wholeText.remove(n.id) } else { wholeText.insert(n.id) }
+        outline.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row))
+        outline.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        outline.needsDisplay = true
+    }
+
+    /// The pointer is over `row` (-1: over none): its document's buttons show.
+    func hover(row: Int) {
+        let doc = node(atRow: row)?.docIndex
+        guard doc != hoveredDoc else { return }
+        let old = hoveredDoc
+        hoveredDoc = doc
+        for d in [old, doc] {
+            guard let d, roots.indices.contains(d) else { continue }
+            let r = outline.row(forItem: roots[d])
+            if r >= 0, let cell = outline.view(atColumn: 0, row: r, makeIfNecessary: false) as? CardCell { cell.setHover(d == doc) }
+        }
+    }
+
+    /// The cards themselves, behind the rows: for each document in sight, a rounded panel from its first row to its
+    /// last, with a soft shadow.
+    func drawCards(in clip: NSRect) {
+        let range = outline.rows(in: clip.insetBy(dx: 0, dy: -24))
+        guard range.length > 0, let first = node(atRow: range.location)?.docIndex,
+              let last = node(atRow: range.location + range.length - 1)?.docIndex, first <= last else { return }
+        let radius: CGFloat = compact ? 6 : 9
+        for d in first...last where roots.indices.contains(d) {
+            let top = outline.row(forItem: roots[d])
+            let end = d + 1 < roots.count ? outline.row(forItem: roots[d + 1]) - 1 : outline.numberOfRows - 1
+            guard top >= 0, end >= top else { continue }
+            let a = outline.rect(ofRow: top), b = outline.rect(ofRow: end)
+            let r = NSRect(x: a.minX + DocumentCardsOutlineView.cardInset, y: a.minY + outline.cardGap,
+                           width: a.width - DocumentCardsOutlineView.cardInset * 2, height: b.maxY - a.minY - outline.cardGap)
+            let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.13)
+            shadow.shadowBlurRadius = 5
+            shadow.shadowOffset = NSSize(width: 0, height: outline.isFlipped ? -1.5 : 1.5)
+            shadow.set()
+            (marks.deleted.contains(d) ? ValueColors.deletedFill.blended(withFraction: 0.5, of: Self.cardFill) ?? Self.cardFill : Self.cardFill).setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
     }
 
     private func expandedIDs() -> Set<String> {
@@ -316,13 +489,16 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         let deleted = node(atRow: row).map { marks.deleted.contains($0.docIndex) } ?? false
         if v.top != top || v.bottom != bottom || v.gap != outline.cardGap || v.deleted != deleted {
             v.top = top; v.bottom = bottom; v.gap = outline.cardGap; v.deleted = deleted
-            v.radius = compact ? 5 : 8
+            v.radius = compact ? 6 : 9
             v.needsDisplay = true
         }
     }
 
     /// After rows came or went: the cards' ends may be on other rows.
-    private func placeAll() { outline.enumerateAvailableRowViews { v, r in self.place(v, r) } }
+    private func placeAll() {
+        outline.enumerateAvailableRowViews { v, r in self.place(v, r) }
+        outline.needsDisplay = true
+    }
 
     /// ⌥-click on a triangle: everything under the row opens or closes with it. Done here from the click's own event
     /// (`NSApp.currentEvent`), so it holds whatever AppKit does with the option key itself.
@@ -373,66 +549,95 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
         }()
         let t = cell.label
         let deleted = marks.deleted.contains(n.docIndex)
-        var background: NSColor? = deleted ? Self.deletedColor : nil
+        var background: NSColor? = nil
         t.toolTip = nil
-        let regular = font(), bold = font(.semibold)
+        let regular = font(), medium = font(.medium)
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let s = NSMutableAttributedString()
-        func add(_ text: String, _ color: NSColor, _ f: NSFont) {
-            s.append(NSAttributedString(string: text, attributes: [.font: f, .foregroundColor: color, .paragraphStyle: para]))
+        func add(_ text: String, _ color: NSColor, _ f: NSFont, _ style: NSParagraphStyle? = nil) {
+            s.append(NSAttributedString(string: text, attributes: [.font: f, .foregroundColor: color, .paragraphStyle: style ?? para]))
         }
-        func color(_ v: BSON) -> NSColor { v.isContainer ? .secondaryLabelColor : JSONColors.color(bsonKind(v)) }
+        func color(_ v: BSON) -> NSColor {
+            if v.isContainer { return .secondaryLabelColor }
+            if case .null = v { return .tertiaryLabelColor }
+            return JSONColors.color(bsonKind(v))
+        }
+        /// A scalar on one line: as the shell writes it (raw), or for reading.
+        func write(_ v: BSON, max: Int, _ style: NSParagraphStyle? = nil) {
+            if raw { add(Self.text(v, max: max), color(v), regular, style); return }
+            let r = Self.readable(v, max: max)
+            if let dot = r.dot { add("● ", dot, .systemFont(ofSize: regular.pointSize * 0.7), style) }
+            add(r.text, color(v), regular, style)
+            if !r.note.isEmpty { add("   " + r.note, .tertiaryLabelColor, regular, style) }
+        }
         let isRoot = n.steps.isEmpty
         let open = (item as? Item).map { outlineView.isItemExpanded($0) } ?? false
+        var side = ""
         if isRoot {
-            add(n.key, .labelColor, bold)
+            // The card's header: its number, its _id, the pinned fields as labels.
             let doc = docs.indices.contains(n.docIndex) ? docs[n.docIndex] : nil
+            add("\(n.docIndex + 1)", .tertiaryLabelColor, medium)
+            if let id = doc?["_id"] {
+                add("   ", .labelColor, regular)
+                add(raw ? Self.text(id, max: 80) : Self.readable(id, max: 80).text, .secondaryLabelColor, medium)
+                if case .objectId(let oid) = id, let made = Self.made(oid) {
+                    side = Self.agoFormat.localizedString(for: made, relativeTo: Date())
+                    cell.sideTip = Self.dateFormat.string(from: made)
+                }
+            }
             var pinned = false
             for p in pins {
                 let steps = p.split(separator: ".", omittingEmptySubsequences: false).map { MongoStep.key(String($0)) }
                 guard let doc, let v = MongoDrill.value(in: doc, steps) else { continue }
                 pinned = true
-                add("    " + p + ": ", .secondaryLabelColor, regular)
-                let at = s.length
-                add(v.isContainer ? MongoTablePreview.text(v, max: 200) : Self.text(v, max: 200), color(v), regular)
-                if !deleted, marks.touches(n.docIndex, steps) {
-                    s.addAttribute(.backgroundColor, value: Self.editedColor, range: NSRange(location: at, length: s.length - at))
-                }
+                let text = v.isContainer ? MongoTablePreview.text(v, max: 60) : (raw ? Self.text(v, max: 60) : Self.readable(v, max: 60).text)
+                let staged = !deleted && marks.touches(n.docIndex, steps)
+                s.append(chip(p, text, color(v), fill: staged ? Self.editedColor : NSColor.labelColor.withAlphaComponent(0.07)))
             }
             // Closed and without pins: a preview of its fields.
             if !pinned, !open { add("    " + n.summary, .tertiaryLabelColor, regular) }
         } else {
+            // key, then the value where every value of this parent starts.
+            let column = (item as? Item)?.parent.map(keyColumn) ?? 120
+            let row = NSMutableParagraphStyle()
+            row.lineBreakMode = .byTruncatingTail
+            row.tabStops = [NSTextTab(textAlignment: .left, location: column)]
+            row.defaultTabInterval = column
+            let under = NSMutableParagraphStyle()
+            under.lineBreakMode = .byTruncatingTail
+            under.firstLineHeadIndent = column
+            under.headIndent = column
             let isID = n.steps.first == .key("_id") && n.steps.count == 1
-            add(n.key, isID || n.isElement ? .secondaryLabelColor : .labelColor, bold)
-            add(": ", .secondaryLabelColor, regular)
+            add(n.key, isID || n.isElement ? .tertiaryLabelColor : .secondaryLabelColor, medium, row)
+            add("\t", .labelColor, regular, row)
             switch n.value {
             case .document, .array:
-                add(n.typeLabel, .secondaryLabelColor, regular)
-                if !open { add("   " + n.summary, .tertiaryLabelColor, regular) }
-            case .string(let text):
-                // In quotes, each of its lines on a line of the row, under the first.
-                let l = Self.lines(text)
-                if l.shown.count > 1 {
-                    let hang = NSMutableParagraphStyle()
-                    hang.lineBreakMode = .byTruncatingTail
-                    hang.firstLineHeadIndent = s.size().width
-                    add("\"" + String(l.shown[0]), JSONColors.string, regular)
-                    for line in l.shown.dropFirst() {
-                        s.append(NSAttributedString(string: "\n " + String(line), attributes: [.font: regular, .foregroundColor: JSONColors.string, .paragraphStyle: hang]))
-                    }
-                    if l.more > 0 {
-                        s.append(NSAttributedString(string: "\n " + String(format: L("… %d more lines"), l.more),
-                                                    attributes: [.font: regular, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: hang]))
-                    } else {
-                        s.append(NSAttributedString(string: "\"", attributes: [.font: regular, .foregroundColor: JSONColors.string, .paragraphStyle: hang]))
-                    }
-                } else {
-                    add("\"" + text + "\"", JSONColors.string, regular)
-                    if text.count > 80 { t.toolTip = TooltipText.make(text) }
+                add(n.typeLabel, .secondaryLabelColor, regular, row)
+                if !open { add("   " + n.summary, .tertiaryLabelColor, regular, row) }
+            case .string(let text) where text.contains(where: \.isNewline):
+                // Each of its lines on a line of the row, under the first.
+                let whole = wholeText.contains(n.id)
+                let l = Self.lines(text, whole: whole)
+                let quote = raw ? "\"" : ""
+                add(quote + String(l.shown[0]), JSONColors.string, regular, row)
+                for line in l.shown.dropFirst() { add("\n" + String(line), JSONColors.string, regular, under) }
+                if !quote.isEmpty, l.more == 0 { add(quote, JSONColors.string, regular, under) }
+                if folds(n) {
+                    add("\n" + (whole ? L("Show less") : String(format: L("… %d more lines"), l.more)), .controlAccentColor, regular, under)
                 }
+            case .string(let text):
+                if !raw, let url = Self.link(text) {
+                    s.append(NSAttributedString(string: text, attributes: [.font: regular, .link: url, .paragraphStyle: row]))
+                } else {
+                    write(n.value, max: 2000, row)
+                }
+                if text.count > 80 { t.toolTip = TooltipText.make(text) }
+            case .datetime:
+                write(n.value, max: 300, row)
+                if !raw { t.toolTip = MongoJSON.shortValue(n.value, max: 80) }
             default:
-                add(Self.text(n.value), color(n.value), regular)
+                write(n.value, max: 300, row)
             }
             if !deleted, isMarked(n) { background = Self.editedColor }
         }
@@ -442,8 +647,11 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
             if t.toolTip == nil { t.toolTip = L("Changes not saved yet inside this value") }
         }
         t.attributedStringValue = s
-        cell.show(doc: isRoot ? n.docIndex : nil, open: open, type: isRoot || n.value.isContainer ? "" : n.typeLabel,
-                  typeFont: .systemFont(ofSize: compact ? 9.5 : 11), inset: rowPadding / 2, mark: background)
+        t.foldLine = folds(n) ? lineHeight : nil
+        if !isRoot { cell.sideTip = nil }
+        cell.show(doc: isRoot ? n.docIndex : nil, open: open, side: isRoot ? side : (n.value.isContainer ? "" : n.typeLabel),
+                  hover: isRoot && hoveredDoc == n.docIndex,
+                  sideFont: .systemFont(ofSize: compact ? 9.5 : 11), inset: rowPadding / 2, mark: background)
         return cell
     }
 
@@ -527,6 +735,7 @@ final class DocumentCardsController: NSObject, NSOutlineViewDataSource, NSOutlin
             if !n.steps.isEmpty, !isID, !n.isElement, let f = tree.onRemoveField { add(L("Remove Field"), now(f)) }
         }
         if !n.steps.isEmpty, !n.value.isContainer, let f = tree.onFilterBy { add(L("Filter by This Value")) { f(n) } }
+        if case .string(let t) = n.value, !n.steps.isEmpty, let url = Self.link(t) { add(L("Open Link")) { NSWorkspace.shared.open(url) } }
         if let p = Self.pinPath(n), let f = tree.onTogglePin {
             add(pins.contains(p) ? String(format: L("Unpin %@"), p) : String(format: L("Pin %@ to the Document Rows"), p)) { f(p) }
         }
@@ -583,6 +792,32 @@ final class DocumentCardsOutlineView: NSOutlineView {
         return r
     }
 
+    override func drawBackground(inClipRect clipRect: NSRect) {
+        super.drawBackground(inClipRect: clipRect)
+        controller?.drawCards(in: clipRect)
+    }
+
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(t)
+        tracking = t
+    }
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        controller?.hover(row: row(at: convert(event.locationInWindow, from: nil)))
+    }
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        controller?.hover(row: -1)
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     /// The rows' text can be selected at the first click (a table lets a text field in only on a selected row).
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         responder is CardLabel || responder is NSButton || super.validateProposedFirstResponder(responder, for: event)
@@ -628,9 +863,15 @@ final class DocumentCardsOutlineView: NSOutlineView {
 /// itself), and the context menu is the row's.
 final class CardLabel: NSTextField, NSTextViewDelegate {
     weak var controller: DocumentCardsController?
+    /// On a row whose text folds: the height of its last line, the one to click for the rest.
+    var foldLine: CGFloat?
 
     override func mouseDown(with event: NSEvent) {
         let row = controller?.select(rowOf: self) ?? -1
+        if let h = foldLine, event.clickCount == 1, row >= 0 {
+            let y = convert(event.locationInWindow, from: nil).y
+            if isFlipped ? y >= bounds.maxY - h : y <= bounds.minY + h { controller?.toggleText(row: row); return }
+        }
         if event.clickCount == 2, row >= 0 { controller?.open(row: row); return }
         super.mouseDown(with: event)
     }
@@ -658,7 +899,8 @@ final class CardLabel: NSTextField, NSTextViewDelegate {
     }
 }
 
-/// A row of the cards: its text, and at the right a field's type or a document's buttons.
+/// A row of the cards: its text, and at the right a field's type; on a document's row, when it was made, and its
+/// buttons while the pointer is over its card.
 final class CardCell: NSTableCellView {
     let label = CardLabel(labelWithString: "")
     private let type = NSTextField(labelWithString: "")
@@ -666,6 +908,13 @@ final class CardCell: NSTableCellView {
     private var copyButton: NSButton?, editButton: NSButton?, foldButton: NSButton?
     private var top: NSLayoutConstraint?
     private var mark: NSColor?
+    private var isDoc = false
+    var sideTip: String? { didSet { type.toolTip = sideTip } }
+
+    func setHover(_ on: Bool) {
+        buttons.isHidden = !(isDoc && on)
+        type.isHidden = isDoc && on
+    }
 
     func build(controller: DocumentCardsController) {
         wantsLayer = true
@@ -721,18 +970,19 @@ final class CardCell: NSTableCellView {
         ])
     }
 
-    /// `doc`: the document's index on a document's row (its buttons show), nil on a field's (its type shows).
-    func show(doc: Int?, open: Bool, type text: String, typeFont: NSFont, inset: CGFloat, mark: NSColor?) {
+    /// `doc`: the document's index on a document's row, nil on a field's. `side`: what the right end says.
+    func show(doc: Int?, open: Bool, side text: String, hover: Bool, sideFont: NSFont, inset: CGFloat, mark: NSColor?) {
         top?.constant = inset
         type.stringValue = text
-        type.font = typeFont
-        type.isHidden = doc != nil
-        buttons.isHidden = doc == nil
+        type.font = sideFont
+        isDoc = doc != nil
+        setHover(hover)
         for b in [copyButton, editButton, foldButton] { b?.tag = doc ?? -1 }
         foldButton?.image = NSImage(systemSymbolName: open ? "arrow.down.and.line.horizontal.and.arrow.up" : "arrow.up.and.line.horizontal.and.arrow.down",
                                     accessibilityDescription: nil) ?? foldButton?.image
         self.mark = mark
         layer?.backgroundColor = mark?.cgColor
+        layer?.cornerRadius = mark == nil ? 0 : 4
     }
 }
 
@@ -771,18 +1021,21 @@ final class DocCardRowView: NeutralRowView {
         return NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
     }
 
-    override func drawBackground(in dirtyRect: NSRect) {
-        let p = piece
-        (deleted ? ValueColors.deletedFill : NSColor.labelColor.withAlphaComponent(0.035)).setFill()
-        p.fill()
-        NSColor.separatorColor.setStroke()
-        p.lineWidth = 1
-        p.stroke()
-    }
+    /// The card is drawn behind the rows (`DocumentCardsController.drawCards`).
+    override func drawBackground(in dirtyRect: NSRect) {}
 
+    /// The selected row: a light wash of the accent colour inside the card, and a bar of it at the card's left edge.
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
-        Palette.selection.setFill()
-        piece.fill()
+        NSGraphicsContext.saveGraphicsState()
+        piece.addClip()
+        NSColor.controlAccentColor.withAlphaComponent(0.11).setFill()
+        bounds.fill()
+        NSColor.controlAccentColor.setFill()
+        var bar = bounds
+        bar.origin.x += DocumentCardsOutlineView.cardInset
+        bar.size.width = 3
+        bar.fill()
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

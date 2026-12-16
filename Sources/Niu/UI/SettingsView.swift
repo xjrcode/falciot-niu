@@ -412,6 +412,11 @@ struct MongoViewSettingsCard: View {
                 Toggle("", isOn: Binding(get: { TablePrefs.value.mongoTreeCompact }, set: { v in TablePrefs.update { $0.mongoTreeCompact = v } }))
                     .labelsHidden().toggleStyle(.switch)
             }
+            SettingRow(title: L("Raw values in cards"),
+                       detail: L("The Cards view writes values as the shell does instead of for reading (dates in your format, links, text without quotes). Also the view's own button.")) {
+                Toggle("", isOn: Binding(get: { TablePrefs.value.mongoCardsRaw }, set: { v in TablePrefs.update { $0.mongoCardsRaw = v } }))
+                    .labelsHidden().toggleStyle(.switch)
+            }
         }
     }
 }

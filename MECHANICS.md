@@ -213,13 +213,16 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
   level, the panel takes the selection the grid puts back.
 - MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
-  card and each row reads `key: value` in the Code font, the value in the JSON view's colours, a string in quotes
-  with its line breaks as lines (up to 24, then "… n more lines"; a long line is cut with an ellipsis). An object or
-  array shows its kind and count, and its one-line preview only while closed; an empty one has no triangle. A
-  document's row has buttons at its right: copy, edit, open or close all of it; a field's row has its type there.
-  Text can be selected by dragging; a double click edits, the context menu is the row's. Pinned fields are written
-  on the document's row. Compact (the bar's button, Settings › MongoDB documents) applies to the Tree and the Cards.
-  `--cards-demo <png> [compact] [dark] [pins]` draws it off screen with invented documents (no server).
+  white rounded card with a soft shadow on a grey ground, drawn behind the rows (`drawCards`). Header row: number,
+  `_id`, pinned fields as labels, and at the right how long ago it was made (from an ObjectId `_id`); copy, edit and
+  open/close-all buttons show there while the pointer is over the card. Field rows read as a form: key, then the
+  value at one place per parent (`keyColumn`), in its type's colour, its type dimmed at the right. Values are
+  written for reading: dates in the user's format with how long ago, ObjectIds as digits, booleans with a dot,
+  strings without quotes with their line breaks as lines (six, then a line to click for the rest), web addresses
+  as links (also Open Link in the menu). Raw values (the bar's braces button, Settings › MongoDB documents,
+  `mongoCardsRaw`) writes them as the shell does. Selection: an accent wash and bar. Text can be selected by
+  dragging; a double click edits. Compact applies to the Tree and the Cards.
+  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover]` draws it off screen with invented documents.
 - MongoDB JSON view, line breaks (the bar's button, or Settings): each `\n` inside a string is shown as a line break
   with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
   zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives

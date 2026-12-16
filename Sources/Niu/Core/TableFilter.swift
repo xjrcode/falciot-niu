@@ -506,6 +506,8 @@ struct TableSettings: Codable, Equatable, Sendable {
     var mongoJSONLineBreaks = false
     /// MongoDB tree: smaller text and tighter rows. Also the view's own button.
     var mongoTreeCompact = false
+    /// MongoDB cards: values as the shell writes them (false: written for reading). Also the view's own button.
+    var mongoCardsRaw = false
 
     init() {}
 
@@ -522,6 +524,7 @@ struct TableSettings: Codable, Equatable, Sendable {
         defaultSort = v(.defaultSort, .keyAscending)
         mongoJSONLineBreaks = v(.mongoJSONLineBreaks, false)
         mongoTreeCompact = v(.mongoTreeCompact, false)
+        mongoCardsRaw = v(.mongoCardsRaw, false)
     }
 }
 
