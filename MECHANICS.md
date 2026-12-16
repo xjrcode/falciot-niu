@@ -200,11 +200,23 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   job's detail header is a glass panel too. The MongoDB Table view's breadcrumb bar (`DrillBar`) is a glass panel as well.
 - The MongoDB Table view has a Row panel like a table's (`MongoRowPanel`, toggled from the bottom bar, width dragged
   200–560): with one row selected it lists the document's fields (at a drilled level, the selected row's value: a
-  document's fields, an array's elements, or the one scalar), each with its type and its value in the grid's colours,
-  and a search by name or value. A nested document or array shows its type with its count and the start of its
-  content, with a chevron: a click opens it as a level of the Table view (the breadcrumb leads back). A click on a
-  scalar edits it as a double click on its cell does (`$set`, staged); `_id` opens the whole document. At most 1,000
-  fields are listed, the rest counted. Going back a level, the panel takes the selection the grid puts back. Screenshot runs take
+  document's fields, an array's elements, or the one scalar), each with its type, in the document's order or A–Z (the
+  Row panel's own setting, shared with tables; an array keeps its order), with a search by name or value.
+  A scalar is a text field holding the whole value (up to 12 lines shown; a string's own text with its line breaks,
+  anything else in shell syntax on one line): Return or leaving the field stages a `$set`, ⌥Return adds a line, Escape
+  puts the value back; a string stays a string exactly as typed, any other value is parsed (`null`, `42`, `true`,
+  `ISODate('…')`, quoted text to make it a string) and one that does not parse stays with the reason under it. A
+  field with a staged change has the pending fill. Not edited in place: `_id` (a click opens the whole document), a
+  document marked for deletion or without `_id`, and text over 20,000 characters (a click opens the sheet). A nested
+  document or array shows the start of its content with a chevron: a click opens it as a level of the Table view (the
+  breadcrumb leads back). A field's view is named by its document and path, so text typed and not committed is
+  dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
+  level, the panel takes the selection the grid puts back.
+- The sheet that sets one MongoDB value edits a string as its own text (`DocEdit.plain`: real line breaks, no quotes
+  or escapes, no Format button, saved as typed); other values stay in shell syntax.
+- Grid cells (every grid) have a tooltip with the whole value when the cell does not show it all (wider than its
+  column, or more than one line), cut at 2,000 characters: one tooltip rectangle moved to the pointer's cell
+  (`GridTableView.updateTip`). Screenshot runs take
   `--glass` to switch it on. Sheets, popovers and Settings are unchanged. Not checked by a
   test: the app's own pictures do not draw glass.
   The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the

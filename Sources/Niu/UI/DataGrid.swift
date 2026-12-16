@@ -844,6 +844,20 @@ struct DataGrid: NSViewRepresentable {
             table.reloadData(forRowIndexes: IndexSet(changed.map(\.row)), columnIndexes: cols)
         }
 
+        /// The whole value of a cell that does not show it all (wider than its column, or more than one line), for
+        /// the pointer's tooltip; cut at 2,000 characters. Nil for the row number and for a value that fits.
+        func tip(row: Int, column: Int) -> String? {
+            guard let table, row >= 0, column >= 0, column < table.tableColumns.count else { return nil }
+            let col = table.tableColumns[column], id = col.identifier.rawValue
+            guard id != "#", let ci = Int(id.dropFirst()), row < data.rows.count, ci < data.rows[row].count,
+                  let v = data.rows[row][ci], !v.isEmpty else { return nil }
+            let head = String(v.prefix(400))
+            let fits = head.count == v.count && !head.contains(where: \.isNewline)
+                && (head as NSString).size(withAttributes: [.font: font]).width <= col.width - 10
+            if fits { return nil }
+            return v.count > 2_000 ? String(v.prefix(2_000)) + "…" : v
+        }
+
         /// The pointer is over `p` (table coordinates), or left the grid.
         func hover(at p: NSPoint?) {
             guard let table else { return }
@@ -1441,12 +1455,36 @@ final class GridTableView: NSTableView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        coordinator?.hover(at: convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        coordinator?.hover(at: p)
+        updateTip(at: p)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         coordinator?.hover(at: nil)
+        updateTip(at: nil)
+    }
+
+    /// The tooltip of the pointer's cell: one tooltip rectangle, moved to the cell under the pointer when that cell
+    /// does not show its whole value (`Coordinator.tip`), so the system shows the value after its usual delay.
+    private var tipCell: (row: Int, column: Int)?
+    private var tipTag: NSView.ToolTipTag?
+    private var tipText = ""
+
+    private func updateTip(at p: NSPoint?) {
+        var cell: (row: Int, column: Int)?
+        if let p { let r = row(at: p), c = column(at: p); if r >= 0, c >= 0 { cell = (r, c) } }
+        if cell?.row == tipCell?.row, cell?.column == tipCell?.column { return }
+        tipCell = cell
+        if let t = tipTag { removeToolTip(t); tipTag = nil }
+        guard let cell, let text = coordinator?.tip(row: cell.row, column: cell.column) else { return }
+        tipText = text
+        tipTag = addToolTip(frameOfCell(atColumn: cell.column, row: cell.row), owner: self, userData: nil)
+    }
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        tipText
     }
 
     override func mouseDown(with event: NSEvent) {

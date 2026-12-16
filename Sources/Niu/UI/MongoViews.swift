@@ -203,6 +203,8 @@ final class MongoCollectionModel: PendingSource {
         var title: String
         var text: String
         var mode: Mode
+        /// The text is a string's own text, line breaks and all, saved as typed (not shell syntax to parse).
+        var plain = false
         /// `replace` and `setField` are staged (saved with Save Changes); `insert` is sent at once.
         enum Mode { case replace(BSON), insert, setField(BSON, [MongoStep]) }
         var staged: Bool { if case .insert = mode { return false }; return true }
@@ -649,7 +651,7 @@ final class MongoCollectionModel: PendingSource {
         }
         if marks.deleted.contains(i) { error = MongoStaging.Problem.deleted.localizedDescription; return }
         let v = MongoDrill.value(in: docs[i], steps) ?? .null
-        editing = DocEdit(title: String(format: L("Set %@"), steps.dotted), text: MongoJSON.format(v), mode: .setField(id, steps))
+        editing = Self.fieldEdit(id: id, steps, v)
     }
 
     func filterBy(_ n: DocNode) { filter(path: n.path, value: n.value) }
@@ -660,6 +662,14 @@ final class MongoCollectionModel: PendingSource {
             self.filterText = "{ \(MongoJSON.quote(path.joined(separator: "."))): \(MongoJSON.format(value, pretty: false)) }"
             self.find(resetPage: true)
         }
+    }
+
+    /// The sheet that sets one value: a string is edited as its own text (real line breaks, no quotes or escapes),
+    /// anything else in shell syntax.
+    static func fieldEdit(id: BSON, _ steps: [MongoStep], _ v: BSON) -> DocEdit {
+        let title = String(format: L("Set %@"), steps.dotted)
+        if case .string(let text) = v { return DocEdit(title: title, text: text, mode: .setField(id, steps), plain: true) }
+        return DocEdit(title: title, text: MongoJSON.format(v), mode: .setField(id, steps))
     }
 
     /// Returns an error message to show in the sheet, or nil when the edit was staged (or the insert sent).
@@ -683,7 +693,7 @@ final class MongoCollectionModel: PendingSource {
             } else { return parseError(edit.text) }
             write("Insert") { d, db, c in String(format: L("Documents inserted: %d"), try d.insert(db: db, coll: c, docs: docs)) }
         case .setField(let id, let path):
-            guard let v = try? MongoJSON.parse(edit.text) else { return parseError(edit.text) }
+            guard let v = edit.plain ? BSON.string(edit.text) : try? MongoJSON.parse(edit.text) else { return parseError(edit.text) }
             guard let shown = docs.first(where: { $0["_id"] == id }) else { return L("The document is no longer on this page.") }
             var s = staging
             do { try s.set(shown, at: path, to: v, seq: PendingSeq.next()) } catch { return error.localizedDescription }
@@ -931,7 +941,7 @@ final class MongoCollectionModel: PendingSource {
     private func editDrilled(_ full: [MongoStep], value: BSON?) {
         guard let l = drill.last, let id = l.id else { error = L("This document has no _id, so it cannot be saved back."); return }
         if let i = document(l)?.index, marks.deleted.contains(i) { error = MongoStaging.Problem.deleted.localizedDescription; return }
-        editing = DocEdit(title: String(format: L("Set %@"), full.dotted), text: MongoJSON.format(value ?? .null), mode: .setField(id, full))
+        editing = Self.fieldEdit(id: id, full, value ?? .null)
     }
 
     // MARK: document panel (Table view)
@@ -943,18 +953,32 @@ final class MongoCollectionModel: PendingSource {
     /// The rows selected in the Table view's grid, at the level shown.
     var tableSelection = IndexSet()
 
-    /// One field of the panel: a scalar is edited in place of its cell, a document or array is opened as a level.
+    /// One field of the panel. `id` names the document and the path, so a field of another row is another view and
+    /// text typed and not committed never lands in the row selected next.
     struct PanelField: Identifiable, Equatable {
-        var id: Int
+        var id: String
         var name: String
         var type: String
+        /// What an editor starts from: a string's own text, anything else in shell syntax on one line.
         var text: String
         var kind: GridCellKind
+        var doc: BSON?
         var path: [MongoStep]
+        var value: BSON
         var container: Bool
+        /// An array's element: listed in its own order whatever the field order chosen.
+        var indexed: Bool
+        /// Edited in the panel; false for `_id`, a marked-for-deletion document, one without `_id`, and text too long
+        /// to edit in a field (a click opens the sheet).
+        var editable: Bool
+        /// Has a staged change.
+        var edited: Bool
+        var isString: Bool { if case .string = value { return true }; return false }
     }
-    /// The panel never lists more fields than this (an array of a hundred thousand numbers is read in the grid).
+    /// The panel never lists more fields than this (an array of a hundred thousand numbers is read in the grid), and
+    /// edits in place text up to this long.
     static let panelLimit = 1_000
+    static let panelTextLimit = 20_000
 
     /// What the panel shows: the selected document, or at a drilled level the selected row's value, with its path
     /// from the document root.
@@ -969,36 +993,71 @@ final class MongoCollectionModel: PendingSource {
     var panelHasRow: Bool { panelTarget() != nil }
 
     /// The fields of the selected value: a document's fields, an array's elements, or the one scalar. `hidden`: how
-    /// many are left out past `panelLimit`. The search keeps those whose name or value contains it.
-    var panelFields: (shown: [PanelField], hidden: Int) {
-        guard let t = panelTarget() else { return ([], 0) }
+    /// many are left out past `panelLimit`. The search keeps those whose name or value contains it; `alphabetical`
+    /// sorts a document's fields by name (an array keeps its order).
+    func panelFields(alphabetical: Bool) -> (shown: [PanelField], hidden: Int) {
+        guard let t = panelTarget(), docs.indices.contains(t.doc) else { return ([], 0) }
+        let id = docs[t.doc]["_id"], gone = marks.deleted.contains(t.doc)
+        let key = id.map { MongoJSON.format($0, pretty: false) } ?? "#\(t.doc)"
         var out: [PanelField] = []
-        func add(_ name: String, _ v: BSON, _ p: [MongoStep]) {
-            let (text, kind) = MongoTable.cell(v)
-            out.append(PanelField(id: out.count, name: name, type: MongoDrill.typeLabel(v), text: text ?? "", kind: kind,
-                                  path: p, container: MongoDrill.canDrill(v)))
+        func add(_ name: String, _ v: BSON, _ p: [MongoStep], indexed: Bool) {
+            let kind = MongoTable.cell(v).1
+            var text: String
+            if case .string(let s) = v { text = s } else { text = MongoDrill.canDrill(v) ? MongoTablePreview.text(v, max: 200) : MongoJSON.format(v, pretty: false) }
+            let long = text.utf8.count > Self.panelTextLimit
+            if long { text = String(text.prefix(Self.panelTextLimit)) + "…" }
+            out.append(PanelField(id: key + "/" + p.dotted, name: name, type: MongoDrill.typeLabel(v), text: text, kind: kind, doc: id,
+                                  path: p, value: v, container: MongoDrill.canDrill(v), indexed: indexed,
+                                  editable: id != nil && !gone && !long && p.first != .key("_id") && !p.isEmpty,
+                                  edited: marks.touches(t.doc, p)))
         }
         switch t.value {
-        case .document(let d): for (k, e) in d.elements { add(k, e, t.path + [.key(k)]) }
-        case .array(let a): for (i, e) in a.enumerated() { add(MongoStep.index(i).crumb, e, t.path + [.index(i)]) }
-        default: add(t.path.last?.crumb ?? "value", t.value, t.path)
+        case .document(let d): for (k, e) in d.elements { add(k, e, t.path + [.key(k)], indexed: false) }
+        case .array(let a): for (i, e) in a.enumerated() { add(MongoStep.index(i).crumb, e, t.path + [.index(i)], indexed: true) }
+        default: add(t.path.last?.crumb ?? "value", t.value, t.path, indexed: true)
         }
         let q = detailSearch.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
             out = out.filter { $0.name.range(of: q, options: opts) != nil || $0.text.range(of: q, options: opts) != nil }
         }
+        if alphabetical, out.first?.indexed == false {
+            out.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
         let hidden = max(0, out.count - Self.panelLimit)
         return (Array(out.prefix(Self.panelLimit)), hidden)
     }
 
-    /// A click on a field of the panel: a document or array opens as a level of the Table view (the breadcrumb leads
-    /// back); `_id` opens the whole document, as its cell does; anything else is edited with `$set`.
+    private func panelDoc(_ f: PanelField) -> Int? {
+        guard let id = f.doc else { return nil }
+        return docs.firstIndex { $0["_id"] == id }
+    }
+
+    /// A click on a field that is not edited in place: a document or array opens as a level of the Table view (the
+    /// breadcrumb leads back); `_id` opens the whole document, as its cell does; anything else opens the sheet.
     func openPanelField(_ f: PanelField) {
-        guard let t = panelTarget(), docs.indices.contains(t.doc) else { return }
-        if f.container { push(DrillLevel(id: docs[t.doc]["_id"], docIndex: t.doc, path: f.path)); return }
-        if f.path == [.key("_id")] { editDocument(t.doc); return }
-        editField(t.doc, steps: f.path)
+        guard let i = panelDoc(f) ?? panelTarget()?.doc, docs.indices.contains(i) else { return }
+        if f.container { push(DrillLevel(id: docs[i]["_id"], docIndex: i, path: f.path)); return }
+        if f.path == [.key("_id")] || f.path.isEmpty { editDocument(i); return }
+        editField(i, steps: f.path)
+    }
+
+    /// Text committed in a field of the panel: staged as a `$set`, like an edit in the sheet. A string stays a string,
+    /// exactly as typed; any other value is read as shell syntax (so `null`, `42`, `true`, `ISODate('…')`, and a
+    /// quoted text to turn it into a string). Returns the problem to show under the field, or nil.
+    func setPanelField(_ f: PanelField, text: String) -> String? {
+        guard let i = panelDoc(f) else { return L("The document is no longer on this page.") }
+        let v: BSON
+        if f.isString { v = .string(text) } else {
+            do { v = try MongoJSON.parse(text) } catch { return error.localizedDescription }
+        }
+        guard v != f.value else { return nil }
+        var st = staging
+        do { try st.set(docs[i], at: f.path, to: v, seq: PendingSeq.next()) } catch { return error.localizedDescription }
+        staging = st
+        error = nil
+        applyStaging()
+        return nil
     }
 
     func sortDrilled(column: Int, ascending: Bool) {
@@ -1649,9 +1708,10 @@ struct DocumentEditorSheet: View {
                     .buttonStyle(.borderless)
                     .iconControl(L("Close"), help: L("Close without saving (Esc)"))
             }
-            Text("Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
+            Text(edit.plain ? "Text: saved as a string exactly as typed, line breaks included."
+                 : "Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
-            CodeEditor(text: $edit.text, language: .javascript)
+            CodeEditor(text: $edit.text, language: edit.plain ? .plain : .javascript)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(problem == nil ? Color(nsColor: .separatorColor) : .red))
             HStack {
                 if let p = problem { Text(verbatim: p).foregroundStyle(.red).font(.caption).lineLimit(2) }
@@ -1659,9 +1719,11 @@ struct DocumentEditorSheet: View {
                     Text("Not written yet: the change waits for Save Changes (⌘S).").foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
                 Spacer()
-                Button("Format") {
-                    if let v = try? MongoJSON.parse(edit.text) { edit.text = MongoJSON.format(v); problem = nil }
-                    else { problem = (try? MongoJSON.parse(edit.text)).map { _ in "" } ?? parseMessage() }
+                if !edit.plain {
+                    Button("Format") {
+                        if let v = try? MongoJSON.parse(edit.text) { edit.text = MongoJSON.format(v); problem = nil }
+                        else { problem = (try? MongoJSON.parse(edit.text)).map { _ in "" } ?? parseMessage() }
+                    }
                 }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(edit.staged ? "Apply" : "Insert") {

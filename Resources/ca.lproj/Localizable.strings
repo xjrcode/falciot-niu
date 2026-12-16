@@ -699,6 +699,9 @@
 "%d items" = "%d elements";
 "%d more columns not shown" = "%d columnes més sense mostrar";
 "%d more not shown" = "%d més sense mostrar";
+"Text: saved as a string exactly as typed, line breaks included." = "Text: es desa com a cadena tal com s'escriu, amb els salts de línia.";
+"Text, saved as typed. Return stages it, ⌥Return adds a line, Escape puts it back." = "Text, es desa tal com s'escriu. Retorn el prepara, ⌥Retorn afegeix una línia, Esc el restaura.";
+"Shell syntax: null, 42, true, ISODate('…'), or 'text' in quotes. Return stages it, Escape puts it back." = "Sintaxi del shell: null, 42, true, ISODate('…'), o 'text' entre cometes. Retorn el prepara, Esc el restaura.";
 "%d of %d documents" = "%d de %d documents";
 "%d of them have an _id." = "%d tenen _id.";
 "%d of those _ids are already in the collection." = "%d d'aquests _id ja són a la col·lecció.";
