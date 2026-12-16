@@ -372,18 +372,18 @@
         <div class="art"><figure><img class="shot" src="img/filter-value-light.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"></figure></div>
       </article>
 
-      <article class="tile w4 reveal" id="columns">
+      <article class="tile reveal" id="columns">
         <span class="tag">Columns</span>
         <h3>Wide tables, tamed: pick your columns, sort them A–Z</h3>
         <p>The Columns button chooses which columns a table reads and shows, with a search field. Lists of columns, in the chooser, in the filter and in the row panel, switch between the table's order and alphabetical. Drag a column title to move it. All of it is remembered per table.</p>
-        <div class="art two"><figure><img class="shot" src="img/columns-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"></figure><figure><img class="shot" src="img/row-az-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"></figure></div>
+        <div class="art pair"><figure><img class="shot" src="img/columns-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"></figure><figure><img class="shot" src="img/row-az-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"></figure></div>
       </article>
 
-      <article class="tile w2 reveal" id="csv">
+      <article class="tile reveal" id="csv">
         <span class="tag">CSV</span>
         <h3>Query a CSV file with SQL</h3>
         <p>Open a .csv, .tsv or .txt file, or a folder of them, and each file is a table: filter it, sort it, run SQL on it. Edit it and save: the file keeps its delimiter, encoding, line breaks and header.</p>
-        <div class="art crop" style="--at: 30% 0"><img class="shot" src="img/csv-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"></div>
+        <div class="art crop" style="--at: 44% 0; min-height: 300px"><img class="shot" src="img/csv-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"></div>
       </article>
 
       <article class="tile w6 split reveal" id="structure">
@@ -430,15 +430,18 @@
         <div class="art two"><figure><img class="shot" src="img/queues-light.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"></figure><figure><img class="shot" src="img/queue-jobs-light.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"></figure></div>
       </article>
 
-      <article class="tile reveal" id="roles">
+      <article class="tile w6 reveal" id="roles">
         <span class="tag">Users and roles</span>
         <h3>Manage who can do what</h3>
-        <p>PostgreSQL roles and MySQL and MariaDB users have their own tab: create one from a form, switch its attributes, and see what it has been granted, object by object, with the default privileges. Changes are staged and reviewed like everything else.</p>
-        <div class="art pad"><div class="flow" role="group" aria-label="What Niu shows for a role">
-          <div class="box"><h4>A role</h4><div class="chips"><span class="chip">attributes</span><span class="chip">connection limit</span><span class="chip">member of</span></div></div>
-          <div class="arrow" aria-hidden="true">→</div>
-          <div class="box"><h4>Its privileges</h4><div class="chips"><span class="chip out">tables</span><span class="chip out">columns</span><span class="chip out">sequences</span><span class="chip out">functions</span><span class="chip out">defaults</span></div></div>
-        </div></div>
+        <p>PostgreSQL roles and MySQL and MariaDB users have their own tab. Create one from a form, switch its attributes (log in, create databases, replication…), set its connection limit and its password, and add it to other roles. Below, tick what it may do on each table, view, sequence and function, and the default privileges for objects created from now on. Every change is staged and reviewed like a row edit, and a new password is never shown: not in Review Changes, not in the log.</p>
+        <div class="art two"><figure><img class="shot" src="img/roles-light.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"></figure><figure><img class="shot" src="img/role-privileges-light.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"></figure></div>
+      </article>
+
+      <article class="tile reveal" id="objects">
+        <span class="tag">Server objects</span>
+        <h3>Enum types, sequences and replication slots</h3>
+        <p>The parts other clients leave to the SQL editor have their own tabs. Add and rename the values of an enum type and see which columns use it; list a schema's sequences; watch a server's replication slots with the WAL each one retains, and drop the one that is holding it.</p>
+        <div class="art pair" style="min-height: 318px"><figure><img class="shot" src="img/enums-light.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"></figure><figure><img class="shot" src="img/slots-light.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="backup">
