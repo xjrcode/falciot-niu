@@ -28,6 +28,14 @@
     document.documentElement.classList.add('js');
   })();
 </script>
+<script>
+  // The look of the screenshots: the visitor's saved choice, else Liquid Glass. Set before the first paint.
+  (function () {
+    var look = null;
+    try { look = localStorage.getItem('niu-look'); } catch (e) {}
+    document.documentElement.dataset.look = look === 'flat' ? 'flat' : 'glass';
+  })();
+</script>
 <style>
   :root {
     --bg: #fbfbfd; --bg-alt: #f2f2f6; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
@@ -130,6 +138,18 @@
 
   /* The accent is the orange of Niu's icon (#FD8819); in light mode a darker shade of it, so links and the button's
      white text keep 4.5:1. */
+  /* Every picture exists in up to four variants (look x theme); only the one that matches the page is shown, and
+     the others, being lazy and not displayed, are never downloaded. Without JavaScript: the standard light one. */
+  :root:not([data-look]) img[data-v]:not([data-v~="flat-light"]),
+  :root[data-look="flat"][data-theme="light"] img[data-v]:not([data-v~="flat-light"]), :root[data-look="flat"][data-theme="dark"] img[data-v]:not([data-v~="flat-dark"]),
+  :root[data-look="glass"][data-theme="light"] img[data-v]:not([data-v~="glass-light"]), :root[data-look="glass"][data-theme="dark"] img[data-v]:not([data-v~="glass-dark"]) { display: none !important; }
+  .look { display: inline-flex; align-items: center; gap: 4px; margin: 34px auto 0; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 14px; }
+  .look span { color: var(--muted); padding: 0 8px 0 12px; }
+  .look button { font: inherit; font-weight: 600; border: 0; background: none; color: var(--muted); padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+  :root[data-look="glass"] .look button[data-look="glass"], :root[data-look="flat"] .look button[data-look="flat"] { background: var(--accent); color: var(--accent-text); }
+  .look + .stage { margin-top: 18px; }
+  .tile.split > .art.crop img.shot { left: 0; width: 100%; }
+  @media (max-width: 860px) { .tile.split > .art.crop img.shot { left: 26px; width: calc(100% - 52px); } }
   .engines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0 26px; }
   .engines div { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg); }
   .engines strong { display: block; font-size: 15.5px; }
@@ -286,17 +306,23 @@
     </div>
     <p class="meta">Free and open source (Apache 2.0) · macOS 26 or later, Apple silicon · English, Spanish and Catalan</p>
 
+    <div class="look" id="look" role="group" aria-label="Which look the screenshots show">
+      <span>Screenshots in</span>
+      <button type="button" data-look="glass">Liquid Glass</button>
+      <button type="button" data-look="flat">Standard</button>
+    </div>
+
     <div class="stage" id="stage" aria-label="A walk through Niu">
       <div class="frame">
-        <figure class="slide on"><img data-shot="light" src="img/hero-light.png" alt="Niu: Browse and edit rows, with the row panel beside the grid"><img data-shot="dark" src="img/hero-dark.png" alt="Niu: Browse and edit rows, with the row panel beside the grid"><figcaption>Browse and edit rows, with the row panel beside the grid</figcaption></figure>
-        <figure class="slide"><img src="img/review-light.png" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><figcaption>Every change is listed before it is written; drag to reorder</figcaption></figure>
-        <figure class="slide"><img src="img/fk-light.png" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><figcaption>Foreign keys you can follow, in both directions</figcaption></figure>
-        <figure class="slide"><img src="img/structure-light.png" alt="Niu: Structure changes show their SQL first" loading="lazy"><figcaption>Structure changes show their SQL first</figcaption></figure>
-        <figure class="slide"><img data-shot="light" src="img/completion-light.png" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><img data-shot="dark" src="img/completion-dark.png" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><figcaption>Completion from the database&#x27;s own catalog</figcaption></figure>
-        <figure class="slide"><img src="img/mongo-tree-light.png" alt="Niu: MongoDB documents as a tree, field by field" loading="lazy"><figcaption>MongoDB documents as a tree, field by field</figcaption></figure>
-        <figure class="slide"><img src="img/queues-light.png" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><figcaption>Every Bull and BullMQ queue on one live board</figcaption></figure>
-        <figure class="slide"><img src="img/backup-light.png" alt="Niu: Backups and restores that check before they write" loading="lazy"><figcaption>Backups and restores that check before they write</figcaption></figure>
-        <figure class="slide"><img src="img/connections-light.png" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><figcaption>Connections by environment, from Local to Production</figcaption></figure>
+        <figure class="slide on"><img data-v="glass-light" src="img/hero-glass-light.png" width="2200" height="1375" alt="Niu: Browse and edit rows, with the row panel beside the grid" loading="lazy"><img data-v="glass-dark" src="img/hero-glass-dark.png" width="2200" height="1375" alt="Niu: Browse and edit rows, with the row panel beside the grid" loading="lazy"><img data-v="flat-light" src="img/hero-light.png" width="2200" height="1375" alt="Niu: Browse and edit rows, with the row panel beside the grid" loading="lazy"><img data-v="flat-dark" src="img/hero-dark.png" width="2200" height="1375" alt="Niu: Browse and edit rows, with the row panel beside the grid" loading="lazy"><figcaption>Browse and edit rows, with the row panel beside the grid</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/review-glass-light.png" width="2200" height="1375" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><img data-v="glass-dark" src="img/review-glass-dark.png" width="2200" height="1375" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><img data-v="flat-light" src="img/review-light.png" width="2200" height="1375" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><img data-v="flat-dark" src="img/review-dark.png" width="2200" height="1375" alt="Niu: Every change is listed before it is written; drag to reorder" loading="lazy"><figcaption>Every change is listed before it is written; drag to reorder</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/fk-glass-light.png" width="2200" height="1375" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><img data-v="glass-dark" src="img/fk-glass-dark.png" width="2200" height="1375" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><img data-v="flat-light" src="img/fk-light.png" width="2200" height="1375" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><img data-v="flat-dark" src="img/fk-dark.png" width="2200" height="1375" alt="Niu: Foreign keys you can follow, in both directions" loading="lazy"><figcaption>Foreign keys you can follow, in both directions</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/structure-glass-light.png" width="2200" height="1375" alt="Niu: Structure changes show their SQL first" loading="lazy"><img data-v="glass-dark" src="img/structure-glass-dark.png" width="2200" height="1375" alt="Niu: Structure changes show their SQL first" loading="lazy"><img data-v="flat-light" src="img/structure-light.png" width="2200" height="1375" alt="Niu: Structure changes show their SQL first" loading="lazy"><img data-v="flat-dark" src="img/structure-dark.png" width="2200" height="1375" alt="Niu: Structure changes show their SQL first" loading="lazy"><figcaption>Structure changes show their SQL first</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/completion-glass-light.png" width="2200" height="1375" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><img data-v="glass-dark" src="img/completion-glass-dark.png" width="2200" height="1375" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><img data-v="flat-light" src="img/completion-light.png" width="2200" height="1375" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><img data-v="flat-dark" src="img/completion-dark.png" width="2200" height="1375" alt="Niu: Completion from the database&#x27;s own catalog" loading="lazy"><figcaption>Completion from the database&#x27;s own catalog</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light glass-dark flat-light flat-dark" src="img/mongo-tree-light.png" width="2200" height="1375" alt="Niu: MongoDB documents as a tree, field by field" loading="lazy"><figcaption>MongoDB documents as a tree, field by field</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/queues-glass-light.png" width="2200" height="1375" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><img data-v="glass-dark" src="img/queues-glass-dark.png" width="2200" height="1375" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><img data-v="flat-light" src="img/queues-light.png" width="2200" height="1375" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><img data-v="flat-dark" src="img/queues-dark.png" width="2200" height="1375" alt="Niu: Every Bull and BullMQ queue on one live board" loading="lazy"><figcaption>Every Bull and BullMQ queue on one live board</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/backup-glass-light.png" width="2200" height="1375" alt="Niu: Backups and restores that check before they write" loading="lazy"><img data-v="glass-dark" src="img/backup-glass-dark.png" width="2200" height="1375" alt="Niu: Backups and restores that check before they write" loading="lazy"><img data-v="flat-light" src="img/backup-light.png" width="2200" height="1375" alt="Niu: Backups and restores that check before they write" loading="lazy"><img data-v="flat-dark" src="img/backup-dark.png" width="2200" height="1375" alt="Niu: Backups and restores that check before they write" loading="lazy"><figcaption>Backups and restores that check before they write</figcaption></figure>
+        <figure class="slide"><img data-v="glass-light" src="img/connections-glass-light.png" width="2200" height="1375" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><img data-v="glass-dark" src="img/connections-glass-dark.png" width="2200" height="1375" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><img data-v="flat-light" src="img/connections-light.png" width="2200" height="1375" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><img data-v="flat-dark" src="img/connections-dark.png" width="2200" height="1375" alt="Niu: Connections by environment, from Local to Production" loading="lazy"><figcaption>Connections by environment, from Local to Production</figcaption></figure>
       </div>
       <div class="steps" role="group" aria-label="Show a part of the app">
       <button type="button" class="on">Rows<i></i></button>
@@ -355,35 +381,35 @@
             <li><strong>Structure too.</strong> Columns, indexes, triggers, roles and views are staged the same way.</li>
           </ul>
         </div>
-        <div class="art"><figure><img class="shot" src="img/review-light.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"></figure></div>
+        <div class="art"><figure><img class="shot" data-v="glass-light" src="img/review-glass-light.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"><img class="shot" data-v="glass-dark" src="img/review-glass-dark.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"><img class="shot" data-v="flat-light" src="img/review-light.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"><img class="shot" data-v="flat-dark" src="img/review-dark.png" width="2200" height="1375" alt="The Review Changes sheet of Niu listing four statements with old and new values" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="data">
         <span class="tag">Foreign keys</span>
         <h3>Follow a foreign key, in or out</h3>
         <p>An arrow beside a value jumps to the row it points to. The other arrow, on the key, lists the tables that reference this row, with how many rows each has, and opens those rows. The same links sit in the row panel under “Referenced by”.</p>
-        <div class="art"><figure><img class="shot" src="img/fk-light.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"></figure></div>
+        <div class="art"><figure><img class="shot" data-v="glass-light" src="img/fk-glass-light.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"><img class="shot" data-v="glass-dark" src="img/fk-glass-dark.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"><img class="shot" data-v="flat-light" src="img/fk-light.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"><img class="shot" data-v="flat-dark" src="img/fk-dark.png" width="2200" height="1375" alt="The Niu grid with the Referenced by menu open on an order" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="filters">
         <span class="tag">Quick filters</span>
         <h3>Filter from the cell you are looking at</h3>
         <p>Right-click a value and choose “Filter by This Value”, or select several rows to filter by all of theirs. For more, filter rows of column, operator and value joined with AND or OR, or raw SQL. A table remembers its filters and its sort.</p>
-        <div class="art"><figure><img class="shot" src="img/filter-value-light.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"></figure></div>
+        <div class="art"><figure><img class="shot" data-v="glass-light" src="img/filter-value-glass-light.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"><img class="shot" data-v="glass-dark" src="img/filter-value-glass-dark.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"><img class="shot" data-v="flat-light" src="img/filter-value-light.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"><img class="shot" data-v="flat-dark" src="img/filter-value-dark.png" width="2200" height="1375" alt="The context menu of a cell in Niu with Filter by This Value" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="columns">
         <span class="tag">Columns</span>
         <h3>Wide tables, tamed: pick your columns, sort them A–Z</h3>
         <p>The Columns button chooses which columns a table reads and shows, with a search field. Lists of columns, in the chooser, in the filter and in the row panel, switch between the table's order and alphabetical. Drag a column title to move it. All of it is remembered per table.</p>
-        <div class="art pair"><figure><img class="shot" src="img/columns-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"></figure><figure><img class="shot" src="img/row-az-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"></figure></div>
+        <div class="art pair"><figure><img class="shot" data-v="glass-light" src="img/columns-glass-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"><img class="shot" data-v="glass-dark" src="img/columns-glass-dark.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"><img class="shot" data-v="flat-light" src="img/columns-light.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"><img class="shot" data-v="flat-dark" src="img/columns-dark.png" width="2200" height="1375" alt="The column chooser of Niu with a search field and the Table / A–Z switch" loading="lazy"></figure><figure><img class="shot" data-v="glass-light" src="img/row-az-glass-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"><img class="shot" data-v="glass-dark" src="img/row-az-glass-dark.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"><img class="shot" data-v="flat-light" src="img/row-az-light.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"><img class="shot" data-v="flat-dark" src="img/row-az-dark.png" width="2200" height="1375" alt="The row panel of Niu with its fields in alphabetical order" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="csv">
         <span class="tag">CSV</span>
         <h3>Query a CSV file with SQL</h3>
         <p>Open a .csv, .tsv or .txt file, or a folder of them, and each file is a table: filter it, sort it, run SQL on it. Edit it and save: the file keeps its delimiter, encoding, line breaks and header.</p>
-        <div class="art crop" style="--at: 44% 0; min-height: 300px"><img class="shot" src="img/csv-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"></div>
+        <div class="art crop" style="--at: 44% 0; min-height: 300px"><img class="shot" data-v="glass-light" src="img/csv-glass-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"><img class="shot" data-v="glass-dark" src="img/csv-glass-dark.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"><img class="shot" data-v="flat-light" src="img/csv-light.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"><img class="shot" data-v="flat-dark" src="img/csv-dark.png" width="2200" height="1375" alt="A CSV file open as a table in Niu" loading="lazy"></div>
       </article>
 
       <article class="tile w6 split reveal" id="structure">
@@ -400,21 +426,21 @@
             <li><strong>Table information:</strong> row counts, sizes and activity from the catalog, never counted unless you ask.</li>
           </ul>
         </div>
-        <div class="art"><figure><img class="shot" src="img/structure-light.png" width="2200" height="1375" alt="The structure of a table in Niu: columns, indexes and constraints" loading="lazy"></figure></div>
+        <div class="art crop" style="--at: 0 0"><figure><img class="shot" data-v="glass-light" src="img/structure-glass-light.png" width="2200" height="1375" alt="The structure of a table in Niu: columns, indexes and constraints" loading="lazy"><img class="shot" data-v="glass-dark" src="img/structure-glass-dark.png" width="2200" height="1375" alt="The structure of a table in Niu: columns, indexes and constraints" loading="lazy"><img class="shot" data-v="flat-light" src="img/structure-light.png" width="2200" height="1375" alt="The structure of a table in Niu: columns, indexes and constraints" loading="lazy"><img class="shot" data-v="flat-dark" src="img/structure-dark.png" width="2200" height="1375" alt="The structure of a table in Niu: columns, indexes and constraints" loading="lazy"></figure></div>
       </article>
 
       <article class="tile w6 reveal" id="sql">
         <span class="tag">SQL editor</span>
         <h3>An SQL editor that knows your schema</h3>
         <p>Tables, columns, aliases, functions and enum labels are suggested while you type, matching the start of a word, any part of it or letters in order. With several statements in the editor, the one ⌘↩ will run is marked. Format (⌘I) changes nothing but whitespace and the case of keywords. Everything you run is kept in a searchable history, and the queries you want to keep are saved by name.</p>
-        <div class="art two"><figure><img class="shot" data-shot="light" src="img/completion-light.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"><img class="shot" data-shot="dark" src="img/completion-dark.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"></figure><figure><img class="shot" src="img/history-light.png" width="2200" height="1375" alt="Query history and saved queries beside the Niu SQL editor" loading="lazy"></figure></div>
+        <div class="art two"><figure><img class="shot" data-v="glass-light" src="img/completion-glass-light.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"><img class="shot" data-v="glass-dark" src="img/completion-glass-dark.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"><img class="shot" data-v="flat-light" src="img/completion-light.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"><img class="shot" data-v="flat-dark" src="img/completion-dark.png" width="2200" height="1375" alt="The Niu SQL editor suggesting columns from the schema" loading="lazy"></figure><figure><img class="shot" data-v="glass-light" src="img/history-glass-light.png" width="2200" height="1375" alt="Query history and saved queries beside the Niu SQL editor" loading="lazy"><img class="shot" data-v="glass-dark" src="img/history-glass-dark.png" width="2200" height="1375" alt="Query history and saved queries beside the Niu SQL editor" loading="lazy"><img class="shot" data-v="flat-light" src="img/history-light.png" width="2200" height="1375" alt="Query history and saved queries beside the Niu SQL editor" loading="lazy"><img class="shot" data-v="flat-dark" src="img/history-dark.png" width="2200" height="1375" alt="Query history and saved queries beside the Niu SQL editor" loading="lazy"></figure></div>
       </article>
 
       <article class="tile w6 reveal" id="mongodb">
         <span class="tag">MongoDB</span>
         <h3>A MongoDB GUI with three views of the same documents</h3>
         <p>Documents are not squeezed into rows. A collection opens as a <strong>tree</strong> (each value with its BSON type, any field pinned as a column), as coloured Extended <strong>JSON</strong> with folding and find, or as a <strong>table</strong> you can sort and drill into at any depth. Filters in shell syntax, a shell, aggregations, indexes, import and export, and copying a collection from one server to another with every type, <code>_id</code> and index. Edits are staged, as everywhere.</p>
-        <div class="art three"><figure><img class="shot" src="img/mongo-tree-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a tree of fields with their BSON types" loading="lazy"></figure><figure><img class="shot" src="img/mongo-json-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as coloured Extended JSON" loading="lazy"></figure><figure><img class="shot" src="img/mongo-table-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a table" loading="lazy"></figure></div>
+        <div class="art three"><figure><img class="shot" data-v="glass-light glass-dark flat-light flat-dark" src="img/mongo-tree-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a tree of fields with their BSON types" loading="lazy"></figure><figure><img class="shot" data-v="glass-light glass-dark flat-light flat-dark" src="img/mongo-json-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as coloured Extended JSON" loading="lazy"></figure><figure><img class="shot" data-v="glass-light glass-dark flat-light flat-dark" src="img/mongo-table-light.png" width="2200" height="1375" alt="A MongoDB collection in Niu as a table" loading="lazy"></figure></div>
       </article>
 
       <article class="tile w6 reveal" id="queues">
@@ -427,35 +453,35 @@
           <li><strong>Add and edit:</strong> create a new job, or edit the data of an existing one, in a JSON editor.</li>
           <li><strong>Redis itself:</strong> strings, hashes, lists, sets, sorted sets and streams with their TTL, and a console. Works with Valkey.</li>
         </ul>
-        <div class="art two"><figure><img class="shot" src="img/queues-light.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"></figure><figure><img class="shot" src="img/queue-jobs-light.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"></figure></div>
+        <div class="art two"><figure><img class="shot" data-v="glass-light" src="img/queues-glass-light.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"><img class="shot" data-v="glass-dark" src="img/queues-glass-dark.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"><img class="shot" data-v="flat-light" src="img/queues-light.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"><img class="shot" data-v="flat-dark" src="img/queues-dark.png" width="2200" height="1375" alt="The queue board of Niu: twenty queues with their job counts and failures" loading="lazy"></figure><figure><img class="shot" data-v="glass-light" src="img/queue-jobs-glass-light.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"><img class="shot" data-v="glass-dark" src="img/queue-jobs-glass-dark.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"><img class="shot" data-v="flat-light" src="img/queue-jobs-light.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"><img class="shot" data-v="flat-dark" src="img/queue-jobs-dark.png" width="2200" height="1375" alt="The failed jobs of a queue in Niu with the reason of each failure" loading="lazy"></figure></div>
       </article>
 
       <article class="tile w6 reveal" id="roles">
         <span class="tag">Users and roles</span>
         <h3>Manage who can do what</h3>
         <p>PostgreSQL roles and MySQL and MariaDB users have their own tab. Create one from a form, switch its attributes (log in, create databases, replication…), set its connection limit and its password, and add it to other roles. Below, tick what it may do on each table, view, sequence and function, and the default privileges for objects created from now on. Every change is staged and reviewed like a row edit, and a new password is never shown: not in Review Changes, not in the log.</p>
-        <div class="art two"><figure><img class="shot" src="img/roles-light.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"></figure><figure><img class="shot" src="img/role-privileges-light.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"></figure></div>
+        <div class="art two"><figure><img class="shot" data-v="glass-light" src="img/roles-glass-light.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"><img class="shot" data-v="glass-dark" src="img/roles-glass-dark.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"><img class="shot" data-v="flat-light" src="img/roles-light.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"><img class="shot" data-v="flat-dark" src="img/roles-dark.png" width="2200" height="1375" alt="A PostgreSQL role in Niu with its attributes, connection limit and password" loading="lazy"></figure><figure><img class="shot" data-v="glass-light" src="img/role-privileges-glass-light.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"><img class="shot" data-v="glass-dark" src="img/role-privileges-glass-dark.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"><img class="shot" data-v="flat-light" src="img/role-privileges-light.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"><img class="shot" data-v="flat-dark" src="img/role-privileges-dark.png" width="2200" height="1375" alt="The default privileges and the privileges on single objects of a role in Niu" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="objects">
         <span class="tag">Server objects</span>
         <h3>Enum types, sequences and replication slots</h3>
         <p>The parts other clients leave to the SQL editor have their own tabs. Add and rename the values of an enum type and see which columns use it; list a schema's sequences; watch a server's replication slots with the WAL each one retains, and drop the one that is holding it.</p>
-        <div class="art pair" style="min-height: 318px"><figure><img class="shot" src="img/enums-light.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"></figure><figure><img class="shot" src="img/slots-light.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"></figure></div>
+        <div class="art pair" style="min-height: 318px"><figure><img class="shot" data-v="glass-light" src="img/enums-glass-light.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"><img class="shot" data-v="glass-dark" src="img/enums-glass-dark.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"><img class="shot" data-v="flat-light" src="img/enums-light.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"><img class="shot" data-v="flat-dark" src="img/enums-dark.png" width="2200" height="1375" alt="The Enum Types tab of Niu with the values of a type" loading="lazy"></figure><figure><img class="shot" data-v="glass-light" src="img/slots-glass-light.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"><img class="shot" data-v="glass-dark" src="img/slots-glass-dark.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"><img class="shot" data-v="flat-light" src="img/slots-light.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"><img class="shot" data-v="flat-dark" src="img/slots-dark.png" width="2200" height="1375" alt="The Replication Slots tab of Niu" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="backup">
         <span class="tag">Backups</span>
         <h3>Backups and restores that check before they write</h3>
         <p>PostgreSQL, MySQL, MariaDB, SQLite and MongoDB, with Niu's own engine (through SSH tunnels and TLS, nothing to install) or the official tools when they are on your Mac. A plain SQL file is read before it runs, and any command outside a short list of harmless ones stops the restore until you decide.</p>
-        <div class="art"><figure><img class="shot" src="img/backup-light.png" width="2200" height="1375" alt="The backup sheet of Niu" loading="lazy"></figure></div>
+        <div class="art"><figure><img class="shot" data-v="glass-light" src="img/backup-glass-light.png" width="2200" height="1375" alt="The backup sheet of Niu" loading="lazy"><img class="shot" data-v="glass-dark" src="img/backup-glass-dark.png" width="2200" height="1375" alt="The backup sheet of Niu" loading="lazy"><img class="shot" data-v="flat-light" src="img/backup-light.png" width="2200" height="1375" alt="The backup sheet of Niu" loading="lazy"><img class="shot" data-v="flat-dark" src="img/backup-dark.png" width="2200" height="1375" alt="The backup sheet of Niu" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="connections">
         <span class="tag">Connections</span>
         <h3>Connections by environment, with SSH tunnels and verified TLS</h3>
         <p>Every connection carries a tag, from Local to Production, and the sidebar lists a section per environment. SSH goes through your Mac's own <code>ssh</code>, so your config, ProxyJump, the agent and known_hosts work as in Terminal. Bring the connections you already have in TablePlus, DBeaver or Studio 3T.</p>
-        <div class="art"><figure><img class="shot" src="img/connections-light.png" width="2200" height="1375" alt="The Niu sidebar with connections grouped by environment" loading="lazy"></figure></div>
+        <div class="art"><figure><img class="shot" data-v="glass-light" src="img/connections-glass-light.png" width="2200" height="1375" alt="The Niu sidebar with connections grouped by environment" loading="lazy"><img class="shot" data-v="glass-dark" src="img/connections-glass-dark.png" width="2200" height="1375" alt="The Niu sidebar with connections grouped by environment" loading="lazy"><img class="shot" data-v="flat-light" src="img/connections-light.png" width="2200" height="1375" alt="The Niu sidebar with connections grouped by environment" loading="lazy"><img class="shot" data-v="flat-dark" src="img/connections-dark.png" width="2200" height="1375" alt="The Niu sidebar with connections grouped by environment" loading="lazy"></figure></div>
       </article>
 
       <article class="tile reveal" id="mcp">
@@ -485,8 +511,8 @@
           </ul>
         </div>
         <div class="art pair">
-          <figure><img class="shot" src="img/hero-light.png" width="2200" height="1375" alt="Niu in light mode" loading="lazy"></figure>
-          <figure><img class="shot" src="img/query-dark.png" width="2200" height="1375" alt="Niu in dark mode" loading="lazy"></figure>
+          <figure><img class="shot" data-v="glass-light" src="img/hero-glass-light.png" width="2200" height="1375" alt="Niu in light mode" loading="lazy"><img class="shot" data-v="glass-dark" src="img/hero-glass-dark.png" width="2200" height="1375" alt="Niu in light mode" loading="lazy"><img class="shot" data-v="flat-light" src="img/hero-light.png" width="2200" height="1375" alt="Niu in light mode" loading="lazy"><img class="shot" data-v="flat-dark" src="img/hero-dark.png" width="2200" height="1375" alt="Niu in light mode" loading="lazy"></figure>
+          <figure><img class="shot" data-v="glass-light" src="img/query-glass-light.png" width="2200" height="1375" alt="Niu in dark mode" loading="lazy"><img class="shot" data-v="glass-dark" src="img/query-glass-dark.png" width="2200" height="1375" alt="Niu in dark mode" loading="lazy"><img class="shot" data-v="flat-light" src="img/query-light.png" width="2200" height="1375" alt="Niu in dark mode" loading="lazy"><img class="shot" data-v="flat-dark" src="img/query-dark.png" width="2200" height="1375" alt="Niu in dark mode" loading="lazy"></figure>
         </div>
       </article>
 
@@ -661,6 +687,18 @@
       else dlg.close();
     });
   })();
+</script>
+<script>
+  // The switch above the showcase: which look every screenshot of the page shows.
+  document.querySelectorAll('#look button').forEach(function (b) {
+    function mark() { b.setAttribute('aria-pressed', document.documentElement.dataset.look === b.dataset.look); }
+    mark();
+    b.addEventListener('click', function () {
+      document.documentElement.dataset.look = b.dataset.look;
+      try { localStorage.setItem('niu-look', b.dataset.look); } catch (e) {}
+      document.querySelectorAll('#look button').forEach(function (o) { o.setAttribute('aria-pressed', o === b); });
+    });
+  });
 </script>
 </body>
 </html>
