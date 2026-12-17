@@ -288,6 +288,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   with a date is a `DateHover` (a tracking area with its own owner). Cards: Dates and such texts, which also have
   the "ago" after them. Tree: the value column. Grids (tables, query results, MongoDB's Table): the cells of the
   columns whose first value reads as a date (`Coordinator.dateIDs`). Not in the JSON view nor the Row panel.
+  Pictures: the scene `mongo-cards-date` shows the card at once as a child of the window (`showForPicture`), since a
+  capture takes the window and its children, and a row of the Cards view only has real cells under the pointer.
 - Editing one value of a document (`DocEdit`): a string as its own text, a boolean with a true/false control and
   a date with a date control to the second in the Mac's time zone, its UTC form shown beside (`DocEdit.Pick`), so
   neither can be set to something invalid; a date left on its second keeps its milliseconds. Edit as Text turns

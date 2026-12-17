@@ -53,7 +53,7 @@ Each engine is spoken to directly by Niu's own drivers, so there is nothing else
 | CSV | A file or a folder of `.csv`, `.tsv` and `.txt` files, queried with SQL and saved back to the file |
 | BigQuery | Projects and datasets with a service-account key or your Mac's gcloud sign-in |
 | Redis | Keys of every type with their TTL, a console, Bull and BullMQ queues. Works with Valkey |
-| MongoDB | Collections as a tree, as JSON or as a table, with a shell, aggregations and indexes |
+| MongoDB | Collections as cards, as a tree, as JSON or as a table, with a shell, aggregations and indexes |
 
 Several databases of one server open side by side, each with its own tabs.
 
@@ -93,8 +93,9 @@ Several databases of one server open side by side, each with its own tabs.
 
 ![MongoDB](docs/img/mongo-tree-light.png)
 
-A collection opens in three ways, switched with one control, sharing the same colours and staged edits:
+A collection opens in four ways, switched with one control, sharing the same colours and staged edits:
 
+- **Cards:** one card per document, its plain fields beside its objects and arrays, values written for reading.
 - **Tree:** each value with its BSON type, any field pinned as a column, values edited in place.
 - **JSON:** coloured Extended JSON with line numbers, folding and find.
 - **Table:** sort from a header, flatten an object into columns, drill into an object or array at any depth.

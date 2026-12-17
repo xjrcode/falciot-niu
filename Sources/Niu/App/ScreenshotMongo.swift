@@ -5,9 +5,9 @@ import AppKit
 /// stays in memory (the saved connection has none). The scene fills the invented database `niu_test_shop` and drops
 /// it before the process exits. Nothing is put on the clipboard.
 ///
-/// Views: mongo-tree, mongo-tree-open (two documents opened down to nested fields and an array), mongo-table, mongo-drill (the Table view drilled into an order's items), mongo-json, mongo-paste, mongo-export, mongo-import, mongo-report.
+/// Views: mongo-tree, mongo-tree-open (two documents opened down to nested fields and an array), mongo-cards (the Cards view, the first order open), mongo-cards-date (the same with the card of a date shown), mongo-table, mongo-drill (the Table view drilled into an order's items), mongo-json, mongo-paste, mongo-export, mongo-import, mongo-report.
 extension ScreenshotRunner {
-    static let mongoViews: Set<String> = ["mongo-tree", "mongo-tree-open", "mongo-tree-optclick", "mongo-tree-large", "mongo-edit-cell", "mongo-table", "mongo-drill", "mongo-drill-deep", "mongo-drill-clicks", "mongo-tree-pending", "mongo-table-pending", "mongo-review-columns", "mongo-review-inline", "mongo-json", "mongo-json-open", "mongo-paste", "mongo-export", "mongo-import", "mongo-report", "mongo-shell", "mongo-shell-error", "mongo-info"]
+    static let mongoViews: Set<String> = ["mongo-tree", "mongo-tree-open", "mongo-cards", "mongo-cards-date", "mongo-tree-optclick", "mongo-tree-large", "mongo-edit-cell", "mongo-table", "mongo-drill", "mongo-drill-deep", "mongo-drill-clicks", "mongo-tree-pending", "mongo-table-pending", "mongo-review-columns", "mongo-review-inline", "mongo-json", "mongo-json-open", "mongo-paste", "mongo-export", "mongo-import", "mongo-report", "mongo-shell", "mongo-shell-error", "mongo-info"]
     static let mongoShopDB = "niu_test_shop"
     /// mongo-drill-deep: one order gets a nested `meta` to drill through.
     static var seedMeta = false
@@ -352,6 +352,32 @@ extension ScreenshotRunner {
         case "mongo-report":
             if let parsed = try? MongoPaste.parse(pasteSample) {
                 m.insertPasted(PasteDraft(parsed: parsed))
+            }
+        case "mongo-cards", "mongo-cards-date":
+            // The Cards view with the first order open; -date: the card of its date shown under it.
+            m.viewMode = .cards
+            after({ (m.cardActions.controller as? DocumentCardsController)?.roots.isEmpty == false }) {
+                guard let c = m.cardActions.controller as? DocumentCardsController, let first = c.roots.first else { return }
+                c.setOpen(first, true)
+                // The scroller flashes over the cards' edge when a card opens: not part of the picture.
+                c.scroll.hasVerticalScroller = false
+                guard view == "mongo-cards-date" else { return }
+                // A row has real cells (and so a place for the card) while the pointer is on it: the row of the
+                // first date is taken as that one, whatever the real pointer does.
+                DocumentCardsController.followsPointer = false
+                let t = Date().addingTimeInterval(0.8)
+                after({ Date() >= t }) {
+                    func isDate(_ item: DocumentCardsController.Item?) -> Bool { if case .datetime? = item?.node.value { return true }; return false }
+                    if let r = c.rows.firstIndex(where: { isDate($0.left?.item) || isDate($0.right?.item) }) { c.hover(row: r) }
+                    var cell: CardCell?
+                    func walk(_ v: NSView) {
+                        if cell == nil, let x = v as? CardCell, x.date != nil, !x.isHiddenOrHasHiddenAncestor { cell = x }
+                        v.subviews.forEach(walk)
+                    }
+                    walk(c.table)
+                    guard let cell, let moment = cell.date, let w = c.table.window else { print("screenshot: no date in the cards"); return }
+                    DateHintPanel.shared.showForPicture(moment, at: w.convertToScreen(cell.label.convert(cell.label.bounds, to: nil)), in: w)
+                }
             }
         case "mongo-tree-open":
             // The first order opened down to its customer's address and geo point, the third down to the second of

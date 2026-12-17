@@ -57,18 +57,29 @@ final class DateHintPanel {
         monitor = nil
     }
 
-    private func show(_ moment: DateHint.Moment, _ rect: NSRect) {
+    /// Development aid (a picture scene): the card at once under `rect`, near its left edge, as a child of `window`
+    /// so that a capture of the window has it, and shown also when the app is not the active one.
+    func showForPicture(_ moment: DateHint.Moment, at rect: NSRect, in window: NSWindow) {
+        show(moment, rect, at: NSPoint(x: rect.minX + 40, y: rect.midY))
+        if let panel {
+            window.addChildWindow(panel, ordered: .above)
+            print("screenshot: date card at \(panel.frame), visible \(panel.isVisible), window \(window.frame)")
+        }
+    }
+
+    /// `at`: where the pointer is taken to be (nil: where it is).
+    private func show(_ moment: DateHint.Moment, _ rect: NSRect, at point: NSPoint? = nil) {
         let p = panel ?? {
             let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = true
             p.level = .popUpMenu
-            p.hidesOnDeactivate = true
             p.isReleasedWhenClosed = false
             panel = p
             return p
         }()
+        p.hidesOnDeactivate = point == nil
         let card = DateHintCard(moment: moment).environment(\.locale, Localization.locale)
         let h = FirstMouseHost(rootView: AnyView(card))
         host = h
@@ -78,7 +89,7 @@ final class DateHintPanel {
                                          owner: tracker, userInfo: nil))
         inside = tracker
         let size = h.fittingSize
-        let mouse = NSEvent.mouseLocation
+        let mouse = point ?? NSEvent.mouseLocation
         let screen = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
         var x = mouse.x - 28, y = rect.minY - size.height + 2
         if y < screen.minY { y = rect.maxY - 2 }   // no room under the date: over it

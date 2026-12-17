@@ -13,7 +13,8 @@
 - Safety: every row edit and structure change is staged and shown as the exact statements in Review Changes before it is saved; saves run in one transaction where the engine allows it.
 - Structure: columns, indexes, keys, triggers, sequences, enum types, view definitions, auto-increment values, table information.
 - SQL editor: completion from the database's catalog, formatting, the statement that will run is marked, searchable history, saved queries.
-- MongoDB: tree, Extended JSON and table views, filters in shell syntax, shell, aggregations, indexes, staged edits, import and export (JSON, NDJSON, CSV), copying collections between servers.
+- MongoDB: cards, tree, Extended JSON and table views, filters in shell syntax with completion and a query builder, shell, aggregations, indexes, staged edits, import and export (JSON, NDJSON, CSV), copying collections between servers.
+- Dates: resting the pointer on a date (a table's cell, a query result, a document's field) shows how long ago it was, the moment in UTC and in the Mac's time zone, and its timestamp; a click copies a line.
 - Redis: keys of every type with TTL, a console, Bull and BullMQ queues with a queue board, retry, promote and clean.
 - Backups and restores: PostgreSQL, MySQL, MariaDB, SQLite and MongoDB, with Niu's own engine or the official tools; a restore inspects a non-empty database first and Production asks twice.
 - Connections: groups, environment tags from Local to Production, SSH tunnels through the Mac's own ssh, verified TLS, import from TablePlus, DBeaver and Studio 3T.
