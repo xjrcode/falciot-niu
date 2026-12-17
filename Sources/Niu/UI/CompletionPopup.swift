@@ -308,6 +308,8 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
         items = []
+        // The table forgets its rows too: a layout still pending would ask for one that is no longer there.
+        table.reloadData()
         selected = 0
     }
 
@@ -335,6 +337,7 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RoundedRow() }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard items.indices.contains(row) else { return nil }
         let cell = (tableView.makeView(withIdentifier: CompletionRow.id, owner: nil) as? CompletionRow) ?? CompletionRow()
         cell.set(items[row], font: font)
         return cell
