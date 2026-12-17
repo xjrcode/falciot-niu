@@ -126,7 +126,12 @@ struct GridCellKey: Hashable {
 final class GridColumnGeometry {
     let ids: [String]
     let frames: [NSRect]
-    init(ids: [String], frames: [NSRect]) { self.ids = ids; self.frames = frames }
+    let index: [String: Int]
+    init(ids: [String], frames: [NSRect]) {
+        self.ids = ids
+        self.frames = frames
+        index = Dictionary(zip(ids, ids.indices), uniquingKeysWith: { first, _ in first })
+    }
 }
 
 /// One cell as its row shows it: layers of the row's own, no view.
@@ -155,15 +160,25 @@ private final class GridCellParts {
         marks.values.forEach { $0.removeFromSuperlayer() }
     }
 
+    /// Keep the layers ready even under a live cell. Moving the pointer only toggles their visibility.
+    func setHidden(_ hide: Bool) {
+        guard let content else { return }
+        hidden = hide
+        text.isHidden = hide
+        fill?.isHidden = hide || content.fill == nil
+        for (mark, layer) in marks { layer.isHidden = hide || !content.shows(mark) }
+    }
+
     /// `look`: the appearance and scale the colours and the text were made for.
     func show(_ c: GridCellContent, frame f: NSRect, hidden h: Bool, look l: String, scale: CGFloat, appearance: NSAppearance, parent: CALayer) {
         guard c != content || f != frame || h != hidden || l != look else { return }
         let textChanged = c.text != content?.text || c.placeholder != content?.placeholder
-        let restyle = l != look || c != content
-        content = c; frame = f; hidden = h; look = l
+        let restyle = l != look || c.font != content?.font || c.color != content?.color || c.alignment != content?.alignment
+            || (textChanged && (c.placeholder != nil || content?.placeholder != nil))
+        content = c; frame = f; look = l
 
         // The staged change's colour.
-        if let color = c.fill, !h {
+        if let color = c.fill {
             let layer = fill ?? {
                 let n = CALayer()
                 n.actions = GridRowView.noAnimation
@@ -171,24 +186,23 @@ private final class GridCellParts {
                 fill = n
                 return n
             }()
-            layer.isHidden = false
             layer.frame = f
             appearance.performAsCurrentDrawingAppearance { layer.backgroundColor = color.cgColor }
-        } else {
-            fill?.isHidden = true
         }
 
         // The text, as `GridCell.applyText` puts it into a cell's own layer.
         let r = c.textFrame(f.size).insetBy(dx: 2, dy: 0).offsetBy(dx: f.minX, dy: f.minY)
-        text.isHidden = h
-        if text.frame != r { text.frame = r }
+        let previous = text.frame
+        if previous != r { text.frame = r }
         if text.contentsScale != scale { text.contentsScale = scale }
-        if restyle || textChanged {
+        if restyle || textChanged || previous.width != r.width {
             let shown = c.shown
-            text.alignmentMode = c.alignment == .right ? .right : c.alignment == .center ? .center : .left
-            text.font = shown.font
-            text.fontSize = shown.font.pointSize
-            appearance.performAsCurrentDrawingAppearance { text.foregroundColor = shown.color.cgColor }
+            if restyle {
+                text.alignmentMode = c.alignment == .right ? .right : c.alignment == .center ? .center : .left
+                text.font = shown.font
+                text.fontSize = shown.font.pointSize
+                appearance.performAsCurrentDrawingAppearance { text.foregroundColor = shown.color.cgColor }
+            }
             let s = r.width > 0 && !shown.string.isEmpty ? GridCell.fitting(shown.string, width: r.width, font: shown.font) : nil
             if s != text.string as? String {
                 text.string = s
@@ -199,7 +213,7 @@ private final class GridCellParts {
 
         // The marks: the image as a mask over the mark's colour.
         for mark in GridMark.allCases {
-            guard c.shows(mark), !h, let image = mark.image else { marks[mark]?.isHidden = true; continue }
+            guard c.shows(mark), let image = mark.image else { continue }
             let layer = marks[mark] ?? {
                 let n = CALayer()
                 n.actions = GridRowView.noAnimation
@@ -212,13 +226,13 @@ private final class GridCellParts {
                 marks[mark] = n
                 return n
             }()
-            layer.isHidden = false
             let frame = mark.imageFrame(in: c.markFrame(mark, f.size)).offsetBy(dx: f.minX, dy: f.minY)
             layer.frame = frame
             layer.mask?.frame = CGRect(origin: .zero, size: frame.size)
             layer.mask?.contentsScale = scale
             appearance.performAsCurrentDrawingAppearance { layer.backgroundColor = mark.tint.cgColor }
         }
+        setHidden(h)
     }
 }
 
@@ -324,11 +338,9 @@ final class GridRowView: NeutralRowView {
     func configure(row r: Int, geometry g: GridColumnGeometry, contents c: [GridCellContent], live l: Set<String>) {
         row = r
         if r != paintedRow { paint(); needsDisplay = true }
-        let moved = g !== geometry
-        geometry = g
         contents = c
         live = l
-        if moved { linesPath() }
+        if g !== geometry { setGeometry(g) }
         showCells()
         setTips()
         if accessibilityKids != nil { accessibilityKids = nil }
@@ -356,11 +368,23 @@ final class GridRowView: NeutralRowView {
         }
     }
 
+    /// Only a new geometry can leave old layers behind. Row reuse and pointer moves keep the same columns.
+    private func setGeometry(_ g: GridColumnGeometry) {
+        geometry = g
+        for (id, p) in parts where g.index[id] == nil { p.remove(); parts[id] = nil }
+        linesPath()
+    }
+
     /// Columns moved or were resized: the cells go where their columns are now.
     func relayout(_ g: GridColumnGeometry) {
-        guard g !== geometry, geometry != nil else { return }
-        geometry = g
-        linesPath()
+        guard let old = geometry, g !== old else { return }
+        if old.ids != g.ids {
+            contents = g.ids.map { id in
+                if let i = old.index[id], i < contents.count { return contents[i] }
+                return grid?.content(row: row, id: id) ?? GridCellContent()
+            }
+        }
+        setGeometry(g)
         showCells()
         setTips()
         accessibilityKids = nil
@@ -369,20 +393,26 @@ final class GridRowView: NeutralRowView {
     /// The cells the row leaves to cell views of their own.
     func setLive(_ l: Set<String>) {
         guard l != live else { return }
+        for id in live.symmetricDifference(l) { parts[id]?.setHidden(l.contains(id)) }
         live = l
-        showCells()
     }
 
     /// The text a column's cell shows and whether its layer has it (screenshot checks: a cell in view whose text is not
     /// rendered shows empty). Nil when the row has no such column.
     func cellState(_ id: String) -> (string: String, drawn: String?, pending: Bool)? {
-        guard let g = geometry, let i = g.ids.firstIndex(of: id), i < contents.count, let p = parts[id] else { return nil }
+        guard let i = geometry?.index[id], i < contents.count, let p = parts[id] else { return nil }
         return (contents[i].text, p.drawn, p.text.needsDisplay())
+    }
+
+    /// What is visible on the row's own layers, excluding the overlay of a live cell (checks).
+    func visibleLayers(_ id: String) -> (text: String?, fill: Bool, marks: Int)? {
+        guard let p = parts[id] else { return nil }
+        return (p.text.isHidden ? nil : p.text.string as? String, p.fill?.isHidden == false, p.marks.values.filter { !$0.isHidden }.count)
     }
 
     /// How a column's cell is aligned, and how its text layer is (checks). Nil when the row has no such column.
     func cellAlignment(_ id: String) -> (content: NSTextAlignment, layer: CATextLayerAlignmentMode)? {
-        guard let g = geometry, let i = g.ids.firstIndex(of: id), i < contents.count, let p = parts[id] else { return nil }
+        guard let i = geometry?.index[id], i < contents.count, let p = parts[id] else { return nil }
         return (contents[i].alignment, p.text.alignmentMode)
     }
 
@@ -401,10 +431,6 @@ final class GridRowView: NeutralRowView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let appearance = effectiveAppearance
         let look = "\(appearance.name.rawValue) \(scale)"
-        if parts.count > g.ids.count || parts.keys.contains(where: { !g.ids.contains($0) }) {
-            let keep = Set(g.ids)
-            for (id, p) in parts where !keep.contains(id) { p.remove(); parts[id] = nil }
-        }
         for (i, id) in g.ids.enumerated() where i < contents.count {
             let p = parts[id] ?? { let n = GridCellParts(in: layer); parts[id] = n; return n }()
             if force { p.look = "" }

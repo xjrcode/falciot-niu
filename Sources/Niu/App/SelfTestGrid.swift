@@ -7,13 +7,36 @@ import SwiftUI
 ///   a private pasteboard, not the clipboard); the row-number column does not offer it;
 /// - the column titles are bold, and a column is wide enough for its bold title and the sort indicator.
 enum SelfTestGrid {
+    /// NIU_GRID_BENCHMARK=1 measures layer updates on a wide row, excluding window layout and drawing.
+    @MainActor private static func benchmark() {
+        let ids = (0..<200).map { "c\($0)" }
+        let frames = ids.indices.map { NSRect(x: $0 * 100, y: 0, width: 100, height: 22) }
+        let g = GridColumnGeometry(ids: ids, frames: frames)
+        let row = GridRowView(frame: NSRect(x: 0, y: 0, width: 20000, height: 22))
+        let cells = [ids.map { GridCellContent(text: $0) }, ids.map { GridCellContent(text: "v" + $0) }]
+        row.configure(row: 0, geometry: g, contents: cells[0], live: [])
+        for _ in 0..<6 {
+            let t0 = CACurrentMediaTime()
+            for i in 0..<100 { row.setLive([ids[i]]) }
+            let t1 = CACurrentMediaTime()
+            row.setLive([])
+            for i in 1...30 { row.configure(row: i, geometry: g, contents: cells[i % 2], live: []) }
+            let t2 = CACurrentMediaTime()
+            print("PERF 200 columns, 100 hover changes, 30 row changes (ms)", (t1 - t0) * 1000, (t2 - t1) * 1000, row.cellCount)
+        }
+    }
+
     @MainActor
     static func run(_ check: (Bool, String) -> Void) {
+        if ProcessInfo.processInfo.environment["NIU_GRID_BENCHMARK"] == "1" { benchmark() }
         let small: [[Cell]] = [["1", "a"], [nil, "b"], ["3", nil], ["4"]]
         check(DataGrid.columnText(small, column: 1) == "a\nb\nNULL\n" && DataGrid.columnText(small, column: 0) == "1\nNULL\n3\n4",
               "grid: Copy All Column Values writes one value per row, NULL as NULL, no header")
 
-        let rows: [[Cell]] = (0..<25).map { i in ["\(i)", i % 4 == 0 ? nil : "value \(i)", "x"] }
+        var rows: [[Cell]] = (0..<25).map { i in ["\(i)", i % 4 == 0 ? nil : "value \(i)", "x"] }
+        let preview = String(repeating: "e\u{301}", count: 2_000)
+        rows[23][2] = preview
+        rows[24][2] = preview + "more"
         let long = "customer_shipping_address_line_2"
         let data = GridData(columns: [ColumnInfo(name: "id", typeName: "int"), ColumnInfo(name: "note", typeName: "text"),
                                       ColumnInfo(name: long, typeName: "text")], rows: rows, version: 1)
@@ -30,6 +53,8 @@ enum SelfTestGrid {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
         }
         guard let table, table.numberOfRows == 25, table.numberOfColumns == 4 else { check(false, "grid: the off-screen grid is made"); return }
+        check(table.coordinator?.tip(row: 0, column: 3) == nil && table.coordinator?.tip(row: 23, column: 3) == preview
+              && table.coordinator?.tip(row: 24, column: 3) == preview + "…", "grid: tooltips truncate only past 2,000 complete characters")
 
         func rightClick(row: Int, column: Int) -> NSMenu? {
             let r = table.frameOfCell(atColumn: column, row: row)
@@ -97,7 +122,36 @@ enum SelfTestGrid {
               "grid: a cell shows a value on one line, and only its first \(DataGrid.Coordinator.cellLimit) characters (counted as characters, not bytes)")
         editing(check)
         rowViews(table, check)
+        cellLayers(check)
         stripes(check)
+    }
+
+    @MainActor private static func cellLayers(_ check: (Bool, String) -> Void) {
+        let row = GridRowView(frame: NSRect(x: 0, y: 0, width: 900, height: 22))
+        let narrow = NSRect(x: 0, y: 0, width: 50, height: 22)
+        let wide = NSRect(x: 50, y: 0, width: 850, height: 22)
+        let value = String(repeating: "w", count: 100)
+        let initial = GridColumnGeometry(ids: ["c0", "c1"], frames: [narrow, wide])
+        let marked = GridCellContent(text: value, fill: .systemOrange, hasOut: true, showOut: true)
+        row.configure(row: 0, geometry: initial, contents: [marked, GridCellContent(text: "b")], live: ["c0"])
+        let hidden = row.visibleLayers("c0")
+        row.setLive(["c0", "c1"])
+        row.setLive(["c1"])
+        let restored = row.visibleLayers("c0")
+        check(hidden?.text == nil && hidden?.fill == false && hidden?.marks == 0 && restored?.text != nil && restored?.fill == true
+              && restored?.marks == 1 && row.visibleLayers("c1")?.text == nil,
+              "grid: leaving a live cell restores its text, colour and marks while another cell is still being edited")
+        row.setLive([])
+        let cut = restored?.text?.hasSuffix("…") == true
+        row.relayout(GridColumnGeometry(ids: ["c1", "c0"], frames: [narrow, wide]))
+        check(cut && row.visibleLayers("c0")?.text == value && row.visibleLayers("c1")?.text == "b",
+              "grid: values follow moved columns and a wider text layer shows text previously cut short")
+        row.relayout(GridColumnGeometry(ids: ["c0"], frames: [narrow]))
+        check(row.cellCount == 1 && row.cellState("c0")?.string == value, "grid: removing a column drops just its layers")
+        row.configure(row: 1, geometry: initial, contents: [GridCellContent(text: "plain"), marked], live: ["c0"])
+        row.setLive([])
+        let plain = row.visibleLayers("c0")
+        check(plain?.text == "plain" && plain?.marks == 0 && plain?.fill == false, "grid: reused cells leave old marks and fills hidden")
     }
 
     /// Editing in place: a text field is put in the cell only while it is edited, and taken away after.

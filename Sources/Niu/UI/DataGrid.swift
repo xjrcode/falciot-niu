@@ -691,8 +691,7 @@ struct DataGrid: NSViewRepresentable {
 
         /// What the cell of `row` in the table column `id` ("#" or "c<data column>") shows.
         func content(row: Int, id: String) -> GridCellContent {
-            var c = GridCellContent()
-            c.font = font
+            var c = GridCellContent(font: font)
             if id == "#" {
                 c.text = "\(row + 1 + data.rowNumberOffset)"
                 c.font = rowNumFont
@@ -870,7 +869,8 @@ struct DataGrid: NSViewRepresentable {
             }
             // Loading the cells again gives a live one its view (asked for at once) and takes it from the others (a cell
             // the table was given no view for is not asked again by `view(atColumn:row:makeIfNecessary:)`).
-            let cols = IndexSet(changed.compactMap { k in table.tableColumns.firstIndex { $0.identifier.rawValue == k.id } })
+            let g = columnGeometry()
+            let cols = IndexSet(changed.compactMap { g.index[$0.id] })
             table.reloadData(forRowIndexes: IndexSet(changed.map(\.row)), columnIndexes: cols)
         }
 
@@ -881,11 +881,11 @@ struct DataGrid: NSViewRepresentable {
             let col = table.tableColumns[column], id = col.identifier.rawValue
             guard id != "#", let ci = Int(id.dropFirst()), row < data.rows.count, ci < data.rows[row].count,
                   let v = data.rows[row][ci], !v.isEmpty else { return nil }
-            let head = String(v.prefix(400))
-            let fits = head.count == v.count && !head.contains(where: \.isNewline)
-                && (head as NSString).size(withAttributes: [.font: font]).width <= col.width - 10
+            let fits = v.prefix(400).endIndex == v.endIndex && !v.contains(where: \.isNewline)
+                && (v as NSString).size(withAttributes: [.font: font]).width <= col.width - 10
             if fits { return nil }
-            return v.count > 2_000 ? String(v.prefix(2_000)) + "…" : v
+            let preview = v.prefix(2_000)
+            return preview.endIndex == v.endIndex ? v : String(preview) + "…"
         }
 
         /// The pointer is over `p` (table coordinates), or left the grid.
@@ -972,7 +972,7 @@ struct DataGrid: NSViewRepresentable {
         /// Whether a value is longer than a cell shows (in O(limit), whatever the value's length).
         static func isCut(_ v: Cell) -> Bool {
             guard let v, v.utf8.count > cellLimit else { return false }
-            return v.prefix(cellLimit + 1).count > cellLimit
+            return v.prefix(cellLimit).endIndex != v.endIndex
         }
 
         private lazy var emptyPlaceholder = NSAttributedString(string: L("empty string"), attributes: [

@@ -22,6 +22,7 @@ enum SelfTest {
         // NIU_SELFTEST_ONLY=grid: the grid's checks alone (a quick run while working on the grid).
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "grid" {
             SelfTestGrid.run(check)
+            SelfTestGridMarkWidths.run(check)
             SelfTestPerformanceReport.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
