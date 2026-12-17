@@ -109,7 +109,8 @@ enum SelfTestJSONColors {
         for ap in [NSAppearance.Name.aqua, .darkAqua] {
             let name = ap == .aqua ? "light" : "dark"
             let fills = [ValueColors.pendingFill, ValueColors.deletedFill, ValueColors.insertedFill].compactMap { rgb($0, ap) }
-            let backs = (ap == .aqua ? ValueColors.lightBackgrounds : ValueColors.darkBackgrounds) + fills
+            // The content, the striped rows and the fills: no JSON is drawn on the selection band (the last background).
+            let backs = (ap == .aqua ? ValueColors.lightBackgrounds : ValueColors.darkBackgrounds).dropLast() + fills
             let colours = JSONColors.all.compactMap { k, c in rgb(c, ap).map { (k, $0) } }
             check(colours.count == JSONColors.all.count, "json colours: every kind resolves in \(name)")
             for (k, c) in colours {

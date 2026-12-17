@@ -35,6 +35,14 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=colours: the colours of JSON, code and values alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "colours" {
+            SelfTestJSONColors.run(check)
+            SelfTestMongoStaging.run(check)
+            SelfTestValues.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=updates: the updater's checks alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "updates" {
             SelfTestUpdates.run(check)

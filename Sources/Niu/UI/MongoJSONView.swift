@@ -17,22 +17,29 @@ extension NSAttributedString.Key {
     static let jsonFold = NSAttributedString.Key("NiuJSONFold")
 }
 
-/// The colours of JSON text (the JSON view and the JSON editors). Values share the Tree and Table colours (numbers,
-/// true / false / null, ObjectId, dates); keys and strings get hues of their own: in running text they would otherwise
-/// read as plain text, and only the numbers would stand out. Punctuation is the text colour. Every colour is at least
-/// 4.5:1 on the backgrounds and fills, and each kind is clearly apart from the others (checked by the self-test).
+/// The colours of JSON and code (the JSON view, the cards, the editors and the MongoDB filter), close to Xcode's default
+/// light / dark themes and the same as Falciot Vola's: in running text every kind needs a hue of its own, so they are not
+/// the Tree's and the Table's (`ValueColors`), where the columns already tell the values apart. Punctuation is the text
+/// colour. Every colour is at least 4.5:1 on the content and on the fills of a changed or deleted value, and each kind
+/// is clearly apart from the others (checked by the self-test).
 enum JSONColors {
-    static let key = Palette.dynamic(0x9B2C63, 0xF2A6D4)
-    static let string = Palette.dynamic(0x1F6A26, 0x9BD88E)
+    static let key = Palette.dynamic(0x0F68A0, 0x5DB8DB)
+    static let string = Palette.dynamic(0xC41A16, 0xFC6A5D)
+    static let number = Palette.dynamic(0x1C00CF, 0xD0BF69)
+    static let keyword = Palette.dynamic(0x9B2393, 0xFC5FA3)
+    static let objectId = Palette.dynamic(0x0B6B66, 0x67D6A8)
+    static let date = Palette.dynamic(0x8A5300, 0xFD8F3F)
+    /// A MongoDB operator (`$gt`) in shell syntax.
+    static let operatorName = Palette.dynamic(0x815F03, 0xBF8555)
 
     static func color(_ k: EJSONLayout.Kind) -> NSColor {
         switch k {
         case .key: return key
         case .string: return string
-        case .number: return ValueColors.ns(.number)
-        case .keyword: return ValueColors.ns(.bool)
-        case .objectId: return ValueColors.ns(.objectId)
-        case .date: return ValueColors.ns(.date)
+        case .number: return number
+        case .keyword: return keyword
+        case .objectId: return objectId
+        case .date: return date
         case .other: return .labelColor
         }
     }
@@ -42,16 +49,18 @@ enum JSONColors {
         switch k {
         case .key: return key
         case .string: return string
-        case .bool, .null: return ValueColors.ns(.bool)
+        case .number: return number
+        case .bool, .null: return keyword
+        case .objectId: return objectId
+        case .date: return date
         case .other: return .labelColor
-        default: return ValueColors.ns(k)
         }
     }
 
     /// Every kind, for the self-test: the text colour stands for punctuation.
     static let all: [(String, NSColor)] = [("punctuation", .labelColor), ("key", key), ("string", string),
-                                           ("number", ValueColors.ns(.number)), ("true/false/null", ValueColors.ns(.bool)),
-                                           ("ObjectId", ValueColors.ns(.objectId)), ("date", ValueColors.ns(.date))]
+                                           ("number", number), ("true/false/null", keyword),
+                                           ("ObjectId", objectId), ("date", date)]
 
     /// `color(_:)` of every token kind, made once (asked for each run drawn).
     static let byKind: [EJSONLayout.Kind: NSColor] = Dictionary(uniqueKeysWithValues: [EJSONLayout.Kind.key, .string, .number, .keyword,

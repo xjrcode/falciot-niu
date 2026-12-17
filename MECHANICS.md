@@ -399,11 +399,11 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   focus rings, text selection, the selection of the lists and tables SwiftUI builds
   for us outside the sidebar (query log, Redis keys, pending changes sheet, roles, schema objects, query history,
   structure sections, Bull queues, slots, sequences), menus, and system panels (open/save, colour, fonts).
-- Value colours (`ValueColors`, the same in the Tree, the Table and every grid, and the JSON view): strings and plain
+- Value colours (`ValueColors`, the same in the Tree, the Table and every grid; JSON and code have their own, `JSONColors`, below): strings and plain
   values the primary text colour; numbers blue (`#1A55B0` / `#86B8F4`), booleans purple (`#833A9F` / `#D4ADEF`), null
   and missing grey (`#5B5B60` / `#B4B4BA`), ObjectId teal (`#0B6B66` / `#66CCC3`), dates brown (`#8A5300` /
   `#E6B868`), JSON keys slate (`#45576A` / `#AEBCCB`). Pending, deleted and inserted cells have opaque fills (`#FFF0B3`
-  / `#3F3920`, `#FBDDDB` / `#3F2424`, `#DDF2E1` / `#203A27`); every value colour is at least 4.5:1 on the plain and
+  / `#37311A`, `#FBDDDB` / `#3F2424`, `#DDF2E1` / `#1B3422`); every value colour is at least 4.5:1 on the plain and
   striped rows, the selection band and each of those fills, light and dark (checked by the self-test).
 - Selection: in our own tables and outlines (the tree, every grid) the row view is ours (`NeutralRowView`): a light
   grey band (`#DCDCDE` / `#46464A`) with the row's own text, icon and value colours, focused or not; it is never
@@ -2045,9 +2045,10 @@ structure, the sidebar and the completion catalog.
 
 ### JSON view
 
-- The page as one JSON array, coloured (`JSONColors`: keys and strings each with a hue of their own, numbers,
-  true / false / null, ObjectId and dates in the Tree's value colours, punctuation in the text colour; every colour at
-  least 4.5:1 on the backgrounds and fills, light and dark, and each clearly apart from the others), with line numbers
+- The page as one JSON array, coloured (`JSONColors`, close to Xcode's default themes and the same as Falciot
+  Vola's; also the cards, the code editors and the MongoDB filter: keys blue, strings red, numbers indigo / gold,
+  true / false / null purple / pink, ObjectId teal / green, dates brown / orange, punctuation in the text colour; every
+  colour at least 4.5:1 on the content and the fills, light and dark, and each clearly apart from the others), with line numbers
   and fold triangles.
 - Large pages (10 MB documents): the JSON text and its tokens, what opens collapsed and the shown text are built off
   the main thread. Documents are laid out each on its own, at once on all cores, and joined (the same layout as one

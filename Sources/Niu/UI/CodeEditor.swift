@@ -337,22 +337,22 @@ struct CodeEditor: NSViewRepresentable {
                 guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return }
                 for m in re.matches(in: text, range: full) { out.append((m.range, color, false)) }
             }
-            paint(#"\b\d+(\.\d+)?\b"#, .systemOrange)
+            paint(#"\b\d+(\.\d+)?\b"#, JSONColors.number)
             if language == .sql {
                 let re = try! NSRegularExpression(pattern: #"\b[A-Za-z_]+\b"#)
                 for m in re.matches(in: text, range: full) where Self.sqlKeywords.contains(ns.substring(with: m.range).lowercased()) {
-                    out.append((m.range, .systemPink, true))
+                    out.append((m.range, JSONColors.keyword, true))
                 }
             } else {
-                paint(#"\b(db|true|false|null|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID|Long|Decimal128|Timestamp|BinData|new|Date)\b"#, .systemPink)
-                paint(#"\$[A-Za-z_]+"#, .systemTeal)
+                paint(#"\b(db|true|false|null|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID|Long|Decimal128|Timestamp|BinData|new|Date)\b"#, JSONColors.keyword)
+                paint(#"\$[A-Za-z_]+"#, JSONColors.operatorName)
                 // A key is only its name: the brace or comma before it keeps the text colour, as every other one.
                 if let re = try? NSRegularExpression(pattern: #"(?m)(?:^|[{,])\s*([A-Za-z_$][A-Za-z0-9_$]*)(?=\s*:)"#) {
                     for m in re.matches(in: text, range: full) { out.append((m.range(at: 1), JSONColors.key, false)) }
                 }
             }
             if language == .sql {
-                paint(#"'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.)*""#, .systemGreen)
+                paint(#"'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.)*""#, JSONColors.string)
             } else if let re = try? NSRegularExpression(pattern: #"'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*""#) {
                 // A quoted key ('a.b': 1) is a key as much as a bare one; the rest are strings, in the JSON view's colours.
                 for m in re.matches(in: text, range: full) {

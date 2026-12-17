@@ -56,7 +56,7 @@ enum Palette {
     }
 }
 
-/// The colours of values, the same in the Tree, the Table (and every grid) and the JSON view. Strings are the primary
+/// The colours of values, the same in the Tree and the Table (and every grid); JSON and code have `JSONColors`. Strings are the primary
 /// text colour (red reads as an error); the other types get calm, distinct colours. Each one is at least 4.5:1 on
 /// the plain and striped rows, on the selection band and on the pending / deleted / inserted fills, light and dark
 /// (checked by the self-test).
@@ -79,9 +79,9 @@ enum ValueColors {
 
     /// A value changed and not saved yet, a row or document to be deleted, a row to be inserted: opaque fills, so
     /// the text on them has a known contrast.
-    static var pendingFill: NSColor { Palette.dynamic(0xFFF0B3, 0x3F3920) }
+    static var pendingFill: NSColor { Palette.dynamic(0xFFF0B3, 0x37311A) }
     static var deletedFill: NSColor { Palette.dynamic(0xFBDDDB, 0x3F2424) }
-    static var insertedFill: NSColor { Palette.dynamic(0xDDF2E1, 0x203A27) }
+    static var insertedFill: NSColor { Palette.dynamic(0xDDF2E1, 0x1B3422) }
     /// The backgrounds the self-test checks every colour against (besides the fills above).
     static let lightBackgrounds: [UInt32] = [0xFFFFFF, 0xF4F5F5, 0xDCDCDE]
     static let darkBackgrounds: [UInt32] = [0x1E1E1E, 0x262626, 0x46464A]

@@ -6,8 +6,10 @@ What changed in each version of Niu. The section of the version being built is p
 
 - **MongoDB filters complete by type.** After a date field the list offers today, yesterday, tomorrow and now and writes the date; after a boolean, true and false. Operators show their own sign (`=` `≠` `>` `≥` `<` `≤` `∈`), are found by plain words (`equal`, `igual`, `mayor`) and are written whole, with the cursor inside.
 - **Dates by name in SQL too.** The editor offers them after a compared date column, and in the filter bar and the MongoDB query builder `today` is a value of its own, read each time the filter runs.
+- **JSON and code in livelier colours**, the same as Falciot Vola's: the JSON view, the cards, the MongoDB filters and the SQL editor.
 - **Translucent sidebar.** Settings › Appearance › Sidebar › Translucent sidebar lets the desktop show, blurred, behind the sidebar. Off by default.
 - Liquid Glass: with Glass panels on, the sidebar is a floating panel too, with rounded corners and no line between it and the content.
+- Fixed the MongoDB cards keeping the other theme's text colours after switching between light and dark.
 - Sidebar: the search field's text and the filter and + buttons are easier to read in dark mode.
 
 ## 0.3.7
