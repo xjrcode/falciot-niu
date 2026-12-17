@@ -27,6 +27,24 @@ enum SelfTestDrivers {
         check(plan("mongodb://a,b/?loadBalanced=true") == nil && plan("mongodb://a/?loadBalanced=true&directConnection=true") == nil
               && plan("mongodb+srv://cluster.db.example/?replicaSet=rs") == nil && plan("mongodb+srv://cluster.db.example/?srvMaxHosts=2") == nil,
               "mongo: incompatible load balancer options are refused before connecting")
+        let changed = BSON.document(BSONDocument([("code", .int32(10107))]))
+        let duplicate = BSON.document(BSONDocument([("code", .int32(11000))]))
+        check(MongoDriver.lostPrimary(BSONDocument([("ok", .int32(0)), ("code", .int32(13435))]))
+              && MongoDriver.lostPrimary(BSONDocument([("ok", .int32(1)), ("writeErrors", .array([duplicate, changed]))]))
+              && MongoDriver.lostPrimary(BSONDocument([("ok", .int32(1)), ("writeConcernError", changed)]))
+              && !MongoDriver.lostPrimary(BSONDocument([("ok", .int32(1)), ("writeErrors", .array([duplicate]))])),
+              "mongo: a step-down can be reported inside a partial batch or write concern error")
+        func retryPipeline(_ stage: String) -> Bool {
+            let pipeline = Array(repeating: BSON.document(BSONDocument([("$limit", .int32(1))])), count: 20)
+                + [.document(BSONDocument([(stage, .string("results"))]))]
+            return MongoDriver.retryableRead(BSONDocument([("aggregate", .string("docs")), ("pipeline", .array(pipeline))]))
+        }
+        check(MongoDriver.retryableRead(BSONDocument([("find", .string("docs"))]))
+              && !MongoDriver.retryableRead(BSONDocument([("find", .string("docs")), ("txnNumber", .int64(1))]))
+              && !MongoDriver.retryableRead(BSONDocument([("getMore", .int64(1))]))
+              && !MongoDriver.retryableRead(BSONDocument([("update", .string("docs"))]))
+              && retryPipeline("$sortByCount") && !retryPipeline("$out") && !retryPipeline("$merge"),
+              "mongo: failover never retries writes, cursor fetches, transaction reads or a pipeline that writes")
         let floats = BigQueryDriver.cells(fields: [["type": "FLOAT", "mode": "REPEATED"]],
             rows: [["f": [["v": [["v": "NaN"], ["v": "Infinity"], ["v": "-Infinity"], ["v": "1.25"]]]]]])
         check(floats == [[#"["NaN","Infinity","-Infinity",1.25]"#]], "bigquery: non-finite numbers in arrays keep the value and give valid JSON")
@@ -79,12 +97,55 @@ enum SelfTestDrivers {
                 }
             } catch { check(false, "mongo driver: \(error)") }
         }
+        if env["NIU_MONGO_TEST"] == "1", let uri = env["NIU_MONGO_FAILOVER_URL"] {
+            do { try mongoFailover(uri, check) } catch { check(false, "mongo failover: \(error)") }
+        }
         if let url = env["NIU_TLS_REDIS_URL"], let u = URLComponents(string: url),
            let port = u.queryItems?.first(where: { $0.name == "plain" })?.value.flatMap(Int.init),
            var c = SelfTestBackupLive.config(.redis, url) {
             c.port = port
             do { try redis(c, check) } catch { check(false, "redis driver: \(error)") }
         }
+    }
+
+    /// Use a disposable replica set with the current primary as the only seed. At READY, change
+    /// the primary externally and supply the new primary's host:port on stdin.
+    private static func mongoFailover(_ uri: String, _ check: (Bool, String) -> Void) throws {
+        let parsed = try MongoURI.parse(uri)
+        guard parsed.hosts.count == 1, !parsed.isSRV, parsed.options["replicaset"] != nil,
+              parsed.options["directconnection"] == nil else { throw DBError("Expected one seed and replicaSet") }
+        var c = ConnectionConfig()
+        c.kind = .mongo
+        c.options["mongo.uri"] = uri
+        let reader = MongoDriver(config: c), writer = MongoDriver(config: c)
+        c.options["mongo.uri"] = uri + "&directConnection=true"
+        let pinned = MongoDriver(config: c)
+        defer { reader.close(); writer.close(); pinned.close() }
+        for driver in [reader, writer, pinned] { try driver.connect() }
+        guard let old = pinned.connectedTo, pinned.hello["isWritablePrimary"] == .bool(true),
+              reader.connectedTo == old, writer.connectedTo == old else { throw DBError("Seed must be the primary") }
+        let db = "niu_test_failover_" + UUID().uuidString
+        defer { try? reader.dropDatabase(db) }
+        let key = BSONDocument([("_id", .int32(1))])
+        _ = try writer.insert(db: db, coll: "probe", docs: [key])
+        func read() throws -> BSONDocument? {
+            try reader.find(db: db, coll: "probe", filter: key, projection: nil, sort: nil, skip: 0, limit: 1).first
+        }
+        FileHandle.standardOutput.write(Data("READY \(old)\n".utf8))
+        guard let next = readLine(), !next.isEmpty, next != old else { throw DBError("Expected a new primary") }
+        do {
+            let doc = try read()
+            check(doc == key && reader.connectedTo == next, "mongo: first read follows the new primary")
+        } catch { check(false, "mongo: first read failed: \(error)") }
+        do {
+            let inc = BSONDocument([("$inc", .document(BSONDocument([("n", .int32(1))])))])
+            let result = try writer.update(db: db, coll: "probe", filter: key, update: .document(inc), multi: false, upsert: false)
+            check(result.modified == 1 && writer.connectedTo == next, "mongo: first write follows the new primary")
+        } catch { check(false, "mongo: first write failed: \(error)") }
+        let role = try? pinned.runCommand(BSONDocument([("hello", .int32(1))]), db: "admin")
+        check(pinned.connectedTo == nil || (pinned.connectedTo == old && role?["isWritablePrimary"] == .bool(false)),
+              "mongo: directConnection stays on the seed or disconnects")
+        check(try read()?["n"]?.intValue == 1, "mongo: the increment was applied exactly once")
     }
 
     private static func sqlite(_ root: URL, _ check: (Bool, String) -> Void) throws {
