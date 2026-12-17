@@ -13,7 +13,17 @@ import Security
 /// With `connect(tlsLater: true)` the plain exchange before `startTLS` goes through the framer
 /// itself, which Network.framework neither tells about the server hanging up nor slows down when
 /// the reader falls behind: fine for those few bytes, not for a session (see `stayPlain`).
+/// Bytes read from a server so far, for whoever shows progress while an answer arrives (read from another thread).
+final class ByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count: Int64 = 0
+    func add(_ n: Int) { lock.lock(); count += Int64(n); lock.unlock() }
+    var value: Int64 { lock.lock(); defer { lock.unlock() }; return count }
+}
+
 final class Socket {
+    /// Counts what this socket reads (set by the driver that shows progress; nil: not counted).
+    var counter: ByteCounter?
     let host: String
     let port: Int
     var timeout: TimeInterval
@@ -249,7 +259,9 @@ final class Socket {
     private func fill() throws {
         try decidePlain()
         if bufStart > 0 && bufStart == buffer.count { buffer.removeAll(keepingCapacity: true); bufStart = 0 }
-        buffer.append(contentsOf: try wire.take(from: connection, until: Date().addingTimeInterval(readTimeout)))
+        let chunk = try wire.take(from: connection, until: Date().addingTimeInterval(readTimeout))
+        counter?.add(chunk.count)
+        buffer.append(contentsOf: chunk)
     }
 
     func readExactly(_ count: Int) throws -> [UInt8] {

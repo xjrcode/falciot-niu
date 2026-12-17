@@ -182,6 +182,9 @@ final class MongoCollectionModel: PendingSource {
     var received = 0
     /// When the request shown as running started.
     var runStarted: Date?
+    /// The driver's byte count when the running request started; `runReceived` is what has arrived since.
+    @ObservationIgnored private var runBase: Int64 = 0
+    func runReceived() -> Int64 { driver.received.value - runBase }
     /// The count of the last find, asked after its page is shown (the page does not wait for it).
     var counting = false
     /// Bumped by every find and aggregate and by Cancel: an answer that comes back with an older number is dropped.
@@ -304,13 +307,20 @@ final class MongoCollectionModel: PendingSource {
         do { return try MongoJSON.parseDocument(t) } catch { throw DBError("\(L(what)): \(error.localizedDescription)") }
     }
 
+    /// The sort of a find whose Sort field is empty, from Settings › Default sort: newest first (`{ _id: -1 }`, served by
+    /// the `_id` index) for "Primary key, descending"; none otherwise, since the server's own order of a collection is
+    /// already the order of insertion and a sort would only give the planner a reason to leave a filter's index.
+    nonisolated static func defaultSort(_ setting: TableSettings.DefaultSort) -> BSONDocument? {
+        setting == .keyDescending ? try? MongoJSON.parseDocument("{ _id: -1 }") : nil
+    }
+
     /// The find of the tab without paging (or the whole collection): what Copy All and Export read.
     func querySpec(wholeCollection: Bool = false) throws -> MongoQuerySpec {
         var q = MongoQuerySpec(db: db, collection: collection)
         if wholeCollection { return q }
         q.filter = try parseOptional(filterText, "Filter") ?? BSONDocument()
         q.projection = try parseOptional(projectionText, "Projection")
-        q.sort = try parseOptional(sortText, "Sort")
+        q.sort = try parseOptional(sortText, "Sort") ?? Self.defaultSort(TablePrefs.value.defaultSort)
         return q
     }
 
@@ -326,7 +336,7 @@ final class MongoCollectionModel: PendingSource {
         do {
             filter = try parseOptional(filterText, "Filter") ?? BSONDocument()
             proj = try parseOptional(projectionText, "Projection")
-            sort = try parseOptional(sortText, "Sort")
+            sort = try parseOptional(sortText, "Sort") ?? Self.defaultSort(TablePrefs.value.defaultSort)
         } catch { self.error = error.localizedDescription; return }
         hasFilter = !filter.isEmpty
         let token = begin()
@@ -378,6 +388,7 @@ final class MongoCollectionModel: PendingSource {
         counting = false
         error = nil
         runStarted = Date()
+        runBase = driver.received.value
         return runToken
     }
 
@@ -1602,7 +1613,7 @@ struct MongoCollectionView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if model.running {
-                    RunningOverlay(started: model.runStarted, what: L("Reading the documents…")) { model.cancelRun() }
+                    RunningOverlay(started: model.runStarted, what: L("Reading the documents…"), received: { model.runReceived() }) { model.cancelRun() }
                 } else if model.docs.isEmpty, model.version > 0 || model.error != nil {
                     ResultEmptyState(failed: model.error != nil, filtered: model.hasFilter)
                 }
@@ -1808,7 +1819,7 @@ private struct AggregatePane: View {
             DocumentTree(docs: model.aggDocs, version: model.aggVersion).frame(minHeight: 150)
                 .overlay {
                     if model.running {
-                        RunningOverlay(started: model.runStarted, what: L("Running the pipeline…")) { model.cancelRun() }
+                        RunningOverlay(started: model.runStarted, what: L("Running the pipeline…"), received: { model.runReceived() }) { model.cancelRun() }
                     } else if model.aggDocs.isEmpty, model.aggRan || model.error != nil {
                         ResultEmptyState(failed: model.error != nil, filtered: true)
                     }
@@ -1998,6 +2009,9 @@ final class MongoShellModel {
     var running = false
     var elapsed: TimeInterval = 0
     var runStarted: Date?
+    /// The driver's byte count when the running request started; `runReceived` is what has arrived since.
+    @ObservationIgnored private var runBase: Int64 = 0
+    func runReceived() -> Int64 { driver.received.value - runBase }
     /// A command has come back at least once (for the empty state).
     var ran = false
     @ObservationIgnored private var runToken = 0
@@ -2034,6 +2048,7 @@ final class MongoShellModel {
         notice = nil
         let start = Date()
         runStarted = start
+        runBase = driver.received.value
         Task {
             do {
                 let (result, newDB) = try await session.perform(origin: .user) { () -> (MongoShellResult, String) in
@@ -2131,7 +2146,7 @@ struct MongoShellView: View {
                     }
                     if let n = model.notice { NoticeBanner(text: n) { model.notice = nil } }
                     if model.running {
-                        RunningOverlay(started: model.runStarted, what: L("Running…")) { model.cancelRun() }
+                        RunningOverlay(started: model.runStarted, what: L("Running…"), received: { model.runReceived() }) { model.cancelRun() }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let o = model.output {
                         CodeEditor(text: .constant(o), language: .javascript, editable: false)
@@ -2232,6 +2247,9 @@ struct CrumbLink: View {
 struct RunningOverlay: View {
     let started: Date?
     let what: String
+    /// What has arrived from the server since the request started (asked every second; nil: no size line). It tells
+    /// a slow server (nothing arrives) from a large answer (it keeps growing).
+    var received: (() -> Int64)? = nil
     let cancel: () -> Void
 
     var body: some View {
@@ -2240,8 +2258,14 @@ struct RunningOverlay: View {
             Text(verbatim: what).font(.callout.weight(.medium))
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let s = max(0, Int(context.date.timeIntervalSince(started ?? context.date)))
-                Text(verbatim: s < 60 ? String(format: L("%d s"), s) : String(format: L("%d min %02d s"), s / 60, s % 60))
-                    .monospacedDigit().foregroundStyle(.secondary)
+                // One under the other: a timeline's views are otherwise laid one over the other.
+                VStack(spacing: 3) {
+                    Text(verbatim: s < 60 ? String(format: L("%d s"), s) : String(format: L("%d min %02d s"), s / 60, s % 60))
+                    if let n = received?(), n >= 1024 {
+                        Text(verbatim: String(format: L("%@ received"), formatBytes(n))).font(.caption)
+                    }
+                }
+                .monospacedDigit().foregroundStyle(.secondary)
             }
             Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
         }

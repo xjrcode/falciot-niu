@@ -2221,3 +2221,8 @@
 "Milliseconds" = "Mil·lisegons";
 "Size of the documents received" = "Mida dels documents rebuts";
 "Pin %@ as a Column" = "Fixa %@ com a columna";
+"The order of a table or a collection that has no sort of its own, filtered or not. Descending shows the newest first: by primary key in SQL, by _id in MongoDB. Open tabs take it the next time they load." = "L'ordre d'una taula o una col·lecció que no en té un de propi, amb filtres o sense. Descendent mostra primer el més nou: per clau primària a SQL, per _id a MongoDB. Les pestanyes obertes l'agafen la pròxima vegada que carreguen.";
+"%@ received" = "%@ rebuts";
+"Tab layout" = "Disposició de les pestanyes";
+"Horizontal Tabs" = "Pestanyes en horitzontal";
+"Vertical Tabs" = "Pestanyes en vertical";

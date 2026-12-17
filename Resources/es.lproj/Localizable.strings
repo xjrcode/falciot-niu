@@ -2221,3 +2221,8 @@
 "Milliseconds" = "Milisegundos";
 "Size of the documents received" = "Tamaño de los documentos recibidos";
 "Pin %@ as a Column" = "Fija %@ como columna";
+"The order of a table or a collection that has no sort of its own, filtered or not. Descending shows the newest first: by primary key in SQL, by _id in MongoDB. Open tabs take it the next time they load." = "El orden de una tabla o una colección que no tiene uno propio, con filtros o sin ellos. Descendente muestra primero lo más nuevo: por clave primaria en SQL, por _id en MongoDB. Las pestañas abiertas lo toman la próxima vez que cargan.";
+"%@ received" = "%@ recibidos";
+"Tab layout" = "Disposición de las pestañas";
+"Horizontal Tabs" = "Pestañas en horizontal";
+"Vertical Tabs" = "Pestañas en vertical";

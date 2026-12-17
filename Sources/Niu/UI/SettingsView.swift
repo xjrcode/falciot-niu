@@ -370,6 +370,7 @@ struct AppearanceSettings: View {
                     .fixedSize()
                 }
             }
+            DefaultSortSettingsCard()
             ColumnOrderSettingsCard()
             MongoViewSettingsCard()
             FontSettingCard(role: .table)
@@ -416,6 +417,24 @@ struct MongoViewSettingsCard: View {
                        detail: L("The Cards view writes values as the shell does instead of for reading (dates in your format, links, text without quotes). Also the view's own button.")) {
                 Toggle("", isOn: Binding(get: { TablePrefs.value.mongoCardsRaw }, set: { v in TablePrefs.update { $0.mongoCardsRaw = v } }))
                     .labelsHidden().toggleStyle(.switch)
+            }
+        }
+    }
+}
+
+/// Default sort: the order of a table's rows and of a collection's documents when the tab has none of its own. The
+/// same setting as the filter bar's gear menu; open tabs take it at their next load.
+struct DefaultSortSettingsCard: View {
+    var body: some View {
+        SettingCard(title: L("Rows")) {
+            SettingRow(title: L("Default sort"),
+                       detail: L("The order of a table or a collection that has no sort of its own, filtered or not. Descending shows the newest first: by primary key in SQL, by _id in MongoDB. Open tabs take it the next time they load.")) {
+                Picker("", selection: Binding(get: { TablePrefs.value.defaultSort }, set: { v in TablePrefs.update { $0.defaultSort = v } })) {
+                    Text("Primary key, ascending").tag(TableSettings.DefaultSort.keyAscending)
+                    Text("Primary key, descending").tag(TableSettings.DefaultSort.keyDescending)
+                    Text("None (the server's order)").tag(TableSettings.DefaultSort.none)
+                }
+                .labelsHidden().valuePopUp().fixedSize()
             }
         }
     }

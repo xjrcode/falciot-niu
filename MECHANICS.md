@@ -949,6 +949,17 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   and forgotten (as hiding the sorted column drops the sort); Clear Sort forgets it; a tab opened by a link keeps it. A view, or a table
   without a primary key, has no ORDER BY unless sorted (the server's order, which may change between pages). Every
   SQL engine (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery when the table reports a key).
+  The default (`TableSettings.defaultSort`: primary key ascending, descending, or none) is set in Settings › Rows ›
+  Default sort and in the filter bar's gear menu (the same setting; the menu also reloads the tab). MongoDB follows it
+  too: a find whose Sort field is empty asks for `{ _id: -1 }` when the setting is descending
+  (`MongoCollectionModel.defaultSort`, also what Copy All and Export read) and sends no sort otherwise, since a
+  collection's own order is already the order of insertion and a sort could take the planner off a filter's index.
+- While a MongoDB find, pipeline or shell command runs, the card over the result (`RunningOverlay`) shows the time so
+  far and, under it, what has arrived from the server since the request started (from 1 KB), every second: nothing
+  arriving is a slow server, a growing size is a large answer. The count is the driver's (`MongoDriver.received`, a
+  `ByteCounter` every socket of the driver adds what it reads to; read from the main thread under a lock). SQL tabs
+  have no such card.
+- A tab's context menu ends with Horizontal Tabs / Vertical Tabs, the same setting as Settings › Appearance › Tabs.
 - Filters: a bar of rows under the header. Each row: a tick, a column picker (the columns, "Any column" and "Raw
   SQL"), an operator, a value (two for BETWEEN), its own Apply, − and +. Operators: =, <>, <, >, <=, >=, IN, NOT IN,
   BETWEEN, NOT BETWEEN, LIKE, NOT LIKE, ILIKE (PostgreSQL only), Contains, Not contains, Has prefix, Has suffix,

@@ -171,6 +171,8 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     /// The SSH tunnel's SOCKS port (`ssh -D`): every server is reached through it, by name, from the SSH server.
     let proxyPort: Int?
     private var socket: Socket?
+    /// What every socket of this driver has read: the size shown while a find's answer arrives (`RunningOverlay`).
+    let received = ByteCounter()
     private var requestId: Int32 = 0
     private var onSecondary = false
     private(set) var hello = BSONDocument()
@@ -353,6 +355,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     private func open(_ host: String, _ port: Int, _ p: Plan) throws {
         lastTarget = "\(host):\(port)"
         let s = Socket(host: host, port: port, timeout: 15, proxyPort: proxyPort)
+        s.counter = received
         // Each server's own forwarding error: one left by a server tried before must not stop this one.
         forwardErrors?.clear()
         s.proxyFailure = forwardErrors?.last
