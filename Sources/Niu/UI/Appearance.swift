@@ -23,6 +23,11 @@ enum Palette {
     static var text: NSColor { .labelColor }
     /// The neutral tint of every root (`.tint`, for the controls that honour it) and of the app's own marks.
     static var tint: NSColor { dynamic(0x3A3A3C, 0x636366) }
+    /// The sidebar's small glyph buttons and marks (filter, +, the current connection's dot): `tint` in light mode,
+    /// lighter in dark mode, where `tint` on the sidebar's panel was about 2:1.
+    static var sidebarGlyph: NSColor { dynamic(0x3A3A3C, 0xC2C2C7) }
+    /// The placeholder and the magnifier of the sidebar's search field, at least 4.5:1 on it.
+    static var searchPrompt: NSColor { dynamic(0x5C5C61, 0xB8B8BD) }
     /// The default action's fill (`PrimaryButtonStyle`), under the pointer and pressed (darker, in both appearances).
     /// White text on it is 6.2:1 (light) and 5.1:1 (dark) at least; the fill is 5.3:1 and 3.3:1 against the window.
     static let action = dynamic(0x0B5CC7, 0x2D6BD0)
