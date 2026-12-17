@@ -4,7 +4,8 @@ import Foundation
 /// three texts of a find (filter, projection, sort). Pure: the view only edits `State`.
 ///
 /// A value is read by the type the field has in the documents on the page (`sample`): text for a string field, an
-/// ObjectId for 24 hex digits in an ObjectId field, a date for an ISO date in a date field; otherwise shell syntax
+/// ObjectId for 24 hex digits in an ObjectId field, a date for an ISO date or a day's name (`today`) in a date field;
+/// otherwise shell syntax
 /// (`42`, `true`, `null`, `ISODate('…')`) and, when that does not parse, the text itself.
 enum MongoQueryBuilder {
     enum Op: String, CaseIterable, Sendable {
@@ -79,6 +80,7 @@ enum MongoQueryBuilder {
         case .objectId?:
             if t.count == 24, t.allSatisfy(\.isHexDigit), let v = try? MongoJSON.parse("ObjectId('\(t)')") { return v }
         case .datetime?:
+            if let word = DateWord.named(t), let v = try? MongoJSON.parse(word.isoDate()) { return v }
             if !t.contains("("), let v = try? MongoJSON.parse("ISODate('\(t)')") { return v }
         default: break
         }

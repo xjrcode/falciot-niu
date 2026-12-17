@@ -26,10 +26,11 @@ struct SchemaCatalog: Sendable, Equatable {
     var partial = false
 
     /// The values a column may take, for completion after `column =` / `column IN (`: an enum's labels (PostgreSQL
-    /// enum types, MySQL / MariaDB ENUM), or a boolean.
+    /// enum types, MySQL / MariaDB ENUM), a boolean, or a date (its days by name, `DateWord`).
     struct ColumnValues: Sendable, Equatable {
         var labels: [String] = []
         var boolean = false
+        var date: SQLDateKind? = nil
     }
     /// By `valuesKey(schema, table, column)`.
     var values: [String: ColumnValues] = [:]
@@ -58,7 +59,10 @@ enum SchemaLoader {
             rows = try d.query("""
                 SELECT n.nspname, c.relname, c.relkind::text, a.attname,
                        (SELECT string_agg(e.enumlabel, E'\\x1f' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = a.atttypid),
-                       CASE WHEN a.atttypid = 'bool'::regtype THEN 'boolean' END
+                       CASE WHEN a.atttypid = 'bool'::regtype THEN 'boolean'
+                            WHEN a.atttypid = 'date'::regtype THEN 'date'
+                            WHEN a.atttypid = 'timestamp'::regtype THEN 'timestamp'
+                            WHEN a.atttypid = 'timestamptz'::regtype THEN 'timestamptz' END
                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
                 WHERE c.relkind IN ('r','p','v','m','f')
@@ -155,7 +159,8 @@ enum SchemaLoader {
         }
         if t == "boolean" && dialect == .postgres { return .init(boolean: true) }
         if dialect == .mysql, let l = EnumSQL.mysqlLabels(t) { return .init(labels: l) }
-        return BoolColumn.isBoolean(type: t, kind: kind) ? .init(boolean: true) : nil
+        if BoolColumn.isBoolean(type: t, kind: kind) { return .init(boolean: true) }
+        return SQLDateKind.of(t, dialect: dialect).map { .init(date: $0) }
     }
 
     private static func routines(_ d: SQLDriver) throws -> [SchemaCatalog.Routine] {

@@ -401,6 +401,10 @@ enum FilterSQL {
         let lhs = (cls == .json && d == .postgres) ? txt : q
         func lit(_ v: String) throws -> String {
             if cls == .json && d == .postgres { return d.literal(v) }
+            // `today` and its like in a date column: the date of the moment the filter runs.
+            if let kind = SQLDateKind.of(c.type, dialect: d), let word = DateWord.named(v) {
+                return try SQLValue.literal(word.sqlText(kind, dialect: d), type: cls, typeName: c.type, dialect: d)
+            }
             return try SQLValue.literal(v, type: cls, typeName: c.type, dialect: d)
         }
         func value() throws -> String {

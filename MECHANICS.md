@@ -274,7 +274,14 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   filter, projection and sort and in the pipeline editor, the names of the fields of the documents on screen
   (dotted paths, quoted when they need it; `MongoCollectionModel.completionFields`, once per result) and the
   operators after `$` (stages, expressions and `$field` in a pipeline). Not the collection's whole schema: a field
-  no document of the page has is not offered. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
+  no document of the page has is not offered. In the filter and in a pipeline's `$match` the place of the cursor is
+  read (`MongoCompletion.place`: key or value, the field's path, its operator). At a value: what the field's type can
+  be (a date's `today`, `yesterday`, `tomorrow` and `now`, written as `ISODate('…Z')`; `true` / `false`; `ObjectId('…')`)
+  and the operators, written whole with the cursor inside (`{ $gte: | }`, then the dates at once); never field names. At a
+  key inside a field's document: its operators and its own fields. An operator shows its sign (`=` `≠` `>` `≥` `<` `≤`
+  `∈` `∉`…) and what it says, and is found without its `$` and by plain words in English, Spanish and Catalan
+  (`equal`, `igual`, `mayor`, `desde`). Nothing inside strings, patterns and calls. Typing `$` opens the list, and so
+  does a space where the values are known. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
   line (`CodeEditor.returnRuns`); with the list open Return takes the candidate. Tab there goes to the next field
   and ⇧Tab to the one before (the window's key view loop), instead of indenting.
 - Sidebar folder labels that are not selectable rows (the "Databases" not open of a connection, drawn with
@@ -1659,7 +1666,9 @@ structure, the sidebar and the completion catalog.
   except a compared column's values: after `col =`, `col <>`, `col !=`, `col IN (` and `col NOT IN ('a', ` (with or
   without `alias.`), an enum column's labels come first as quoted literals (`'it''s'`), a boolean's TRUE / FALSE
   (1 / 0 on SQL Server), then the usual list; inside the quotes (`status = 'pa`) only the matching labels, replacing
-  the whole literal. The list opens there without a letter typed. The catalog query reads them with the columns
+  the whole literal. A date or date-time column offers `today`, `yesterday`, `tomorrow` and `now` there, after `<`, `>`,
+  `<=`, `>=` and in BETWEEN, and writes the date as a literal: the day alone, the Mac's local time, or local time with its
+  offset, by the column's type (`DateWord`, `SQLDateKind`). The list opens there after a space, without a letter typed. The catalog query reads them with the columns
   (PostgreSQL `pg_enum` and the `bool` type, MySQL / MariaDB `COLUMN_TYPE`, SQL Server `TYPE_NAME`, SQLite the
   declared type). In a query tab, a PostgreSQL error with SQLSTATE 22P02 (invalid_text_representation, read from
   the error's `C` field, whatever the server's language) gets "Valid values of T: a, b, c" appended when an enum
@@ -1676,6 +1685,10 @@ structure, the sidebar and the completion catalog.
 - Not NSTextView's own completion list: that list runs its own event loop while open, which holds the main thread
   (query results, the log and every MCP request would wait until it closed), and it inserts the highlighted
   candidate when it closes for most reasons.
+
+- Filter bar and the MongoDB query builder: in a date column the words themselves are a value (`today`, `hoy`, `avui`…,
+  typed or from the calendar button) and are read when the filter runs, so a kept filter means that day. In a column of
+  another type they are plain text.
 
 ## Functions
 

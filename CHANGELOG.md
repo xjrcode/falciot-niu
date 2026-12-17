@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.8
+
+- **MongoDB filters complete by type.** After a date field the list offers today, yesterday, tomorrow and now and writes the date; after a boolean, true and false. Operators show their own sign (`=` `≠` `>` `≥` `<` `≤` `∈`), are found by plain words (`equal`, `igual`, `mayor`) and are written whole, with the cursor inside.
+- **Dates by name in SQL too.** The editor offers them after a compared date column, and in the filter bar and the MongoDB query builder `today` is a value of its own, read each time the filter runs.
+
 ## 0.3.7
 
 - Faster grids with many columns: moving the pointer over the rows and scrolling a wide table do much less work.

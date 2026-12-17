@@ -80,10 +80,12 @@ struct TableFilterBar: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .iconControl(String(format: L("Values of %@"), name))
                 }
+                if let pick = dateMenu(r, { f.wrappedValue.value = $0 }) { pick }
                 if r.target != .raw && r.op.needsSecondValue {
                     Text("and").foregroundStyle(.secondary)
                     TextField("", text: f.value2, prompt: Text("Value")).textFieldStyle(.roundedBorder).opacity(r.enabled ? 1 : 0.55)
                         .onSubmit { model.applyFilter(r.id) }
+                    if let pick = dateMenu(r, { f.wrappedValue.value2 = $0 }) { pick }
                 }
             } else {
                 Spacer()
@@ -97,6 +99,13 @@ struct TableFilterBar: View {
         }
     }
 
+
+    /// The days by name, for a row on a date column compared as a date.
+    private func dateMenu(_ r: FilterRule, _ pick: @escaping (String) -> Void) -> DateWordMenu? {
+        guard case .column(let name) = r.target, [.equal, .notEqual, .less, .greater, .lessEq, .greaterEq, .between, .notBetween].contains(r.op),
+              let c = model.filterColumns.first(where: { $0.name == name }), let kind = SQLDateKind.of(c.type, dialect: model.dialect) else { return nil }
+        return DateWordMenu(withNow: kind != .day, pick: pick)
+    }
 
     private func prompt(_ r: FilterRule) -> String {
         if r.target == .raw { return "price > 10 AND status = 'paid'" }
@@ -366,5 +375,22 @@ private struct FilterPopupStyle: ButtonStyle {
                   glass: onGlass ? GlassKey(enabled: included, pressed: configuration.isPressed, hover: hovering) : nil)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+    }
+}
+
+/// A calendar button that puts `today`, `yesterday`, `tomorrow` or `now` in a date's filter: the word stays, so a filter
+/// kept for another day means that day.
+struct DateWordMenu: View {
+    var withNow = true
+    let pick: (String) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(DateWord.allCases.filter { withNow || $0 != .now }, id: \.self) { w in
+                Button(w.title) { pick(w.rawValue) }
+            }
+        } label: { Image(systemName: "calendar") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .iconControl(L("Dates by Name"), help: L("Today, yesterday, tomorrow or now: read when the filter runs"))
     }
 }

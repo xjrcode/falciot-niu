@@ -1716,6 +1716,8 @@ private struct QueryEditor: View {
     let prompt: String
     var maxHeight: CGFloat = 90
     var fields: () -> [MongoCompletion.Field] = { [] }
+    /// The filter itself: values and operators are offered too, not only names.
+    var query = false
     let run: () -> Void
     @State private var height: CGFloat = 27
 
@@ -1723,7 +1725,7 @@ private struct QueryEditor: View {
         CodeEditor(text: $text, language: .javascript, onRun: run, returnRuns: true, onContentHeight: { h in
             let next = min(max(27, h), maxHeight)
             if abs(next - height) > 0.5 { height = next }
-        }, completion: { text, cursor in MongoCompletion.suggest(text: text, cursor: cursor, fields: fields()) })
+        }, completion: { text, cursor in MongoCompletion.suggest(text: text, cursor: cursor, fields: fields(), mode: query ? .filter : .names) })
         .frame(height: height)
         .overlay(alignment: .topLeading) {
             if text.isEmpty {
@@ -1766,7 +1768,7 @@ private struct QueryFields: View {
         return VStack(spacing: 5) {
             HStack(alignment: .top, spacing: 6) {
                 label("find", bold: true).frame(width: 74, alignment: .trailing)
-                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, fields: { model.completionFields() }, run: submit)
+                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, fields: { model.completionFields() }, query: true, run: submit)
                 Button { building.toggle() } label: { Image(systemName: "wand.and.stars").foregroundStyle(.primary) }
                     .buttonStyle(.borderless)
                     .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
@@ -1806,7 +1808,7 @@ private struct AggregatePane: View {
             VStack(spacing: 0) {
                 CodeEditor(text: $model.pipelineText, language: .javascript, onRun: { model.aggregate() },
                            completion: { text, cursor in
-                               MongoCompletion.suggest(text: text, cursor: cursor, fields: model.completionFields(), pipeline: true)
+                               MongoCompletion.suggest(text: text, cursor: cursor, fields: model.completionFields(), mode: .pipeline)
                            })
                 Divider()
                 BottomBar {

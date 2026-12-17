@@ -24,6 +24,14 @@ enum SQLCompletion {
         let kind: Kind
         /// The table a column belongs to, the schema of a table.
         var detail: String = ""
+        /// What the list shows when it is not what is inserted (`today` for a date); empty: `text`.
+        var label = ""
+        /// The sign in place of the kind's letter (`≥`); empty: the letter.
+        var badge = ""
+        /// How far before the end of `text` the cursor is left (inside `{ $gte: | }`).
+        var caretBack = 0
+
+        var shown: String { label.isEmpty ? text : label }
     }
 
     struct Result: Equatable, Sendable {
@@ -140,9 +148,11 @@ enum SQLCompletion {
     /// What completes at `cursor`. After a comparison with an enum or boolean column (`status = `, `status <> `,
     /// `status IN (`, `status NOT IN ('a', `, also inside the quotes), the column's values come first (an enum's
     /// labels as quoted literals; TRUE / FALSE, or 1 / 0 on SQL Server), then what completes there otherwise; inside
-    /// the quotes, only the labels.
-    static func suggest(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect) -> Result? {
-        let values = valueSuggestions(text: text, cursor: rawCursor, catalog: catalog, dialect: d)
+    /// the quotes, only the labels. A date column offers `today`, `yesterday`, `tomorrow` and `now` (`DateWord`), also
+    /// after `<`, `>`, `<=`, `>=` and BETWEEN, and writes the date as a literal.
+    static func suggest(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect,
+                        now: Date = Date(), calendar: Calendar = .current) -> Result? {
+        let values = valueSuggestions(text: text, cursor: rawCursor, catalog: catalog, dialect: d, now: now, calendar: calendar)
         if let v = values, v.inString { return v.items.isEmpty ? nil : v.result }
         let plain = suggestPlain(text: text, cursor: rawCursor, catalog: catalog, dialect: d)
         guard let v = values, !v.items.isEmpty else { return plain }
@@ -155,7 +165,8 @@ enum SQLCompletion {
     }
 
     /// Values of the column compared just before the cursor; `inString`: the cursor is inside a string literal.
-    static func valueSuggestions(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect)
+    static func valueSuggestions(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect,
+                                 now: Date = Date(), calendar: Calendar = .current)
         -> (result: Result, items: [Suggestion], inString: Bool)? {
         guard !catalog.values.isEmpty else { return nil }
         let u = Array(text.utf16)
@@ -192,19 +203,22 @@ enum SQLCompletion {
         var k = anchor - 1
         func punct(_ i: Int) -> String? { i >= 0 && toks[i].k == .punct ? str(toks[i]) : nil }
         func word(_ i: Int) -> String? { i >= 0 && toks[i].k == .word ? str(toks[i]).uppercased() : nil }
-        var inList = false
+        var ordered = false   // a comparison only a date's words complete (an order, a range)
         while k >= 1, punct(k) == ",", toks[k - 1].k == .string || toks[k - 1].k == .number || word(k - 1) != nil { k -= 2 }
         if punct(k) == "(", word(k - 1) == "IN" {
-            inList = true
             k -= 2
+            if word(k) == "NOT" { k -= 1 }
+        } else if word(k) == "BETWEEN" || (word(k) == "AND" && k >= 2 && toks[k - 1].k == .string && word(k - 2) == "BETWEEN") {
+            ordered = true
+            k -= word(k) == "AND" ? 3 : 1
             if word(k) == "NOT" { k -= 1 }
         } else {
             // =, <>, !=
             var op = ""
             while k >= 0, let p = punct(k), ["=", "<", ">", "!"].contains(p), op.count < 2 { op = p + op; k -= 1 }
-            guard ["=", "<>", "!="].contains(op) else { return nil }
+            guard ["=", "<>", "!=", "<", ">", "<=", ">="].contains(op) else { return nil }
+            ordered = !["=", "<>", "!="].contains(op)
         }
-        _ = inList
         // The column: `name`, or `alias.name` / `table.name`.
         guard k >= 0, toks[k].k == .word || toks[k].k == .quoted else { return nil }
         let column = name(toks[k])
@@ -220,13 +234,19 @@ enum SQLCompletion {
                 break
             }
         }
-        guard let v = values else { return nil }
+        guard let v = values, !ordered || v.date != nil else { return nil }
         var items: [Suggestion] = []
         let lt = typed.lowercased()
-        if v.boolean {
+        if let kind = v.date {
+            items = DateWord.matching(typed).filter { kind != .day || $0 != .now }.map {
+                let literal = "'" + $0.sqlText(kind, dialect: d, now: now, calendar: calendar) + "'"
+                return Suggestion(text: literal, kind: .value, detail: literal, label: $0.rawValue, badge: "#")
+            }
+        } else if v.boolean {
             guard !inString else { return nil }
             let lits = d == .sqlserver ? ["1", "0"] : (typed == typed.lowercased() && !typed.isEmpty ? ["true", "false"] : ["TRUE", "FALSE"])
-            items = lits.filter { lt.isEmpty || $0.lowercased().hasPrefix(lt) }.map { Suggestion(text: $0, kind: .value, detail: column) }
+            items = lits.filter { lt.isEmpty || $0.lowercased().hasPrefix(lt) }
+                .map { Suggestion(text: $0, kind: .value, detail: column, badge: $0 == "1" || $0.lowercased() == "true" ? "✓" : "✗") }
         } else {
             items = v.labels.filter { lt.isEmpty || $0.lowercased().hasPrefix(lt) }
                 .map { Suggestion(text: "'" + $0.replacingOccurrences(of: "'", with: "''") + "'", kind: .value, detail: column) }

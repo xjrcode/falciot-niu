@@ -9,7 +9,8 @@ import AppKit
 /// but Return or Tab it puts the highlighted candidate into the text. So the list here is a small child window of the
 /// editor's window that never takes the focus; the keys stay with the text view, which steers the list.
 ///
-/// Typing a letter, a digit, `_` or `.` opens it when there is something to offer; typing on narrows it. ↑ ↓ (and
+/// Typing a letter, a digit, `_` or `.` (and `$` in MongoDB, and a space before a value whose candidates are known)
+/// opens it when there is something to offer; typing on narrows it. ↑ ↓ (and
 /// page keys) move in it; Return or Tab put the highlighted candidate in, and so does a click; Esc closes it; ⌃Space, or
 /// F5 (AppKit's `complete:` key), opens it by hand. Nothing else ever changes the text: the list never inserts on its
 /// own. ⌃Space is also macOS's default shortcut for switching input sources; where that is on, F5 is the way.
@@ -105,6 +106,9 @@ final class CompletingTextView: NSTextView {
         if typed.unicodeScalars.count == 1, let ch = typed.unicodeScalars.first,
            ch == "." || ch == "_" || CharacterSet.alphanumerics.contains(ch) {
             refresh(open: true)
+        } else if typed == "$" || typed == " ", let r = completer?(self.string, selectedRange().location), typed == "$" ? r.prefix.hasSuffix("$") : r.values {
+            // An operator of MongoDB starts with a dollar; after `paid = ` or `createdAt: ` what the column can be is known.
+            refresh(open: true)
         } else {
             close()
         }
@@ -162,6 +166,27 @@ final class CompletingTextView: NSTextView {
         if !popup.isVisible { autoOpened += 1 }
         popup.onChoose = { [weak self] i in self?.accept(i) }
         popup.show(r.items, under: anchor, in: window, font: font ?? CodeFont.ns(.code))
+        placed = anchor
+        followLine(3)
+    }
+
+    /// The line the list was placed under. A find's field that grows by a line is laid out again after the list is
+    /// placed, and its text moves: the place is looked at again a few times.
+    private var placed = NSRect.zero
+    private var following = 0
+
+    private func followLine(_ tries: Int) {
+        following += 1
+        let id = following
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, id == self.following, self.popup.isVisible, let c = self.current, let window = self.window else { return }
+            let anchor = self.firstRect(forCharacterRange: NSRange(location: c.range.location, length: 0), actualRange: nil)
+            if anchor != self.placed {
+                self.placed = anchor
+                self.popup.show(self.popup.items, under: anchor, in: window, font: self.font ?? CodeFont.ns(.code))
+            }
+            if tries > 1 { self.followLine(tries - 1) }
+        }
     }
 
     func close() {
@@ -171,13 +196,17 @@ final class CompletingTextView: NSTextView {
 
     private func accept(_ i: Int) {
         guard let c = current, popup.items.indices.contains(i) else { return close() }
-        let word = popup.items[i].text
+        let word = popup.items[i].text, back = popup.items[i].caretBack
         close()
         let len = (string as NSString).length
         guard c.range.location != NSNotFound, NSMaxRange(c.range) <= len else { return }
         changing = true
-        defer { changing = false }
         insertText(word, replacementRange: c.range)
+        changing = false
+        guard back > 0 else { return }
+        // The cursor goes inside what was put in, and the values known for that place are offered at once.
+        setSelectedRange(NSRange(location: max(0, selectedRange().location - back), length: 0))
+        if completer?(string, selectedRange().location)?.values == true { refresh(open: true, byHand: true) }
     }
 }
 
@@ -290,7 +319,7 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func width(of s: SQLCompletion.Suggestion) -> CGFloat {
-        let a = (s.text as NSString).size(withAttributes: [.font: font]).width
+        let a = (s.shown as NSString).size(withAttributes: [.font: font]).width
         let b = s.detail.isEmpty ? 0 : (s.detail as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width + 16
         return a + b
     }
@@ -391,7 +420,7 @@ private final class CompletionRow: NSTableCellView {
     }
 
     func set(_ s: SQLCompletion.Suggestion, font: NSFont) {
-        name.stringValue = s.text
+        name.stringValue = s.shown
         name.font = font
         detail.stringValue = s.detail
         let (letter, color): (String, NSColor) = switch s.kind {
@@ -404,8 +433,8 @@ private final class CompletionRow: NSTableCellView {
         case .function: ("F", .systemPink)
         case .value: ("V", .systemPurple)
         }
-        badge.stringValue = letter
-        self.color = color
+        badge.stringValue = s.badge.isEmpty ? letter : s.badge
+        self.color = s.kind == .keyword && !s.badge.isEmpty ? .systemIndigo : color
         paint()
     }
 }

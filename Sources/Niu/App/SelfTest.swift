@@ -27,6 +27,14 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=completion: what the filters and the editors offer, alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "completion" {
+            SelfTestValues.run(check)
+            SelfTestMongoQueryBuilder.run(check)
+            SelfTestFilterWords.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=updates: the updater's checks alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "updates" {
             SelfTestUpdates.run(check)
@@ -405,6 +413,7 @@ enum SelfTest {
         SelfTestBullDiscovery.run(check)
         SelfTestQueueBoard.run(check)
         SelfTestMongoQueryBuilder.run(check)
+        SelfTestFilterWords.run(check)
         SelfTestNewObjects.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)

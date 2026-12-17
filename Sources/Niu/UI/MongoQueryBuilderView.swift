@@ -32,6 +32,9 @@ struct MongoQueryBuilderView: View {
                             .textFieldStyle(.roundedBorder).font(Theme.codeMono)
                             .disabled(!c.op.takesValue).opacity(c.op.takesValue ? 1 : 0.4)
                             .onSubmit(apply)
+                        if case .datetime? = samples[c.field.trimmingCharacters(in: .whitespaces)], [.eq, .ne, .gt, .gte, .lt, .lte].contains(c.op) {
+                            DateWordMenu { c.value = $0 }
+                        }
                         Button { model.builder.conditions.removeAll { $0.id == c.id } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).iconControl(L("Remove Condition"))
                             .disabled(model.builder.conditions.count == 1)
