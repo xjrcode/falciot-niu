@@ -1513,6 +1513,9 @@
 /* MongoDB through SSH, mongodb+srv://, TLS certificates */
 "%@ belongs to the replica set %@, not to %@ (replicaSet)." = "%@ pertenece al replica set %@, no a %@ (replicaSet).";
 "%@ did not report the requested replica set %@ (replicaSet)." = "%@ no ha indicado que forme parte del conjunto de réplicas solicitado %@ (replicaSet).";
+"The connection was lost before the command was sent." = "Se ha perdido la conexión antes de enviar el comando.";
+"MongoDB may have applied the write. Check the data before trying again." = "Es posible que MongoDB haya aplicado la escritura. Comprueba los datos antes de volver a intentarlo.";
+"MongoDB has no reachable primary. The write was not sent. Check the addresses in the connection string." = "No se puede acceder al primario de MongoDB. No se ha enviado la escritura. Revisa las direcciones de la cadena de conexión.";
 "COPY with STDIN or STDOUT is not supported." = "No se admite COPY con STDIN ni STDOUT.";
 "loadBalanced=true requires one host and cannot be combined with replicaSet, directConnection=true or a positive srvMaxHosts." = "loadBalanced=true requiere un solo servidor y no se puede combinar con replicaSet, directConnection=true ni un valor positivo de srvMaxHosts.";
 "The server does not support loadBalanced=true." = "El servidor no admite loadBalanced=true.";

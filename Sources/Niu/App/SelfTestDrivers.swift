@@ -100,6 +100,10 @@ enum SelfTestDrivers {
         if env["NIU_MONGO_TEST"] == "1", let uri = env["NIU_MONGO_FAILOVER_URL"] {
             do { try mongoFailover(uri, check) } catch { check(false, "mongo failover: \(error)") }
         }
+        if env["NIU_MONGO_TEST"] == "1", let mode = env["NIU_MONGO_FAULT"],
+           let uri = env["NIU_MONGO_FAULT_URL"], let control = env["NIU_MONGO_CONTROL_URL"] {
+            do { try mongoFault(mode, uri, control, check) } catch { check(false, "mongo fault: \(error)") }
+        }
         if let url = env["NIU_TLS_REDIS_URL"], let u = URLComponents(string: url),
            let port = u.queryItems?.first(where: { $0.name == "plain" })?.value.flatMap(Int.init),
            var c = SelfTestBackupLive.config(.redis, url) {
@@ -146,6 +150,70 @@ enum SelfTestDrivers {
         check(pinned.connectedTo == nil || (pinned.connectedTo == old && role?["isWritablePrimary"] == .bool(false)),
               "mongo: directConnection stays on the seed or disconnects")
         check(try read()?["n"]?.intValue == 1, "mongo: the increment was applied exactly once")
+    }
+
+    /// Two routes to the same disposable set. The control connects directly to the primary.
+    /// The other route uses mapped ports or withholds the first find/update reply.
+    private static func mongoFault(_ mode: String, _ uri: String, _ control: String, _ check: (Bool, String) -> Void) throws {
+        var c = ConnectionConfig()
+        c.kind = .mongo
+        c.options["mongo.uri"] = control
+        let verifier = MongoDriver(config: c)
+        c.options["mongo.uri"] = uri
+        let client = mode == "timeout" ? MongoDriver(config: c, readTimeout: 0.5) : MongoDriver(config: c)
+        defer { client.close(); verifier.close() }
+        try verifier.connect()
+        guard verifier.hello["isWritablePrimary"] == .bool(true) else { throw DBError("The control must reach the primary") }
+        let db = "niu_test_fault_" + UUID().uuidString
+        defer { try? verifier.dropDatabase(db) }
+        let key = BSONDocument([("_id", .int32(1))])
+        // Wait for replication before timing reads on a secondary of the three-member test set.
+        _ = try verifier.runCommand(BSONDocument([
+            ("insert", .string("probe")), ("documents", .array([.document(key)])),
+            ("writeConcern", .document(BSONDocument([("w", .int32(3)), ("wtimeout", .int32(10000))]))),
+        ]), db: db)
+        func read(_ d: MongoDriver) throws -> BSONDocument? {
+            try d.find(db: db, coll: "probe", filter: key, projection: nil, sort: nil, skip: 0, limit: 1).first
+        }
+        try client.connect()
+        let start = ContinuousClock.now
+        if mode == "timeout" || mode == "fullTimeout" {
+            do { _ = try read(client); check(false, "mongo: a timed out read was retried") }
+            catch {
+                let elapsed = ContinuousClock.now - start
+                let limit: Duration = mode == "timeout" ? .milliseconds(500) : .seconds(300)
+                check(error.localizedDescription == "The server didn't answer in time" && !client.isConnected
+                      && elapsed >= limit && elapsed < limit + .seconds(3),
+                      "mongo: a read timeout closes the connection without a retry (\(elapsed))")
+            }
+            return
+        }
+        if mode == "secondary" || mode == "mapped" {
+            for _ in 0..<2 { check(try read(client) == key, "mongo: read through a mapped port") }
+        }
+        let inc = BSONDocument([("$inc", .document(BSONDocument([("n", .int32(1))])))])
+        var failure: String?
+        do { _ = try client.update(db: db, coll: "probe", filter: key, update: .document(inc), multi: false, upsert: false) }
+        catch { failure = error.localizedDescription }
+        let elapsed = ContinuousClock.now - start
+        let result = try read(verifier)
+        guard let result else { throw DBError("Missing probe document") }
+        let n = result["n"]?.intValue ?? 0
+        switch mode {
+        case "lostReply", "partial":
+            check(failure?.contains(L("MongoDB may have applied the write. Check the data before trying again.")) == true
+                  && !client.isConnected, "mongo: a missing write reply reports an uncertain outcome (\(failure ?? "no error"))")
+            check(n == (mode == "lostReply" ? 1 : 0), "mongo: independent primary check after \(mode), n=\(n)")
+            check(try read(client) == result, "mongo: reconnecting does not repeat the write")
+        case "secondary":
+            check(failure == L("MongoDB has no reachable primary. The write was not sent. Check the addresses in the connection string.")
+                  && n == 0 && elapsed < .seconds(3),
+                  "mongo: secondary reads and a refused write finish promptly (\(elapsed))")
+        case "mapped":
+            check(failure == nil && n == 1 && elapsed < .seconds(3),
+                  "mongo: writes reach the mapped primary in the seed list (\(elapsed))")
+        default: throw DBError("Unknown fault mode")
+        }
     }
 
     private static func sqlite(_ root: URL, _ check: (Bool, String) -> Void) throws {

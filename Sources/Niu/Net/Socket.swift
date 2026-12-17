@@ -466,7 +466,7 @@ private final class Wire: @unchecked Sendable {
     func take(from c: NWConnection?, until deadline: Date) throws -> [UInt8] {
         cond.lock()
         while inbox.isEmpty {
-            if let f = failure { cond.unlock(); throw DBError(f.readMessage) }
+            if let f = failure { cond.unlock(); throw DBError(f.readMessage, connectionLost: true) }
             if let c, !receiving, mode == .direct || mode == .kept {
                 receiving = true
                 cond.unlock()
@@ -526,7 +526,7 @@ private final class Wire: @unchecked Sendable {
 
     private func issue() throws -> Int {
         try locked {
-            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
             issued += 1
             return issued
         }
@@ -537,7 +537,7 @@ private final class Wire: @unchecked Sendable {
             while done < ticket && failure == nil {
                 if !cond.wait(until: deadline) && done < ticket { throw DBError("Connection lost while sending (timed out)") }
             }
-            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
         }
     }
 }

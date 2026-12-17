@@ -170,9 +170,11 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     let defaultDatabase: String
     /// The SSH tunnel's SOCKS port (`ssh -D`): every server is reached through it, by name, from the SSH server.
     let proxyPort: Int?
+    private let readTimeout: TimeInterval
     private var socket: Socket?
     private var requestId: Int32 = 0
     private var onSecondary = false
+    private var retryPrimaryAfter = ContinuousClock.now
     /// Keep the last authenticated membership across socket failures, even with just one seed.
     private var replica: (name: String, hosts: [String])?
     private(set) var hello = BSONDocument()
@@ -193,9 +195,10 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     /// sent. Set and read on the session queue only.
     var refusesWrites = false
 
-    init(config: ConnectionConfig, proxyPort: Int? = nil) {
+    init(config: ConnectionConfig, proxyPort: Int? = nil, readTimeout: TimeInterval = 300) {
         self.config = config
         self.proxyPort = proxyPort
+        self.readTimeout = readTimeout
         let uri = config.opt("mongo.uri")
         if !uri.isEmpty, let u = try? MongoURI.parse(uri), let db = u.database, !db.isEmpty {
             defaultDatabase = db
@@ -318,6 +321,8 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     func connect() throws {
         close()
         var p = try Self.plan(config)
+        let seeds = p.hosts
+        let previousPrimary = replica != nil && !onSecondary ? hello["me"]?.stringValue ?? lastTarget : nil
         if let replica, !p.direct, !p.loadBalanced, p.replicaSet == nil || p.replicaSet == replica.name {
             p.replicaSet = replica.name
             var seen = Set(p.hosts.map { "\($0.host):\($0.port)" })
@@ -339,12 +344,13 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
                 if !p.direct, !p.loadBalanced, let name = hello["setName"]?.stringValue {
                     var memberPlan = p
                     memberPlan.replicaSet = name
-                    try followPrimary(memberPlan)
+                    try followPrimary(memberPlan, seeds: seeds, previousPrimary: previousPrimary)
                 }
                 onSecondary = !p.loadBalanced && !Self.writable(hello) && hello["msg"] != .string("isdbgrid")
                 try authenticate(p)
                 if !p.direct, !p.loadBalanced { rememberMembers() }
-                socket?.setReadTimeout(300)
+                if onSecondary { retryPrimaryAfter = .now + .seconds(5) }
+                socket?.setReadTimeout(readTimeout)
                 return
             } catch {
                 lastError = error
@@ -365,25 +371,40 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     /// Poll the member that answered during an election. Keep it for secondary reads if the
     /// primary remains unavailable. Every new socket still goes through open (SSH, TLS, set name).
-    private func followPrimary(_ p: Plan) throws {
+    private func followPrimary(_ p: Plan, seeds: [(host: String, port: Int)], previousPrimary: String?) throws {
         let deadline = ContinuousClock.now + .seconds(12)
         var tried = Set<String>()
+        var advertised: String?
         while !Self.writable(hello) {
-            if let primary = hello["primary"]?.stringValue, primary != connectedTo,
-               tried.insert(primary).inserted, let (host, port) = Self.hostPort(primary) {
+            let primary = hello["primary"]?.stringValue
+            // A seed tried during the election may have become the new primary.
+            if primary != advertised {
+                tried.removeAll()
+                advertised = primary
+            }
+            // Docker and tunnels can expose a member under a different address. Try the
+            // configured routes too, keeping the working secondary until a primary answers.
+            var targets = seeds
+            if let address = primary.flatMap(Self.hostPort) { targets.insert(address, at: 0) }
+            for (host, port) in targets {
+                let address = "\(host):\(port)"
+                guard address != connectedTo, tried.insert(address).inserted else { continue }
                 let saved = socket, savedHello = hello, savedTarget = connectedTo
                 socket = nil
-                do {
-                    try open(host, port, p)
-                    if Self.writable(hello) { return }
-                } catch {
-                    close()
-                    socket = saved
-                    hello = savedHello
-                    connectedTo = savedTarget
+                if (try? open(host, port, p)) != nil, Self.writable(hello) {
+                    saved?.close()
+                    return
                 }
+                close()
+                socket = saved
+                hello = savedHello
+                connectedTo = savedTarget
+                lastTarget = savedTarget
             }
-            guard replica != nil, ContinuousClock.now < deadline else { return }
+            // A stable but unreachable advertised address isn't an election. Only wait if
+            // we lost a primary and the member still reports the old one or none at all.
+            guard let previousPrimary, primary == nil || primary == previousPrimary,
+                  ContinuousClock.now < deadline else { return }
             Thread.sleep(forTimeInterval: 0.25)
             hello = try currentRole()
         }
@@ -598,7 +619,10 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     // MARK: wire protocol
 
-    private func send(_ doc: BSONDocument) throws -> BSONDocument {
+    private enum FailurePolicy { case report, retryRead, warnWrite }
+    private struct ReselectForRead: Error {}
+
+    private func send(_ doc: BSONDocument, policy: FailurePolicy) throws -> BSONDocument {
         guard let s = socket else { throw DBError("Not connected") }
         requestId &+= 1
         let body = doc.encode()
@@ -610,6 +634,11 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         w.u32le(0)    // flags
         w.u8(0)       // body section
         w.append(body)
+        guard s.canSend else {
+            close()
+            if policy == .retryRead { throw ReselectForRead() }
+            throw DBError(L("The connection was lost before the command was sent."))
+        }
         do {
             try s.write(w.bytes)
             while true {
@@ -624,7 +653,13 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
                 return try parseReply(op: op, payload)
             }
         } catch {
+            // Use the cause reported by I/O. A peer can disconnect just after the deadline.
             close()
+            if policy == .retryRead, (error as? DBError)?.connectionLost == true { throw ReselectForRead() }
+            if policy == .warnWrite {
+                throw DBError(L("MongoDB may have applied the write. Check the data before trying again.")
+                              + " " + error.localizedDescription)
+            }
             throw error
         }
     }
@@ -657,12 +692,16 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return b
     }
 
-    private func runRaw(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false) throws -> BSONDocument {
+    private func runRaw(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false,
+                        policy: FailurePolicy = .report) throws -> BSONDocument {
         var c = cmd
         c["$db"] = .string(db)
-        let reply = try send(c)
+        let reply = try send(c, policy: policy)
         // A step-down can leave TCP open. Even a partially successful batch can report it.
-        if Self.lostPrimary(reply) { close() }
+        if Self.lostPrimary(reply) {
+            close()
+            if policy == .retryRead && reply["ok"]?.intValue != 1 { throw ReselectForRead() }
+        }
         try Self.check(reply, allowWriteErrors: allowWriteErrors)
         return reply
     }
@@ -722,14 +761,20 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         guard let replica else { return }
         socket?.setReadTimeout(10)
         let role = try? currentRole()
-        socket?.setReadTimeout(300)
+        socket?.setReadTimeout(readTimeout)
+        // Keep serving reads on a known secondary. Recheck a failed route on the next
+        // write after a short cooldown, or immediately if the advertised primary changes.
+        let sameSecondary = onSecondary && role?["secondary"] == .bool(true) && role?["primary"] == hello["primary"]
         if let role, role["setName"] == .string(replica.name),
-           Self.writable(role) || (forRead && role["secondary"] == .bool(true) && role["primary"] == nil) {
+           Self.writable(role) || (sameSecondary && (forRead || .now < retryPrimaryAfter)) {
             onSecondary = !Self.writable(role)
             hello = role
             rememberMembers()
         } else {
             try connect()
+        }
+        if !forRead && onSecondary {
+            throw DBError(L("MongoDB has no reachable primary. The write was not sent. Check the addresses in the connection string."))
         }
     }
 
@@ -746,22 +791,22 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return try tap.record(Self.logText(cmd), database: db, summary: Self.summary) {
             if socket == nil { try connect() }
             let canRetry = replica != nil && Self.retryableRead(cmd)
-            let needsPrimary = !ReadOnlyRun.mongoCommands.contains(name) || (name == "aggregate" && !canRetry)
-            if replica != nil, cmd["autocommit"] == nil, needsPrimary || (onSecondary && canRetry) {
+            let writes = !ReadOnlyRun.mongoCommands.contains(name) || (name == "aggregate" && Self.pipelineWrites(cmd))
+            if replica != nil, cmd["autocommit"] == nil, writes || (onSecondary && canRetry) {
                 try checkPrimary(forRead: canRetry)
             }
-            func execute() throws -> BSONDocument {
+            func execute(_ policy: FailurePolicy) throws -> BSONDocument {
                 var c = cmd
                 if onSecondary && c["$readPreference"] == nil {
                     c["$readPreference"] = .document(BSONDocument([("mode", .string("primaryPreferred"))]))
                 }
-                return try runRaw(c, db: db, allowWriteErrors: allowWriteErrors)
+                return try runRaw(c, db: db, allowWriteErrors: allowWriteErrors, policy: policy)
             }
-            do { return try execute() }
-            catch {
-                guard canRetry, socket == nil else { throw error }
+            if writes { return try execute(.warnWrite) }
+            do { return try execute(canRetry ? .retryRead : .report) }
+            catch is ReselectForRead {
                 try connect()
-                return try execute()
+                return try execute(.report)
             }
         }
     }
