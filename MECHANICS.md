@@ -119,7 +119,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 - One main window: the sidebar on the left, the selected connection's tabs on the right. No window per connection.
 - Sidebar toggle: the system's own (SwiftUI's split view puts it in the title bar, a 36 pt glass circle after the
-  traffic lights or at the sidebar's right edge). It and Show or Hide Sidebar (⌃⌘S, View menu) both set the split
+  traffic lights or at the sidebar's right edge). With Glass panels on it is the app's own in the same two places
+  (`SidebarToggleItem`), a bare glyph without the circle: the system's place cannot be set, and its circle came out
+  2 pt from the edge of the sidebar's panel. It and Show or Hide Sidebar (⌃⌘S, View menu) both set the split
   view's column visibility, so the menu works whatever has the focus. With the sidebar hidden the tab strip (and the
   vertical tabs' header) starts 142 pt from the window's left edge, past the traffic lights and the toggle.
 - Double-click on the top band (`TitleBarDoubleClick`, TitleBarDoubleClick.swift): the window draws no title bar of
@@ -406,7 +408,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   down) and Return work while the list has the focus (each row carries a small AppKit anchor view, and on a key press the rows are put in order by
   where those anchors are in the window then, so the arrows follow what is on screen: scrolling, closed sections, the
   search, a connection moving to or from Connected).
-- Sidebar: a search field, the "Connections" header with the count and a + menu (New Connection…, Open File…,
+- Sidebar: a search field (the app's own, `SidebarSearchField`: the system's sat 3 pt from the edge of the floating
+  panel, its focus ring over the edge, with a placeholder that could not be read on it in dark mode; Esc or × clears
+  it), the "Connections" header with the count and a + menu (New Connection…, Open File…,
   Import…), the connections in sections, and at the bottom the database and schema of the selected connection.
 - The header's filter button (beside +, `ConnectionFilterMenu`): a menu with the order (Sort by: Tag, the default;
   Group; Last connection; `sidebarConnectionSort` in the settings), the kinds to list (Type: one tick per kind some

@@ -485,7 +485,7 @@ struct ConnectionRow: View {
             Text(verbatim: config.name.isEmpty ? config.kind.title : config.name).lineLimit(1).truncationMode(.tail)
                 .fontWeight(current ? .semibold : nil)
             if current {
-                Image(systemName: "smallcircle.filled.circle.fill").font(.system(size: 9)).foregroundStyle(Color.paletteTint)
+                Image(systemName: "smallcircle.filled.circle.fill").font(.system(size: 9)).foregroundStyle(Color(nsColor: Palette.sidebarGlyph))
                     .accessibilityHidden(true)
             }
             if let group {
@@ -1192,11 +1192,49 @@ private struct ConnectionFilterMenu: View {
             Button("Show All") { main.connectionFilter = ConnectionFilter() }.disabled(filter.isEmpty)
         } label: {
             Image(systemName: filter.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                .foregroundStyle(filter.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.paletteTint))
+                .foregroundStyle(filter.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: Palette.sidebarGlyph)))
         }
         .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize()
         .iconControl(L("Filter and sort connections"), help: filter.isEmpty ? L("Filter by type or group, and choose the order")
                                                                               : L("Filtered: some connections are hidden"))
+    }
+}
+
+/// The sidebar's search. The app's own field, not `.searchable`: the system's has a fixed place, 3 pt from the edge of
+/// the floating panel (its focus ring ran over the edge), and on the panel its placeholder was grey on the same grey.
+private struct SidebarSearchField: View {
+    @Environment(MainModel.self) var main
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var main = main
+        let prompt = Color(nsColor: Palette.searchPrompt)
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(prompt).accessibilityHidden(true)
+            TextField("", text: $main.search)
+                .textFieldStyle(.plain).focused($focused).foregroundStyle(Color.paletteText)
+                // Not the field's own prompt: it ignores any colour given to it.
+                .background(alignment: .leading) {
+                    if main.search.isEmpty {
+                        Text("Search connections and tables").foregroundStyle(prompt).lineLimit(1).accessibilityHidden(true)
+                    }
+                }
+                .onExitCommand { main.search = "" }
+                .accessibilityLabel(Text("Search connections and tables"))
+            if !main.search.isEmpty {
+                Button { main.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(prompt) }
+                    .buttonStyle(.borderless).iconControl(L("Clear the search"))
+            }
+        }
+        .padding(.horizontal, 9).frame(height: 28)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+        .overlay {
+            // The focus ring inside the field, clear of the panel's edge.
+            Capsule().strokeBorder(focused ? Color(nsColor: .keyboardFocusIndicatorColor) : Color.primary.opacity(0.12),
+                                   lineWidth: focused ? 2 : 0.5)
+        }
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
     }
 }
 
@@ -1208,6 +1246,7 @@ private struct SidebarHeader: View {
     var body: some View {
         let _ = MainStallWatch.count("sidebar: header body")
         VStack(spacing: 0) {
+        SidebarSearchField().padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 2)
         if searching, let id = main.selectedConnection, let c = main.config(id) {
             // The search's scope, under the search field: the connection on screen (named) or every connection.
             Picker(selection: Binding(get: { main.searchScope }, set: { main.searchScope = $0 })) {
@@ -1244,6 +1283,7 @@ private struct SidebarHeader: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         }
+        .tint(Color(nsColor: Palette.sidebarGlyph))
     }
 }
 
@@ -1316,6 +1356,7 @@ private struct SidebarFooter: View {
         // list scrolled to its end moves.
         .frame(minHeight: Self.contentHeight)
         .foregroundStyle(.secondary)
+        .tint(Color(nsColor: Palette.sidebarGlyph))
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
 }

@@ -25,22 +25,26 @@ struct SidebarSurface: ViewModifier {
             .scrollContentBackground(floating || translucent ? .hidden : .automatic)
             .padding([.horizontal, .bottom], floating ? Self.inset : 0)
             .background {
-                if floating {
-                    ZStack {
-                        Self.gap
-                        Group {
-                            if translucent {
-                                BehindWindowMaterial(radius: Self.radius)
-                            } else {
-                                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+                // No clicks: it lies in front of the title bar's marker (`TitleBarArea`) and would take its double-click.
+                Group {
+                    if floating {
+                        ZStack {
+                            Self.gap
+                            Group {
+                                if translucent {
+                                    BehindWindowMaterial(radius: Self.radius)
+                                } else {
+                                    Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+                                }
                             }
+                            .padding(Self.inset)
                         }
-                        .padding(Self.inset)
+                        .ignoresSafeArea()
+                    } else if translucent {
+                        BehindWindowMaterial(radius: 0).ignoresSafeArea()
                     }
-                    .ignoresSafeArea()
-                } else if translucent {
-                    BehindWindowMaterial(radius: 0).ignoresSafeArea()
                 }
+                .allowsHitTesting(false)
             }
             .overlay {
                 if floating {
@@ -116,6 +120,25 @@ private struct SidebarDividerCover: View {
     }
 }
 
+/// The sidebar toggle with Glass panels on, instead of the system's: a bare glyph, as the sidebar's other icons. The
+/// system's is a 36 pt glass circle whose place cannot be set, and it came out 2 pt from the panel's edge at the top
+/// and at the right, a ring against the frame (and the same inside the tab strip's panel with the sidebar hidden).
+private struct SidebarToggleItem: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    let main: MainModel
+    var body: some ToolbarContent {
+        ToolbarItem(placement: placement) {
+            Button { main.columnVisibility = main.columnVisibility == .detailOnly ? .all : .detailOnly } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .iconControl(L("Show or Hide Sidebar"), help: L("Show or Hide Sidebar") + " (⌃⌘S)")
+            // In the sidebar, as far from the panel's right edge as from its top (12 pt).
+            .padding(.trailing, main.columnVisibility == .detailOnly ? 0 : 4)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
 /// The one window: connections in the sidebar, the connection on screen (its tabs) in the content area.
 struct MainView: View {
     @Environment(MainModel.self) var main
@@ -142,6 +165,15 @@ struct MainView: View {
                 .buttonStyle(SecondaryButtonStyle())
                 // The column's part of the title bar (beside the traffic lights and the sidebar toggle) is top band.
                 .background { TitleBarArea(titleBarOnly: true).ignoresSafeArea() }
+                .toolbar(removing: store.settings.liquidGlass ? .sidebarToggle : nil)
+                .toolbar {
+                    if store.settings.liquidGlass && main.columnVisibility != .detailOnly {
+                        // At the column's right edge. Without the spacer the column also opened only as wide as
+                        // the window buttons and this item (138 pt), under its own minimum.
+                        ToolbarSpacer(.flexible)
+                        SidebarToggleItem(placement: .automatic, main: main)
+                    }
+                }
                 .navigationSplitViewColumnWidth(min: 230, ideal: 280, max: 440)
         } detail: {
             detail(inset: detailInset)
@@ -158,8 +190,12 @@ struct MainView: View {
                     return x < 200 ? max(0, MainView.hiddenSidebarClearance - x) : 0
                 } action: { detailInset = $0 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { sidebarEdge.x = $0 }
+                .toolbar {
+                    if store.settings.liquidGlass && main.columnVisibility == .detailOnly {
+                        SidebarToggleItem(placement: .navigation, main: main)
+                    }
+                }
         }
-        .searchable(text: $bound.search, placement: .sidebar, prompt: Text("Search connections and tables"))
         .navigationTitle(windowTitle)
         .toolbar(removing: .title)
         .toolbar(removing: .sidebarToggle)

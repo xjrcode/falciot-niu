@@ -46,8 +46,11 @@ extension ScreenshotRunner {
             }
             let f = toggle.convert(toggle.bounds, to: nil)
             let bar = titlebarHeight(w)
-            check(f.width <= f.height + 1 && f.minY >= w.contentLayoutRect.maxY - 1 && f.maxY <= w.frame.height + 0.5 && f.height <= bar + 0.5,
+            // With Glass panels on it is a bare glyph in a 39 × 36 pt item (43 in the sidebar): no circle to come out wider than tall.
+            let wider: CGFloat = app.store.settings.liquidGlass ? 8 : 1
+            check(f.width <= f.height + wider && f.minY >= w.contentLayoutRect.maxY - 1 && f.maxY <= w.frame.height + 0.5 && f.height <= bar + 0.5,
                   "the sidebar toggle fits in the title bar, no wider than tall (\(f.integral), title bar \(Int(bar)) pt)")
+            check(f.maxX >= 230 && f.maxX <= 440, "the toggle is at the right edge of a sidebar of its standard width (ends at \(Int(f.maxX)) pt)")
             let shownBefore = !sidebarCollapsed(w)
             guard view.hasSuffix("hidden") || view == "corner" else { print("chrome: done, \(fails) failure(s)"); return }
             click(toggle, in: w)
@@ -57,7 +60,7 @@ extension ScreenshotRunner {
                     // The toggle with the sidebar hidden: still in the title bar, still fitting.
                     if let t = sidebarToggle(in: w) {
                         let g = t.convert(t.bounds, to: nil)
-                        check(g.width <= g.height + 1 && g.height <= titlebarHeight(w) + 0.5, "hidden sidebar: the toggle still fits (\(g.integral))")
+                        check(g.width <= g.height + wider && g.height <= titlebarHeight(w) + 0.5, "hidden sidebar: the toggle still fits (\(g.integral))")
                         // The content starts past it: the tab strip (or the vertical tabs' header) is not under it.
                         check(g.maxX + 4 <= MainView.hiddenSidebarClearance, "hidden sidebar: the content starts past the toggle (toggle ends at \(Int(g.maxX)) pt, content at \(Int(MainView.hiddenSidebarClearance)) pt)")
                     } else { check(false, "hidden sidebar: the toggle is still there") }
@@ -116,6 +119,9 @@ extension ScreenshotRunner {
     @MainActor static func sidebarToggle(in w: NSWindow) -> NSView? {
         // SwiftUI's split view puts it in the window's toolbar as an item named "…toggleSidebar" with a hosted view.
         if let v = w.toolbar?.items.first(where: { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") })?.view, !v.isHiddenOrHasHiddenAncestor { return v }
+        // With Glass panels on it is the app's own item (`SidebarToggleItem`), the only one with a hosted view.
+        if AppDelegate.shared?.store.settings.liquidGlass == true,
+           let v = w.toolbar?.items.compactMap(\.view).first(where: { !$0.isHiddenOrHasHiddenAncestor }) { return v }
         let sel = #selector(NSSplitViewController.toggleSidebar(_:))
         let standard = w.standardWindowButton(.zoomButton)
         return titlebarControls(w).first { v in

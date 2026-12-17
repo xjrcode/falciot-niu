@@ -6,6 +6,7 @@ What changed in each version of Niu. The section of the version being built is p
 
 - **Translucent sidebar.** Settings › Appearance › Sidebar › Translucent sidebar lets the desktop show, blurred, behind the sidebar. Off by default.
 - Liquid Glass: with Glass panels on, the sidebar is a floating panel too, with rounded corners and no line between it and the content.
+- Sidebar: the search field's text and the filter and + buttons are easier to read in dark mode.
 
 ## 0.3.7
 
