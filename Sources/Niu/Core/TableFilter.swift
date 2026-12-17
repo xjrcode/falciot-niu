@@ -501,6 +501,13 @@ struct TableSettings: Codable, Equatable, Sendable {
     /// The grid's column order for a table that has none of its own (`GridColumnChoice.order` nil).
     var gridColumnOrder = ColumnOrder.table
     var defaultSort = DefaultSort.keyAscending
+    /// MongoDB JSON view: a string's line breaks are shown as lines (false: as JSON writes them, `\n`). Also the
+    /// view's own button.
+    var mongoJSONLineBreaks = false
+    /// MongoDB tree: smaller text and tighter rows. Also the view's own button.
+    var mongoTreeCompact = false
+    /// MongoDB cards: values as the shell writes them (false: written for reading). Also the view's own button.
+    var mongoCardsRaw = false
 
     init() {}
 
@@ -515,6 +522,9 @@ struct TableSettings: Codable, Equatable, Sendable {
         rowPanelColumnOrder = v(.rowPanelColumnOrder, .table)
         gridColumnOrder = v(.gridColumnOrder, .table)
         defaultSort = v(.defaultSort, .keyAscending)
+        mongoJSONLineBreaks = v(.mongoJSONLineBreaks, false)
+        mongoTreeCompact = v(.mongoTreeCompact, false)
+        mongoCardsRaw = v(.mongoCardsRaw, false)
     }
 }
 

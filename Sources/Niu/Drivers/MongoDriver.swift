@@ -170,9 +170,15 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     let defaultDatabase: String
     /// The SSH tunnel's SOCKS port (`ssh -D`): every server is reached through it, by name, from the SSH server.
     let proxyPort: Int?
+    private let readTimeout: TimeInterval
     private var socket: Socket?
+    /// What every socket of this driver has read: the size shown while a find's answer arrives (`RunningOverlay`).
+    let received = ByteCounter()
     private var requestId: Int32 = 0
     private var onSecondary = false
+    private var retryPrimaryAfter = ContinuousClock.now
+    /// Keep the last authenticated membership across socket failures, even with just one seed.
+    private var replica: (name: String, hosts: [String])?
     private(set) var hello = BSONDocument()
     /// `host:port` of the server the last connection attempt opened (for "Through SSH, … couldn't reach …").
     private(set) var lastTarget: String?
@@ -191,9 +197,10 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     /// sent. Set and read on the session queue only.
     var refusesWrites = false
 
-    init(config: ConnectionConfig, proxyPort: Int? = nil) {
+    init(config: ConnectionConfig, proxyPort: Int? = nil, readTimeout: TimeInterval = 300) {
         self.config = config
         self.proxyPort = proxyPort
+        self.readTimeout = readTimeout
         let uri = config.opt("mongo.uri")
         if !uri.isEmpty, let u = try? MongoURI.parse(uri), let db = u.database, !db.isEmpty {
             defaultDatabase = db
@@ -217,6 +224,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         /// How the certificate is checked; nil: not at all (`tlsInsecure`, "Don't check the certificate").
         var trust: TLSTrust?
         var direct: Bool
+        var loadBalanced = false
         var replicaSet: String?
         /// The `mongodb+srv://` name the hosts were looked up for.
         var srvName: String?
@@ -288,11 +296,16 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         let caFile = uri.options["tlscafile"].flatMap { $0.isEmpty ? nil : $0 } ?? config.opt("mongo.tlsCAFile")
         let source = uri.options["authsource"] ?? (uri.database?.isEmpty == false && user != nil ? uri.database! : config.opt("mongo.authSource", "admin"))
         let replicaSet = uri.options["replicaset"].flatMap { $0.isEmpty ? nil : $0 }
+        let balanced = uri.flag("loadBalanced") == true
+        if balanced && (uri.hosts.count != 1 || uri.options["replicaset"] != nil || uri.flag("directConnection") == true
+                        || (Int(uri.options["srvmaxhosts"] ?? "") ?? 0) > 0) {
+            throw DBError(L("loadBalanced=true requires one host and cannot be combined with replicaSet, directConnection=true or a positive srvMaxHosts."))
+        }
         return Plan(hosts: uri.hosts, user: user, password: password, authSource: source,
                     mechanism: uri.options["authmechanism"], tls: tls,
                     trust: tls ? try trust(caFile: caFile, insecure: insecure, checkName: !(uri.flag("tlsAllowInvalidHostnames") ?? false)) : nil,
-                    direct: uri.flag("directConnection") ?? (!uri.isSRV && uri.hosts.count == 1 && replicaSet == nil),
-                    replicaSet: replicaSet, srvName: srvName)
+                    direct: uri.flag("directConnection") ?? (!balanced && !uri.isSRV && uri.hosts.count == 1 && replicaSet == nil),
+                    loadBalanced: balanced, replicaSet: replicaSet, srvName: srvName)
     }
 
     private static func trust(caFile: String, insecure: Bool, checkName: Bool) throws -> TLSTrust? {
@@ -309,26 +322,37 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     func connect() throws {
         close()
-        let p = try Self.plan(config)
+        var p = try Self.plan(config)
+        let seeds = p.hosts
+        let previousPrimary = replica != nil && !onSecondary ? hello["me"]?.stringValue ?? lastTarget : nil
+        if let replica, !p.direct, !p.loadBalanced, p.replicaSet == nil || p.replicaSet == replica.name {
+            p.replicaSet = replica.name
+            var seen = Set(p.hosts.map { "\($0.host):\($0.port)" })
+            for address in replica.hosts where seen.insert(address).inserted {
+                if let host = Self.hostPort(address) { p.hosts.append(host) }
+            }
+            // Give the other members a chance before waiting on a failed primary.
+            if let i = p.hosts.firstIndex(where: { "\($0.host):\($0.port)" == lastTarget }) {
+                let last = p.hosts.remove(at: i)
+                p.hosts.append(last)
+            }
+        } else {
+            replica = nil
+        }
         var lastError: Error = DBError("No host to connect to")
         for h in p.hosts {
             do {
                 try open(h.host, h.port, p)
-                if let rs = p.replicaSet, case .string(let set)? = hello["setName"], set != rs {
-                    throw DBError(String(format: L("%@ belongs to the replica set %@, not to %@ (replicaSet)."), "\(h.host):\(h.port)", set, rs))
+                if !p.direct, !p.loadBalanced, let name = hello["setName"]?.stringValue {
+                    var memberPlan = p
+                    memberPlan.replicaSet = name
+                    try followPrimary(memberPlan, seeds: seeds, previousPrimary: previousPrimary)
                 }
-                // Follow a replica set to its primary so writes work. Through SSH the primary is reached through the
-                // tunnel too, by the name the set gives it, which the SSH server resolves.
-                let writable = hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true)
-                if !writable, !p.direct, case .string(let primary)? = hello["primary"], let (ph, pp) = Self.hostPort(primary) {
-                    let saved = socket, savedHello = hello, savedTarget = connectedTo
-                    socket = nil
-                    do { try open(ph, pp, p) } catch { socket = saved; hello = savedHello; connectedTo = savedTarget }
-                }
-                onSecondary = !(hello["isWritablePrimary"] == .bool(true) || hello["ismaster"] == .bool(true))
-                    && hello["msg"] != .string("isdbgrid")
+                onSecondary = !p.loadBalanced && !Self.writable(hello) && hello["msg"] != .string("isdbgrid")
                 try authenticate(p)
-                socket?.setReadTimeout(300)
+                if !p.direct, !p.loadBalanced { rememberMembers() }
+                if onSecondary { retryPrimaryAfter = .now + .seconds(5) }
+                socket?.setReadTimeout(readTimeout)
                 return
             } catch {
                 lastError = error
@@ -336,6 +360,61 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             }
         }
         throw lastError
+    }
+
+    private static func writable(_ role: BSONDocument) -> Bool {
+        role["isWritablePrimary"] == .bool(true) || role["ismaster"] == .bool(true)
+    }
+
+    private func rememberMembers() {
+        guard let name = hello["setName"]?.stringValue else { return }
+        replica = (name, hello["hosts"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+    }
+
+    /// Poll the member that answered during an election. Keep it for secondary reads if the
+    /// primary remains unavailable. Every new socket still goes through open (SSH, TLS, set name).
+    private func followPrimary(_ p: Plan, seeds: [(host: String, port: Int)], previousPrimary: String?) throws {
+        let deadline = ContinuousClock.now + .seconds(12)
+        var tried = Set<String>()
+        var advertised: String?
+        while !Self.writable(hello) {
+            let primary = hello["primary"]?.stringValue
+            // A seed tried during the election may have become the new primary.
+            if primary != advertised {
+                tried.removeAll()
+                advertised = primary
+            }
+            // Docker and tunnels can expose a member under a different address. Try the
+            // configured routes too, keeping the working secondary until a primary answers.
+            var targets = seeds
+            if let address = primary.flatMap(Self.hostPort) { targets.insert(address, at: 0) }
+            for (host, port) in targets {
+                let address = "\(host):\(port)"
+                guard address != connectedTo, tried.insert(address).inserted else { continue }
+                let saved = socket, savedHello = hello, savedTarget = connectedTo
+                socket = nil
+                if (try? open(host, port, p)) != nil, Self.writable(hello) {
+                    saved?.close()
+                    return
+                }
+                close()
+                socket = saved
+                hello = savedHello
+                connectedTo = savedTarget
+                lastTarget = savedTarget
+            }
+            // A stable but unreachable advertised address isn't an election. Only wait if
+            // we lost a primary and the member still reports the old one or none at all.
+            guard let previousPrimary, primary == nil || primary == previousPrimary,
+                  ContinuousClock.now < deadline else { return }
+            Thread.sleep(forTimeInterval: 0.25)
+            hello = try currentRole()
+        }
+    }
+
+    private func currentRole() throws -> BSONDocument {
+        let command = hello["isWritablePrimary"] == nil ? "isMaster" : "hello"
+        return try runRaw(BSONDocument([(command, .int32(1))]), db: "admin")
     }
 
     /// "host:port" or "[v6]:port" as a replica set names its members.
@@ -353,6 +432,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     private func open(_ host: String, _ port: Int, _ p: Plan) throws {
         lastTarget = "\(host):\(port)"
         let s = Socket(host: host, port: port, timeout: 15, proxyPort: proxyPort)
+        s.counter = received
         // Each server's own forwarding error: one left by a server tried before must not stop this one.
         forwardErrors?.clear()
         s.proxyFailure = forwardErrors?.last
@@ -366,6 +446,15 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         socket = s
         connectedTo = "\(host):\(port)"
         do { try handshake(p) } catch { throw Self.helloFailed(error, host: "\(host):\(port)", tls: p.tls) }
+        // Check every connection, including a primary reached by following a member's hello.
+        if let expected = p.replicaSet {
+            guard let actual = hello["setName"]?.stringValue else {
+                throw DBError(String(format: L("%@ did not report the requested replica set %@ (replicaSet)."), "\(host):\(port)", expected))
+            }
+            if actual != expected {
+                throw DBError(String(format: L("%@ belongs to the replica set %@, not to %@ (replicaSet)."), "\(host):\(port)", actual, expected))
+            }
+        }
     }
 
     /// A TLS failure with what to try for it.
@@ -409,6 +498,14 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             ]))),
         ])
         if let u = p.user { cmd["saslSupportedMechs"] = .string("\(p.authSource).\(u)") }
+        if p.loadBalanced {
+            cmd["loadBalanced"] = .bool(true)
+            hello = try runRaw(cmd, db: "admin")
+            guard case .objectId? = hello["serviceId"] else {
+                throw DBError(L("The server does not support loadBalanced=true."))
+            }
+            return
+        }
         do {
             hello = try runRaw(cmd, db: "admin")
         } catch {
@@ -423,6 +520,9 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
     private func authenticate(_ p: Plan) throws {
         guard let user = p.user, !user.isEmpty else { return }
         let password = p.password ?? ""
+        guard !user.utf8.contains(0), !password.utf8.contains(0) else {
+            throw DBError("The user and password cannot contain NUL characters")
+        }
         var mechs: [String] = []
         if let m = p.mechanism?.uppercased(), !m.isEmpty {
             guard m == "SCRAM-SHA-256" || m == "SCRAM-SHA-1" else { throw DBError("The \(m) sign-in method isn't supported (use SCRAM-SHA-256 or SCRAM-SHA-1)") }
@@ -435,10 +535,12 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         if mechs.isEmpty { mechs = ["SCRAM-SHA-256", "SCRAM-SHA-1"] }
         var lastError: Error = DBError("Authentication failed")
         for m in mechs {
-            do { try scram(m, user: user, password: password, db: p.authSource); return } catch { lastError = error }
+            do { try scram(m, user: user, password: password, db: p.authSource); return } catch {
+                if socket == nil { throw error }
+                lastError = error
+            }
         }
         // The server answered and refused: a sign-in failure, said as one. A dropped connection stays what it is.
-        guard socket != nil else { throw lastError }
         throw DBError(Self.authMessage(user: user, authSource: p.authSource, server: lastError.localizedDescription))
     }
 
@@ -447,9 +549,42 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             + L("Check the user and the password, and the auth database: a user created in admin needs admin (authSource=admin).")
     }
 
+    /// SCRAM-SHA-256 uses SASLprep for the password only. SHA-1 hashes the original bytes instead.
+    static func preparedPassword(_ password: String) throws -> String {
+        if password.utf8.allSatisfy({ (0x20...0x7e).contains($0) }) { return password }
+        var mapped = ""
+        for u in password.unicodeScalars {
+            switch u.value {
+            // RFC 3454 B.1 and C.1.2, followed by compatibility normalization (RFC 4013).
+            case 0xAD, 0x34F, 0x1806, 0x180B...0x180D, 0x200B...0x200D, 0x2060, 0xFE00...0xFE0F, 0xFEFF: continue
+            case 0xA0, 0x1680, 0x2000...0x200A, 0x202F, 0x205F, 0x3000: mapped.append(" ")
+            default: mapped.unicodeScalars.append(u)
+            }
+        }
+        let text = mapped.precomposedStringWithCompatibilityMapping
+        let invalid = DBError("The password contains characters not allowed by SCRAM-SHA-256")
+        for u in text.unicodeScalars {
+            if u.properties.isNoncharacterCodePoint || u.properties.generalCategory == .privateUse { throw invalid }
+            switch u.value {
+            case 0...0x1F, 0x7F...0x9F, 0x340, 0x341, 0x6DD, 0x70F, 0x180E, 0x200E...0x200F,
+                 0x2028...0x202E, 0x2061...0x2063, 0x206A...0x206F, 0x2FF0...0x2FFB, 0xFFF9...0xFFFD,
+                 0x1D173...0x1D17A, 0xE0001, 0xE0020...0xE007F: throw invalid
+            default: break
+            }
+        }
+        // A string with any RandALCat character must start and end with one and contain no LCat.
+        let rtl = #"[\p{bc=R}\p{bc=AL}]"#
+        if text.range(of: rtl, options: .regularExpression) != nil {
+            guard text.range(of: #"^\#(rtl)"#, options: .regularExpression) != nil,
+                  text.range(of: #"\#(rtl)$"#, options: .regularExpression) != nil,
+                  text.range(of: #"\p{bc=L}"#, options: .regularExpression) == nil else { throw invalid }
+        }
+        return text
+    }
+
     private func scram(_ mech: String, user: String, password: String, db: String) throws {
         let sha1 = mech == "SCRAM-SHA-1"
-        let secret = sha1 ? Hashes.md5Hex(Array("\(user):mongo:\(password)".utf8)) : password
+        let secret = sha1 ? Hashes.md5Hex(Array("\(user):mongo:\(password)".utf8)) : try Self.preparedPassword(password)
         let client = ScramClient(hash: sha1 ? .sha1 : .sha256, user: user, password: secret)
         var reply = try runRaw(BSONDocument([
             ("saslStart", .int32(1)), ("mechanism", .string(mech)),
@@ -474,6 +609,7 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
             ]), db: db)
             rounds += 1
         }
+        guard reply["done"] == .bool(true) else { throw DBError("The server did not finish signing in") }
     }
 
     func close() {
@@ -486,7 +622,10 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     // MARK: wire protocol
 
-    private func send(_ doc: BSONDocument) throws -> BSONDocument {
+    private enum FailurePolicy { case report, retryRead, warnWrite }
+    private struct ReselectForRead: Error {}
+
+    private func send(_ doc: BSONDocument, policy: FailurePolicy) throws -> BSONDocument {
         guard let s = socket else { throw DBError("Not connected") }
         requestId &+= 1
         let body = doc.encode()
@@ -498,6 +637,11 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         w.u32le(0)    // flags
         w.u8(0)       // body section
         w.append(body)
+        guard s.canSend else {
+            close()
+            if policy == .retryRead { throw ReselectForRead() }
+            throw DBError(L("The connection was lost before the command was sent."))
+        }
         do {
             try s.write(w.bytes)
             while true {
@@ -512,7 +656,13 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
                 return try parseReply(op: op, payload)
             }
         } catch {
+            // Use the cause reported by I/O. A peer can disconnect just after the deadline.
             close()
+            if policy == .retryRead, (error as? DBError)?.connectionLost == true { throw ReselectForRead() }
+            if policy == .warnWrite {
+                throw DBError(L("MongoDB may have applied the write. Check the data before trying again.")
+                              + " " + error.localizedDescription)
+            }
             throw error
         }
     }
@@ -545,12 +695,27 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return b
     }
 
-    private func runRaw(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false) throws -> BSONDocument {
+    private func runRaw(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false,
+                        policy: FailurePolicy = .report) throws -> BSONDocument {
         var c = cmd
         c["$db"] = .string(db)
-        let reply = try send(c)
+        let reply = try send(c, policy: policy)
+        // A step-down can leave TCP open. Even a partially successful batch can report it.
+        if Self.lostPrimary(reply) {
+            close()
+            if policy == .retryRead && reply["ok"]?.intValue != 1 { throw ReselectForRead() }
+        }
         try Self.check(reply, allowWriteErrors: allowWriteErrors)
         return reply
+    }
+
+    static func lostPrimary(_ reply: BSONDocument) -> Bool {
+        func changed(_ error: BSONDocument?) -> Bool {
+            guard let code = error?["code"]?.intValue else { return false }
+            return [10107, 11602, 13435, 13436, 189, 91, 11600].contains(code)
+        }
+        return (reply["ok"]?.intValue != 1 && changed(reply)) || changed(reply["writeConcernError"]?.documentValue)
+            || reply["writeErrors"]?.arrayValue?.contains(where: { changed($0.documentValue) }) == true
     }
 
     /// `allowWriteErrors`: per-document write errors are left in the reply for the caller (an unordered insert reports
@@ -572,12 +737,55 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     // MARK: commands
 
+    /// Inspect all stages, including those omitted from the query log.
+    private static func pipelineWrites(_ cmd: BSONDocument) -> Bool {
+        guard let pipeline = cmd["pipeline"]?.arrayValue else { return true }
+        return pipeline.contains { stage in
+            guard let d = stage.documentValue else { return true }
+            return d["$out"] != nil || d["$merge"] != nil
+        }
+    }
+
+    /// Only a new, independent read can move to another server after submission. A getMore
+    /// belongs to the original cursor, and an aggregate may itself be a write.
+    static func retryableRead(_ cmd: BSONDocument) -> Bool {
+        guard cmd["txnNumber"] == nil, cmd["autocommit"] == nil else { return false }
+        switch cmd.elements.first?.key {
+        case "find", "count", "distinct", "listCollections", "listIndexes", "listDatabases", "collStats", "dbStats":
+            return true
+        case "aggregate": return !pipelineWrites(cmd)
+        default: return false
+        }
+    }
+
+    /// An open TCP connection can still be on the former primary. Check before submitting
+    /// a write, since a lost reply would make it unsafe to send the same write again.
+    private func checkPrimary(forRead: Bool) throws {
+        guard let replica else { return }
+        socket?.setReadTimeout(10)
+        let role = try? currentRole()
+        socket?.setReadTimeout(readTimeout)
+        // Keep serving reads on a known secondary. Recheck a failed route on the next
+        // write after a short cooldown, or immediately if the advertised primary changes.
+        let sameSecondary = onSecondary && role?["secondary"] == .bool(true) && role?["primary"] == hello["primary"]
+        if let role, role["setName"] == .string(replica.name),
+           Self.writable(role) || (sameSecondary && (forRead || .now < retryPrimaryAfter)) {
+            onSecondary = !Self.writable(role)
+            hello = role
+            rememberMembers()
+        } else {
+            try connect()
+        }
+        if !forRead && onSecondary {
+            throw DBError(L("MongoDB has no reachable primary. The write was not sent. Check the addresses in the connection string."))
+        }
+    }
+
     /// Every command after the sign-in comes through here, and is logged (the handshake and the SCRAM exchange are not).
     func runCommand(_ cmd: BSONDocument, db: String, allowWriteErrors: Bool = false) throws -> BSONDocument {
+        let name = cmd.elements.first?.key ?? ""
         if ReadOnlyRun.active || refusesWrites {
-            let name = cmd.elements.first?.key ?? ""
-            let text = name == "aggregate" ? Self.logText(cmd) : ""
-            let writes = text.contains("$out") || text.contains("$merge")
+            let writes = name == "aggregate" && Self.pipelineWrites(cmd)
             try ReadOnlyRun.check(mongo: name, pipelineWrites: writes)
             if refusesWrites, let word = ReadOnlyRun.refusal(mongo: name, pipelineWrites: writes) {
                 throw DBError(String(format: L("Refused: %@ would write, and this connection is only read here."), word))
@@ -585,11 +793,24 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         }
         return try tap.record(Self.logText(cmd), database: db, summary: Self.summary) {
             if socket == nil { try connect() }
-            var c = cmd
-            if onSecondary && c["$readPreference"] == nil {
-                c["$readPreference"] = .document(BSONDocument([("mode", .string("primaryPreferred"))]))
+            let canRetry = replica != nil && Self.retryableRead(cmd)
+            let writes = !ReadOnlyRun.mongoCommands.contains(name) || (name == "aggregate" && Self.pipelineWrites(cmd))
+            if replica != nil, cmd["autocommit"] == nil, writes || (onSecondary && canRetry) {
+                try checkPrimary(forRead: canRetry)
             }
-            return try runRaw(c, db: db, allowWriteErrors: allowWriteErrors)
+            func execute(_ policy: FailurePolicy) throws -> BSONDocument {
+                var c = cmd
+                if onSecondary && c["$readPreference"] == nil {
+                    c["$readPreference"] = .document(BSONDocument([("mode", .string("primaryPreferred"))]))
+                }
+                return try runRaw(c, db: db, allowWriteErrors: allowWriteErrors, policy: policy)
+            }
+            if writes { return try execute(.warnWrite) }
+            do { return try execute(canRetry ? .retryRead : .report) }
+            catch is ReselectForRead {
+                try connect()
+                return try execute(.report)
+            }
         }
     }
 
@@ -723,12 +944,16 @@ final class MongoDriver: @unchecked Sendable {   // @unchecked: confined to its 
         return cmd
     }
 
-    func count(db: String, coll: String, filter: BSONDocument) throws -> Int {
+    /// `maxTimeMS`: the server gives up (an error) after that long; nil for no limit.
+    func count(db: String, coll: String, filter: BSONDocument, maxTimeMS: Int? = nil) throws -> Int {
         let pipeline: [BSON] = [
             .document(BSONDocument([("$match", .document(filter))])),
             .document(BSONDocument([("$group", .document(BSONDocument([("_id", .int32(1)), ("n", .document(BSONDocument([("$sum", .int32(1))])))])))])),
         ]
-        let docs = try aggregate(db: db, coll: coll, pipeline: pipeline, limit: 1)
+        var cmd = BSONDocument([("aggregate", .string(coll)), ("pipeline", .array(pipeline)),
+                                ("cursor", .document(BSONDocument([("batchSize", Self.batch(1))])))])
+        if let maxTimeMS { cmd.elements.append((key: "maxTimeMS", value: .int32(Int32(maxTimeMS)))) }
+        let docs = try drain(try runCommand(cmd, db: db), db: db, coll: coll, limit: 1)
         return docs.first?["n"]?.intValue ?? 0
     }
 

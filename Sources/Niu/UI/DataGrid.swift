@@ -813,6 +813,36 @@ struct DataGrid: NSViewRepresentable {
             return !(showRowNumbers && newColumnIndex == 0)
         }
 
+        private var dateIDsKey = ""
+        private var dateIDsFound: Set<String> = []
+        /// The table columns ("c<data column>") whose values are dates: the first value of the column that is not
+        /// empty, in its first rows, reads as one (`DateHint`). Their cells show the date's card. Looked at again when
+        /// the data changes.
+        var dateIDs: Set<String> {
+            let key = "\(data.version) \(data.rowSet) \(data.columns.count) \(data.rows.count)"
+            if key == dateIDsKey { return dateIDsFound }
+            dateIDsKey = key
+            var found = Set<String>()
+            if !data.metadata {
+                for ci in data.columns.indices where !data.boolColumns.contains(ci) {
+                    for row in data.rows.prefix(30) where ci < row.count {
+                        guard let v = row[ci], !v.isEmpty else { continue }
+                        if DateHint.parse(v) != nil { found.insert("c\(ci)") }
+                        break
+                    }
+                }
+            }
+            dateIDsFound = found
+            return found
+        }
+
+        /// The date the cell of `row` in the table column `id` is, when it is one.
+        func dateMoment(row: Int, id: String) -> DateHint.Moment? {
+            guard let ci = Int(id.dropFirst()), row >= 0, row < data.rows.count, ci < data.rows[row].count,
+                  let v = data.rows[row][ci] else { return nil }
+            return DateHint.parse(v)
+        }
+
         /// Fills a row view with its row's cells.
         func fill(_ v: GridRowView, row: Int) {
             MainStallWatch.section("grid: cell fill") {
@@ -842,6 +872,20 @@ struct DataGrid: NSViewRepresentable {
             // the table was given no view for is not asked again by `view(atColumn:row:makeIfNecessary:)`).
             let cols = IndexSet(changed.compactMap { k in table.tableColumns.firstIndex { $0.identifier.rawValue == k.id } })
             table.reloadData(forRowIndexes: IndexSet(changed.map(\.row)), columnIndexes: cols)
+        }
+
+        /// The whole value of a cell that does not show it all (wider than its column, or more than one line), for
+        /// the pointer's tooltip; cut at 2,000 characters. Nil for the row number and for a value that fits.
+        func tip(row: Int, column: Int) -> String? {
+            guard let table, row >= 0, column >= 0, column < table.tableColumns.count else { return nil }
+            let col = table.tableColumns[column], id = col.identifier.rawValue
+            guard id != "#", let ci = Int(id.dropFirst()), row < data.rows.count, ci < data.rows[row].count,
+                  let v = data.rows[row][ci], !v.isEmpty else { return nil }
+            let head = String(v.prefix(400))
+            let fits = head.count == v.count && !head.contains(where: \.isNewline)
+                && (head as NSString).size(withAttributes: [.font: font]).width <= col.width - 10
+            if fits { return nil }
+            return v.count > 2_000 ? String(v.prefix(2_000)) + "…" : v
         }
 
         /// The pointer is over `p` (table coordinates), or left the grid.
@@ -1441,12 +1485,36 @@ final class GridTableView: NSTableView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        coordinator?.hover(at: convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        coordinator?.hover(at: p)
+        updateTip(at: p)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         coordinator?.hover(at: nil)
+        updateTip(at: nil)
+    }
+
+    /// The tooltip of the pointer's cell: one tooltip rectangle, moved to the cell under the pointer when that cell
+    /// does not show its whole value (`Coordinator.tip`), so the system shows the value after its usual delay.
+    private var tipCell: (row: Int, column: Int)?
+    private var tipTag: NSView.ToolTipTag?
+    private var tipText = ""
+
+    private func updateTip(at p: NSPoint?) {
+        var cell: (row: Int, column: Int)?
+        if let p { let r = row(at: p), c = column(at: p); if r >= 0, c >= 0 { cell = (r, c) } }
+        if cell?.row == tipCell?.row, cell?.column == tipCell?.column { return }
+        tipCell = cell
+        if let t = tipTag { removeToolTip(t); tipTag = nil }
+        guard let cell, let text = coordinator?.tip(row: cell.row, column: cell.column) else { return }
+        tipText = text
+        tipTag = addToolTip(frameOfCell(atColumn: cell.column, row: cell.row), owner: self, userData: nil)
+    }
+
+    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        tipText
     }
 
     override func mouseDown(with event: NSEvent) {

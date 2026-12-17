@@ -25,7 +25,8 @@ final class SQLServerDriver: SQLDriver, @unchecked Sendable {   // @unchecked: c
         let s = Socket(host: config.host, port: config.port == 0 ? 1433 : config.port)
         try s.connect(tlsLater: true)
         socket = s
-        plainAfterLogin = false
+        var connected = false
+        defer { if !connected { close() } }
 
         // PRELOGIN: ask for encryption when the connection says so.
         let clientEncrypt: UInt8 = config.useTLS ? 0x01 : 0x00
@@ -56,11 +57,17 @@ final class SQLServerDriver: SQLDriver, @unchecked Sendable {   // @unchecked: c
         if !parser.loginAcknowledged {
             throw DBError(parser.firstError ?? "The server refused the login")
         }
+        s.setReadTimeout(300)
+        connected = true
     }
 
     func close() {
         socket?.close()
         socket = nil
+        // All three belong to the old TDS session. Reusing its descriptor fails the first batch after reconnect.
+        transactionDescriptor = [UInt8](repeating: 0, count: 8)
+        packetSize = 4096
+        plainAfterLogin = false
     }
 
     /// TLS handshake records travel inside PRELOGIN (0x12) packets, each flight one message; once
@@ -220,8 +227,14 @@ final class SQLServerDriver: SQLDriver, @unchecked Sendable {   // @unchecked: c
         w.append(transactionDescriptor)
         w.u32le(1)
         for u in sql.utf16 { w.u16le(u) }
-        try sendMessage(type: 0x01, payload: w.bytes)
-        let tokens = try readMessage()
+        let tokens: [UInt8]
+        do {
+            try sendMessage(type: 0x01, payload: w.bytes)
+            tokens = try readMessage()
+        } catch {
+            close()
+            throw error
+        }
         var parser = TDSParser(owner: self)
         var results = try parser.parse(tokens)
         if let err = parser.firstError { throw DBError(err) }

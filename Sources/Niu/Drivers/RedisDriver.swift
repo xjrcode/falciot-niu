@@ -344,7 +344,7 @@ final class RedisDriver: @unchecked Sendable {   // @unchecked: confined to its 
             return d.map { .string($0) } ?? .none
         case "hash":
             var pairs: [(String, String)] = []
-            try scanCollection("HSCAN", key: key, limit: limit) { items in
+            try scanCollection("HSCAN", key: key, limit: limit, stride: 2) { items in
                 var i = 0
                 while i + 1 < items.count { pairs.append((items[i].string ?? "", items[i + 1].string ?? "")); i += 2 }
                 return pairs.count
@@ -385,13 +385,18 @@ final class RedisDriver: @unchecked Sendable {   // @unchecked: confined to its 
     }
 
     /// HSCAN/SSCAN until the cursor wraps or `limit` items were collected.
-    private func scanCollection(_ cmd: String, key: String, limit: Int, take: ([RESP]) -> Int) throws {
+    private func scanCollection(_ cmd: String, key: String, limit: Int, stride: Int = 1, take: ([RESP]) -> Int) throws {
+        var count = 0
         var cursor = "0"
+        guard limit > 0 else { return }
         repeat {
             let r = try command([cmd, key, cursor, "COUNT", "500"])
-            guard let a = r.array, a.count == 2 else { return }
+            guard let a = r.array, a.count == 2, let items = a[1].array else { throw DBError("Unexpected \(cmd) reply") }
             cursor = a[0].string ?? "0"
-            if take(a[1].array ?? []) >= limit { return }
+            // COUNT is a hint. Small collections can come back in full on the first scan.
+            let n = min(items.count / stride, limit - count) * stride
+            count = take(n == items.count ? items : Array(items.prefix(n)))
+            if count >= limit { return }
         } while cursor != "0"
     }
 
@@ -411,8 +416,8 @@ final class RedisDriver: @unchecked Sendable {   // @unchecked: confined to its 
 
     /// Splits a typed command line like redis-cli does: spaces separate arguments,
     /// "double quotes" understand \n \r \t \b \a \\ \" \xHH, 'single quotes' only \'.
-    static func parseCommandLine(_ line: String) -> [String] {
-        var args: [String] = []
+    static func parseCommandLine(_ line: String) -> [Data] {
+        var args: [Data] = []
         let chars = Array(line.unicodeScalars)
         var i = 0
         func hexVal(_ c: UnicodeScalar) -> UInt8? { UInt8(String(c), radix: 16) }
@@ -455,7 +460,7 @@ final class RedisDriver: @unchecked Sendable {   // @unchecked: confined to its 
                     add(c); i += 1
                 }
             }
-            args.append(String(decoding: bytes, as: UTF8.self))
+            args.append(Data(bytes))
         }
         return args
     }

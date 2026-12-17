@@ -330,7 +330,30 @@ final class GridRowView: NeutralRowView {
         live = l
         if moved { linesPath() }
         showCells()
+        setTips()
         if accessibilityKids != nil { accessibilityKids = nil }
+    }
+
+    private var tipIDs: Set<String> = []
+    private weak var tipGeometry: GridColumnGeometry?
+    private var dateHovers: [DateHover] = []
+    /// The cells of date columns show the date's card when the pointer rests on them (`Coordinator.dateIDs`,
+    /// `DateHintPanel`). The value is read when the pointer comes; set again only when the columns or which of them
+    /// are dates change.
+    private func setTips() {
+        let ids = grid?.dateIDs ?? []
+        guard ids != tipIDs || geometry !== tipGeometry else { return }
+        tipIDs = ids
+        tipGeometry = geometry
+        for h in dateHovers { h.remove() }
+        dateHovers = []
+        guard let g = geometry, !ids.isEmpty else { return }
+        for (i, id) in g.ids.enumerated() where ids.contains(id) && i < g.frames.count {
+            dateHovers.append(DateHover(view: self, rect: g.frames[i]) { [weak self] in
+                guard let self else { return nil }
+                return self.grid?.dateMoment(row: self.row, id: id)
+            })
+        }
     }
 
     /// Columns moved or were resized: the cells go where their columns are now.
@@ -339,6 +362,7 @@ final class GridRowView: NeutralRowView {
         geometry = g
         linesPath()
         showCells()
+        setTips()
         accessibilityKids = nil
     }
 

@@ -256,6 +256,7 @@ struct VerticalTabList: View {
 /// One tab: a capsule chip in the strip, a full-width row in the column. Click activates, middle-click closes, drag
 /// moves it among the others.
 struct TabChipView: View {
+    @Environment(ConnectionStore.self) private var store
     let model: WorkspaceModel
     let tab: WorkspaceTab
     var vertical = false
@@ -328,6 +329,16 @@ struct TabChipView: View {
             if model.showsDatabaseNames, let s = model.space(tab.spaceID) {
                 Button(String(format: L("Close the Tabs of %@"), s.name)) { model.closeTabs(model.tabs(of: s).map(\.id)) }
             }
+            Divider()
+            // The same setting as Settings › Appearance › Tabs, for whoever never opens Settings.
+            Picker("Tab layout", selection: Binding(get: { store.settings.tabLayout }, set: { v in
+                store.settings.tabLayout = v
+                store.settings.save()
+            })) {
+                Text("Horizontal Tabs").tag("horizontal")
+                Text("Vertical Tabs").tag("vertical")
+            }
+            .pickerStyle(.inline)
         }
     }
 }

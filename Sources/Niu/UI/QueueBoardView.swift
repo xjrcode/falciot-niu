@@ -361,7 +361,7 @@ struct QueueBoardCardView: View {
     }
 }
 
-/// The thin bar under a queue's name (`QueueBoard.bar`): a 1 pt gap of the card's colour between parts, so they
+/// The bar (8 pt) under a queue's name (`QueueBoard.bar`): a 1 pt gap of the card's colour between parts, so they
 /// stay apart whatever colours one sees. Widths animate, so jobs moving between states are seen moving.
 private struct QueueBoardBar: View {
     let counts: [BullState: Int]?
@@ -388,7 +388,7 @@ private struct QueueBoardBar: View {
             }
             .animation(.easeInOut(duration: 0.35), value: parts)
         }
-        .frame(height: glass ? 8 : 5)
+        .frame(height: 8)
         .clipShape(Capsule())
         .overlay { if glass { Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5) } }
         .accessibilityHidden(true)

@@ -316,26 +316,26 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
     private struct Field { var name: String; var type: UInt8; var flags: UInt16; var charset: UInt16 }
 
     func send(_ sql: String) throws -> [ResultSet] {
-        if socket == nil {
+        if socket?.canSend != true {
             if tap.holdConnection { throw DBError("The connection was lost; the transaction was not completed.") }
             try connect()
         }
         let started = Date()
-        seq = 0
-        do {
-            try writePacket([0x03] + Array(sql.utf8))
-        } catch {
-            // A connection that dropped while idle is opened again, unless a transaction is open on it.
-            if tap.holdConnection { close(); throw error }
-            try connect()
-            seq = 0
-            try writePacket([0x03] + Array(sql.utf8))
+        // A failed send may already have reached the server. Discard incomplete exchanges without
+        // retrying the command. An ERR packet, like the final EOF or OK, ends the exchange cleanly.
+        var answered = false
+        defer { if !answered { socket?.close(); socket = nil } }
+        func response() throws -> [UInt8] {
+            let p = try readPacket()
+            if p.first == 0xff { answered = true; throw serverError(p) }
+            return p
         }
+        seq = 0
+        try writePacket([0x03] + Array(sql.utf8))
         var results: [ResultSet] = []
         while true {
-            let p = try readPacket()
+            let p = try response()
             guard let first = p.first else { throw DBError("Empty answer from the server") }
-            if first == 0xff { throw serverError(p) }
             if first == 0xfb { throw DBError("LOAD DATA LOCAL INFILE isn't supported") }
             var r = ByteReader(p)
             if first == 0x00 {
@@ -346,13 +346,13 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
                 var rs = ResultSet(affectedRows: affected, message: "\(affected) row(s) affected" + (insertId > 0 ? ", last insert id \(insertId)" : ""))
                 rs.elapsed = Date().timeIntervalSince(started)
                 results.append(rs)
-                if status & Self.moreResultsFlag == 0 { return results }
+                if status & Self.moreResultsFlag == 0 { answered = true; return results }
                 continue
             }
             let count = Int(try readLenenc(&r) ?? 0)
             var fields: [Field] = []
             for _ in 0..<count {
-                var c = ByteReader(try readPacket())
+                var c = ByteReader(try response())
                 for _ in 0..<4 { _ = try lenencString(&c) }
                 let name = String(decoding: try lenencString(&c) ?? [], as: UTF8.self)
                 _ = try lenencString(&c)
@@ -364,12 +364,10 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
                 fields.append(Field(name: name, type: type, flags: flags, charset: charset))
             }
             var status: UInt16 = 0
-            let eof = try readPacket()
-            if eof.first == 0xff { throw serverError(eof) }
+            _ = try response() // EOF after field definitions
             var rs = ResultSet(columns: fields.map { ColumnInfo(name: $0.name, typeName: Self.typeName($0)) })
             while true {
-                let row = try readPacket()
-                if row.first == 0xff { throw serverError(row) }
+                let row = try response()
                 if row.first == 0xfe && row.count < 9 {
                     var e = ByteReader(row)
                     try e.skip(1)
@@ -388,7 +386,7 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
             rs.affectedRows = rs.rows.count
             rs.elapsed = Date().timeIntervalSince(started)
             results.append(rs)
-            if status & Self.moreResultsFlag == 0 { return results }
+            if status & Self.moreResultsFlag == 0 { answered = true; return results }
         }
     }
 
@@ -578,7 +576,8 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
                    (SELECT GROUP_CONCAT(CONCAT_WS(' ', IF(r.ROUTINE_TYPE = 'PROCEDURE', p.PARAMETER_MODE, NULL), p.PARAMETER_NAME, p.DTD_IDENTIFIER)
                            ORDER BY p.ORDINAL_POSITION SEPARATOR ', ')
                     FROM information_schema.PARAMETERS p
-                    WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME AND p.ORDINAL_POSITION > 0)
+                    WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME
+                      AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0)
             FROM information_schema.ROUTINES r
             WHERE r.ROUTINE_SCHEMA = \(dbExpr(schema)) AND r.ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
             ORDER BY r.ROUTINE_NAME

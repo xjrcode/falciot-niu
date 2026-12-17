@@ -13,7 +13,17 @@ import Security
 /// With `connect(tlsLater: true)` the plain exchange before `startTLS` goes through the framer
 /// itself, which Network.framework neither tells about the server hanging up nor slows down when
 /// the reader falls behind: fine for those few bytes, not for a session (see `stayPlain`).
+/// Bytes read from a server so far, for whoever shows progress while an answer arrives (read from another thread).
+final class ByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count: Int64 = 0
+    func add(_ n: Int) { lock.lock(); count += Int64(n); lock.unlock() }
+    var value: Int64 { lock.lock(); defer { lock.unlock() }; return count }
+}
+
 final class Socket {
+    /// Counts what this socket reads (set by the driver that shows progress; nil: not counted).
+    var counter: ByteCounter?
     let host: String
     let port: Int
     var timeout: TimeInterval
@@ -41,6 +51,8 @@ final class Socket {
     deinit { close() }
 
     var isOpen: Bool { connection != nil }
+    /// Only a failure known before submitting a query allows a transparent reconnect.
+    var canSend: Bool { isOpen && !wire.hasFailed }
 
     /// `tlsLater`: the protocol talks in plain text before `startTLS` (PostgreSQL's SSLRequest,
     /// MySQL's SSL request, SQL Server's PRELOGIN).
@@ -249,7 +261,9 @@ final class Socket {
     private func fill() throws {
         try decidePlain()
         if bufStart > 0 && bufStart == buffer.count { buffer.removeAll(keepingCapacity: true); bufStart = 0 }
-        buffer.append(contentsOf: try wire.take(from: connection, until: Date().addingTimeInterval(readTimeout)))
+        let chunk = try wire.take(from: connection, until: Date().addingTimeInterval(readTimeout))
+        counter?.add(chunk.count)
+        buffer.append(contentsOf: chunk)
     }
 
     func readExactly(_ count: Int) throws -> [UInt8] {
@@ -385,6 +399,7 @@ private final class Wire: @unchecked Sendable {
     var currentMode: Mode { locked { mode } }
     var isUndecided: Bool { locked { mode == .undecided } }
     var hasInput: Bool { locked { !inbox.isEmpty } }
+    var hasFailed: Bool { locked { failure != nil } }
     var handshakeFraming: TLSFraming? { locked { framing } }
 
     // MARK: connection and framer events
@@ -463,7 +478,7 @@ private final class Wire: @unchecked Sendable {
     func take(from c: NWConnection?, until deadline: Date) throws -> [UInt8] {
         cond.lock()
         while inbox.isEmpty {
-            if let f = failure { cond.unlock(); throw DBError(f.readMessage) }
+            if let f = failure { cond.unlock(); throw DBError(f.readMessage, connectionLost: true) }
             if let c, !receiving, mode == .direct || mode == .kept {
                 receiving = true
                 cond.unlock()
@@ -523,7 +538,7 @@ private final class Wire: @unchecked Sendable {
 
     private func issue() throws -> Int {
         try locked {
-            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
             issued += 1
             return issued
         }
@@ -534,7 +549,7 @@ private final class Wire: @unchecked Sendable {
             while done < ticket && failure == nil {
                 if !cond.wait(until: deadline) && done < ticket { throw DBError("Connection lost while sending (timed out)") }
             }
-            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
         }
     }
 }

@@ -433,6 +433,12 @@ struct EJSONWriter {
         case .regex(let p, let o):
             wrapper("$regularExpression", "{\"pattern\"" + colon + q(p) + comma + "\"options\"" + colon + q(o) + "}", .other)
         case .javascript(let s): wrapper("$code", q(s), .other)
+        case .symbol(let s): wrapper("$symbol", q(s), .other)
+        case .dbPointer(let ns, let id):
+            wrapper("$dbPointer", "{\"$ref\"" + colon + q(ns) + comma + "\"$id\"" + colon
+                    + "{\"$oid\"" + colon + q(id.hex) + "}}", .other)
+        case .codeWithScope(let code, let scope):
+            emit("{\"$code\"" + colon + q(code) + comma + "\"$scope\"" + colon + MongoEJSON.compact(scope) + "}", .other)
         case .minKey: wrapper("$minKey", "1", .other)
         case .maxKey: wrapper("$maxKey", "1", .other)
         case .undefined: wrapper("$undefined", "true", .other)

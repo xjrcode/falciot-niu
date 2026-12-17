@@ -108,6 +108,8 @@ struct DocumentTree: NSViewRepresentable {
     var marks = MongoMarks()
     /// Dotted paths shown as columns of the document rows.
     var pins: [String] = []
+    /// Smaller text and tighter rows (the setting; passed so a change draws the tree again).
+    var compact = false
     var onEditDocument: ((Int) -> Void)? = nil
     var onEditValue: ((DocNode) -> Void)? = nil
     var onDuplicate: ((Int) -> Void)? = nil
@@ -156,10 +158,18 @@ struct DocumentTree: NSViewRepresentable {
     }
 }
 
-/// Lets a collection tab act on its tree (the tree registers itself here).
+/// What a collection tab asks of the view that shows its documents as rows that open (the tree, the cards).
+@MainActor
+protocol DocumentFolding: AnyObject {
+    func reveal(doc: Int, steps: [MongoStep]) -> Bool
+    func expandAll()
+    func collapseAll()
+}
+
+/// Lets a collection tab act on its tree or its cards (the view registers itself here).
 @MainActor
 final class DocumentTreeActions {
-    weak var controller: DocumentOutlineController?
+    weak var controller: (any DocumentFolding)?
     /// On while some document is open: the bar then offers Collapse All.
     let foldState = FoldState()
     /// Opens the rows down to `steps` of document `doc`, selects that row and scrolls to it. False when the tree is not
@@ -172,7 +182,7 @@ final class DocumentTreeActions {
 
 /// The outline view behind `DocumentTree`, usable on its own (the self-tests drive it without SwiftUI).
 @MainActor
-final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, DocumentFolding {
     /// One row: a node and, once it has been expanded, its child rows.
     final class Item: NSObject {
         let node: DocNode
@@ -195,6 +205,9 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
     private(set) var marks = MongoMarks()
     private(set) var pins: [String] = []
     private var fontRevision = ""
+    private var compact = false
+    /// The rows' font: the Tables font, two points smaller when compact.
+    private func font(_ weight: NSFont.Weight = .regular) -> NSFont { CodeFont.ns(.table, compact ? -2 : 0, weight: weight) }
     private let headerMenu = NSMenu()
 
     static var editedColor: NSColor { ValueColors.pendingFill }
@@ -243,7 +256,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     func show(_ docs: [BSONDocument], version: Int, marks: MongoMarks = MongoMarks(), pins: [String] = []) {
         defer { noteFold() }
-        let fontChanged = CodeFont.model.tableRevision != fontRevision
+        let fontChanged = CodeFont.model.tableRevision != fontRevision || TablePrefs.value.mongoTreeCompact != compact
         if fontChanged { applyFont() }
         let pinsChanged = pins != self.pins
         if pinsChanged { self.pins = pins; rebuildPinColumns() }
@@ -282,7 +295,10 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
 
     private func applyFont() {
         fontRevision = CodeFont.model.tableRevision
-        outline.rowHeight = max(20, ceil(GridMetrics.lineHeight(CodeFont.ns(.table))) + 6)
+        compact = TablePrefs.value.mongoTreeCompact
+        let line = ceil(GridMetrics.lineHeight(font()))
+        outline.rowHeight = compact ? max(15, line + 2) : max(20, line + 6)
+        outline.indentationPerLevel = compact ? 11 : 14
     }
 
     private func expandedIDs() -> Set<String> {
@@ -418,7 +434,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         t.toolTip = nil
         switch id.rawValue {
         case "key":
-            t.font = CodeFont.ns(.table, weight: n.steps.isEmpty ? .semibold : .regular)
+            t.font = font(n.steps.isEmpty ? .semibold : .regular)
             t.textColor = n.steps.first == .key("_id") && n.steps.count == 1 ? .secondaryLabelColor : .labelColor
             // A row whose value is not changed itself but holds a change further down: a dot after its key.
             if !deleted, !isMarked(n), marks.holdsChange(n.docIndex, n.steps) {
@@ -433,7 +449,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
         case "value":
             let summary = n.summary
             t.stringValue = summary
-            t.font = CodeFont.ns(.table)
+            t.font = font()
             t.textColor = n.value.isContainer ? .secondaryLabelColor : NSColor(bsonColor(n.value))
             if !deleted, isMarked(n) { background = Self.editedColor }
             // The value with its real line breaks (the cell shows ↵ on one line), capped (TooltipText).
@@ -441,9 +457,18 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
             if summary.count > 60 || summary.contains("↵") {
                 t.toolTip = TooltipText.make(n.value.isContainer ? summary : copyText(of: n.value))
             }
+            // A date, or a text that is one: when it is, said every way (`DateHint`).
+            let moment: DateHint.Moment?
+            if case .datetime(let ms) = n.value { moment = DateHint.Moment(ms: ms, zoned: true) }
+            else if case .string(let text) = n.value { moment = DateHint.parse(text) }
+            else { moment = nil }
+            if moment != nil { t.toolTip = nil }
+            // Its card when the pointer rests on it (`DateHintPanel`); the cell is reused, so always set.
+            if cell.dateHover == nil, moment != nil { cell.dateHover = DateHover(view: t) }
+            cell.dateHover?.moment = { moment }
         case "type":
             t.stringValue = n.typeLabel
-            t.font = .systemFont(ofSize: 11)
+            t.font = .systemFont(ofSize: compact ? 9.5 : 11)
             t.textColor = .secondaryLabelColor
         default:
             // A pinned field: its value on the document's row only.
@@ -456,7 +481,7 @@ final class DocumentOutlineController: NSObject, NSOutlineViewDataSource, NSOutl
             } else {
                 t.stringValue = ""
             }
-            t.font = CodeFont.ns(.table)
+            t.font = font()
         }
         cell.show(text: ownColours ? nil : t.textColor, mark: background)
         return cell
@@ -590,6 +615,8 @@ final class DocumentOutlineView: NSOutlineView {
 /// (the type colours, red strings included, do not read on the accent) and the pending mark gives way to the
 /// selection; otherwise the type colour and the mark show.
 final class TreeCell: NSTableCellView {
+    /// The value cell's date card, once a date has been in it.
+    var dateHover: DateHover?
     private var textColor: NSColor?
     private var mark: NSColor?
 

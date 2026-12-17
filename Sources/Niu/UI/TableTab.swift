@@ -1630,6 +1630,7 @@ struct TableTabView: View {
                 OffsetChip(offset: model.offset) { model.clearOffset() }
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                    .help(String(format: L("%d ms"), Int(model.elapsed * 1000)))
                 Spacer(minLength: 4)
                 GridColumnsButton(model: model)
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(model.offset == 0).iconControl(L("Previous page"))
@@ -1671,7 +1672,7 @@ struct TableTabView: View {
         let n = model.grid.rows.count
         let from = n == 0 ? 0 : model.offset + 1
         let to = model.offset + n
-        let ms = String(format: L("%d ms"), Int(model.elapsed * 1000))
+        let ms = formatElapsed(model.elapsed)
         let filtered = model.applied != nil ? " " + L("(filtered)") : ""
         if model.counting { return String(format: L("Rows %d–%d"), from, to) + filtered + " · " + L("counting…") }
         if let t = model.total { return String(format: L("Rows %d–%d of %d"), from, to, t) + filtered + " · " + ms }
@@ -1809,7 +1810,15 @@ struct RowDetail: View {
 
     /// The fields `cols` (grid columns) in the panel's order.
     static func ordered(_ m: TableTabModel, _ cols: [Int], _ order: TableSettings.ColumnOrder) -> [Int] {
-        ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
+        // "Table" is the grid as it stands: with columns dragged there (`columnOrder`), the fields follow them.
+        if order == .table, let dragged = m.columnOrder, !dragged.isEmpty {
+            let name = { (i: Int) in i < m.grid.columns.count ? m.grid.columns[i].name : "" }
+            var byName: [String: Int] = [:]
+            for i in cols where byName[name(i)] == nil { byName[name(i)] = i }
+            let arranged = GridColumns.arranged(dragged, shown: cols.map(name)).compactMap { byName[$0] }
+            if arranged.count == cols.count { return arranged }
+        }
+        return ColumnChoices.ordered(cols, order) { $0 < m.grid.columns.count ? m.grid.columns[$0].name : "" }
     }
 
     private static let topID = "rowpanel-top"

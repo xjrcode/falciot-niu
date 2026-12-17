@@ -187,6 +187,10 @@ enum SelfTestMongoTree {
                 }
             }
         } catch { return "insert: \(error.localizedDescription)" }
+        // These checks are about the tree: the tab opens on it whatever the default view is.
+        let original = MongoPrefs.value
+        MongoPrefs.value.defaultView = "Tree"
+        defer { MongoPrefs.value = original }
         let m = MongoCollectionModel(session: s, driver: d, db: db, collection: coll)
         let end = Date().addingTimeInterval(60)
         while (m.running || m.counting || m.version == 0) && Date() < end { try? await Task.sleep(nanoseconds: 20_000_000) }

@@ -152,6 +152,11 @@ enum MongoJSON {
                 out += "/\(esc)/\(o)"
             }
         case .javascript(let s): out += "Code(\(quote(s)))"
+        case .symbol, .dbPointer: out += MongoEJSON.compact(v)
+        case .codeWithScope(let code, let scope):
+            out += "Code(\(quote(code)), "
+            write(.document(scope), pretty: pretty, indent: indent, into: &out)
+            out += ")"
         case .int32(let i): out += String(i)
         case .timestamp(let t, let i): out += "Timestamp({ t: \(t), i: \(i) })"
         case .int64(let i): out += "Long('\(i)')"
@@ -198,6 +203,11 @@ enum MongoJSON {
         case .null: out += "null"
         case .regex(let p, let o): out += "{\"$regularExpression\":{\"pattern\":\(j(p)),\"options\":\(j(o))}}"
         case .javascript(let s): out += "{\"$code\":\(j(s))}"
+        case .symbol, .dbPointer: out += MongoEJSON.compact(v)
+        case .codeWithScope(let code, let scope):
+            out += "{\"$code\":\(j(code)),\"$scope\":"
+            canonical(.document(scope), into: &out)
+            out += "}"
         case .int32(let i): out += "{\"$numberInt\":\(j(String(i)))}"
         case .timestamp(let t, let i): out += "{\"$timestamp\":{\"t\":\(t),\"i\":\(i)}}"
         case .int64(let i): out += "{\"$numberLong\":\(j(String(i)))}"
@@ -601,6 +611,8 @@ struct MongoJSONParser {
         case "MinKey": return .minKey
         case "MaxKey": return .maxKey
         case "Code":
+            if args.count == 2, let code = str(0), let scope = args[1].documentValue { return .codeWithScope(code, scope) }
+            guard args.count == 1 else { throw error("Code needs a string and an optional scope document") }
             return .javascript(str(0) ?? "")
         case "RegExp":
             guard let p = str(0) else { throw error("RegExp needs a pattern") }
@@ -757,8 +769,15 @@ struct MongoJSONParser {
         case ("$minKey", 1): return .minKey
         case ("$maxKey", 1): return .maxKey
         case ("$undefined", 1): return .undefined
-        case ("$symbol", 1): return s(v).map { .string($0) }
+        case ("$dbPointer", 1):
+            guard case .document(let p) = v, p.count == 2, case .string(let ns)? = p["$ref"],
+                  case .objectId(let id)? = p["$id"] else { throw DBError("Bad $dbPointer") }
+            return .dbPointer(ns, id)
+        case ("$symbol", 1): return s(v).map { .symbol($0) }
         case ("$code", 1): return s(v).map { .javascript($0) }
+        case ("$code", 2), ("$scope", 2):
+            guard case .string(let code)? = d["$code"], case .document(let scope)? = d["$scope"] else { return nil }
+            return .codeWithScope(code, scope)
         default: return nil
         }
     }

@@ -196,8 +196,137 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   under the tab strip is not drawn (`bandDivider()`). The state bars of the queue board and of a queue, plain
   content otherwise, are glass panels too (`glassBand()`), without the hairlines around them; each card of the queue board is an
   glass panel (radius 14, no outline except under the pointer; each card's own, since a glass container around the
-  grid draws the glass over the text) and its bar a thicker lit tube (8 pt, a
-  highlight along the top) instead of the flat 5 pt one. Screenshot runs take
+  grid draws the glass over the text) and its bar a lit tube (a highlight along the top) instead of the flat one, both 8 pt; a
+  job's detail header is a glass panel too. The MongoDB Table view's breadcrumb bar (`DrillBar`) is a glass panel as well.
+- The MongoDB Table view has a Row panel like a table's (`MongoRowPanel`, toggled from the bottom bar, width dragged
+  200–560): with one row selected it lists the document's fields (at a drilled level, the selected row's value: a
+  document's fields, an array's elements, or the one scalar), each with its type, in the document's order or A–Z (the
+  Row panel's own setting, shared with tables; an array keeps its order), with a search by name or value.
+  A scalar is a text field holding the whole value (up to 12 lines shown; a string's own text with its line breaks,
+  anything else in shell syntax on one line): Return or leaving the field stages a `$set`, ⌥Return adds a line, Escape
+  puts the value back; a string stays a string exactly as typed, any other value is parsed (`null`, `42`, `true`,
+  `ISODate('…')`, quoted text to make it a string) and one that does not parse stays with the reason under it. A
+  field with a staged change has the pending fill. Not edited in place: `_id` (a click opens the whole document), a
+  document marked for deletion or without `_id`, and text over 20,000 characters (a click opens the sheet). A nested
+  document or array shows the start of its content with a chevron: a click opens it as a level of the Table view (the
+  breadcrumb leads back). A field's view is named by its document and path, so text typed and not committed is
+  dropped, never staged into the row selected next. At most 1,000 fields are listed, the rest counted. Going back a
+  level, the panel takes the selection the grid puts back.
+- MongoDB Cards view (`DocumentCards`, between Tree and JSON; the Tree stays the table it was): each document is a
+  card in the manner of the system's settings: a rounded panel a shade off the ground, no outline, no lines
+  (each row draws its piece, `DocCardRowView`, and keeps it: scrolling draws nothing).
+  It is a plain `NSTableView`, not an outline: the controller keeps what is open (`openDocs` the cards, `expanded`
+  the objects and arrays, by ids) and writes the rows itself (`rebuild`: all of them and `reloadData`, or one
+  document's, `rebuild(_:)`, taking out and putting in its rows only). A row is a `Line`:
+  the header, or a line of the card with what is at its left and, in two columns, at its right (`LineCell` holds a
+  `CardCell` for each, placed by `cellFrame`).
+  Two columns when the cards are wide enough (`minTwo`): the plain fields at the left, the objects and arrays
+  with something inside as a tree at the right (`lines`, `Item.home`). The last plain fields go on at the right,
+  to make the columns alike, only when nothing at the right is closed or the document has no objects at all. There every row is
+  one line tall, and a wrapped text (open card) takes as many rows of its column as it needs (`Slot.part/span`:
+  each of those rows shows the whole text moved up to its part, clipped), so the other column goes on beside it.
+  A closed card nobody has opened anything in shows its objects opened out, level by level, as far as they take
+  no more rows than the plain fields beside them (`lines`; `expanded` has no entry for an untouched card).
+  Narrower, or with objects only, a card is one column with rows as tall as their text.
+  A card is closed (header and all its own fields, one line each, what is inside them closed) or open (everything
+  inside them too, every text whole and wrapped): the header's chevron, or Open among the buttons (Open/Close,
+  Edit, Copy, Delete, `CardButtons`) on a pill of glass (`ButtonPill`) in the middle of the header, there while
+  the pointer is over the card and always on an open one. A card with nothing to open (`canOpen`) has neither
+  chevron nor Open. Once an open card's own pill would scroll above its place under the view's top, the same pill
+  floats there (`updateBar`, a subview of the scroll view put in and taken out, over the header's: nothing
+  jumps); closing from there scrolls to the card's header. Cells make their chevron, pill and right-hand cell only
+  when first needed. Expand All / Collapse All and the bar's fold button open and close every card.
+  Header: number, `_id`, pinned fields as labels, how long ago it was made (from an ObjectId `_id`). Fields read
+  as a form: key, then the value at one place per parent and side (`keyColumn`), in its type's colour. Values are
+  written for reading: dates in the user's format with how long ago, ObjectIds as digits, booleans with a dot,
+  strings without quotes, web addresses as links (also Open Link in the menu). Raw values (the bar's braces
+  button, Settings › MongoDB documents, `mongoCardsRaw`) writes them as the shell does. The one column follows
+  the visible width (`fitColumn`, also from the table's `tile`). The table has no selection of its own (a row can
+  hold two items): `select` keeps the item, its cell shows an accent wash; arrows move it within its column and
+  open or close. The fills of a cell (staged edit, selection) are set in `updateLayer`, where colours resolve in
+  the view's appearance. Text can be selected by dragging (within one row of a text that takes many); a double
+  click edits. Compact applies to the Tree and the Cards.
+  `--cards-demo <png> [compact] [dark] [pins] [raw] [hover] [closed] [narrow] [marks] [scrolled]` draws it off
+  screen with invented documents.
+- Cards, drawn rows (`DocumentCardsController.wantsLive`, `DocCardRowView.parts`): the table has no cells of its
+  own. A row is drawn by its row view (the card's piece, each item's text, chevron, staged-change fill and
+  selection, placed by `CardCell.geometry`), and has a cell (`LineCell`, put over the row view by `setLive`) only
+  while something in it can be used: the pointer is over it (text selection, chevron, tooltip, the date's card), it
+  is the header of an open card or of the card under the pointer (the buttons), or some of its text is selected.
+  While the view scrolls no row has the pointer's cell; the one it stops on gets it. A click on the chevron of a
+  drawn row is taken by the table (`chevronItem`). A drawn row must look as with its cell: the text goes through a
+  label of the cell's size, drawn twice (a label on screen shows its translucent colours that much darker), and the
+  row view is opaque. Cells are placed by frames, no constraints. `--cards-demo - bench [docs N]` times the view
+  (showing a page, a staged change, scrolling, opening and closing cards, the selection, the pointer, resizing);
+  with 50 documents, debug build: a page 97 ms before and 30 after, a scroll step of three rows 8.9 ms and 2.9,
+  open all 133 ms and 41. At another width only the open cards are measured again, and an open card in two columns
+  gets its rows again only if its texts now take other rows.
+- Time under the results (`formatElapsed`, `ElapsedText`: table, query and MongoDB tabs): milliseconds under a
+  second, seconds from there ("11,08 s"), minutes from a minute; the tooltip has the exact milliseconds. A MongoDB
+  find also says the size of the documents it brought (their BSON, `MongoCollectionModel.received`).
+- Texts that are documents (Cards): a string that reads whole as JSON (it starts with `{` or `[`) or as YAML
+  (several lines, every line at the margin a `key:` or `- item`, or a `---` first line) shows as what it holds,
+  with JSON or YAML before its kind, and opens like an object (`EmbeddedText`, `Item.parsed/shape`; an own strict
+  JSON reader keeps the order of the keys). What is inside has no path in the real document (`Item.embedded`): a
+  double click and the menu act on the text field (`Item.host`), Copy Value on what was clicked. Raw values shows
+  the text as it is. Texts over 1 MB (YAML 200 KB) are not tried.
+- MongoDB completion (`MongoCompletion`, shown by the SQL editor's list, `CompletingTextView`): in the find's
+  filter, projection and sort and in the pipeline editor, the names of the fields of the documents on screen
+  (dotted paths, quoted when they need it; `MongoCollectionModel.completionFields`, once per result) and the
+  operators after `$` (stages, expressions and `$field` in a pipeline). Not the collection's whole schema: a field
+  no document of the page has is not offered. In the find's fields Return runs the find and ⇧↩ or ⌥↩ is a new
+  line (`CodeEditor.returnRuns`); with the list open Return takes the candidate. Tab there goes to the next field
+  and ⇧Tab to the one before (the window's key view loop), instead of indenting.
+- Sidebar folder labels that are not selectable rows (the "Databases" not open of a connection, drawn with
+  `sidebarLeveled`): a double click on the label opens or closes the folder, like its chevron (`PathIndent`).
+- Dates' card (`DateHint`, `DateHintPanel`), everywhere a date shows: the pointer resting on it shows a small
+  glass panel (not a tooltip, so the pointer can go into it) with how long ago or in how long it is, the moment in
+  UTC, in the Mac's time zone (both as the Mac's region writes a date and its time, not as code) and as seconds
+  and milliseconds; a click on a line copies it. It leaves when the
+  pointer leaves both, and on a scroll, a key or a click elsewhere. A text is a date when it is one whole
+  (`2024-05-01`, with a time, with a zone or not; without a zone it is read as UTC and the card says so). A place
+  with a date is a `DateHover` (a tracking area with its own owner). Cards: Dates and such texts, which also have
+  the "ago" after them. Tree: the value column. Grids (tables, query results, MongoDB's Table): the cells of the
+  columns whose first value reads as a date (`Coordinator.dateIDs`). Not in the JSON view nor the Row panel.
+- Editing one value of a document (`DocEdit`): a string as its own text, a boolean with a true/false control and
+  a date with a date control to the second in the Mac's time zone, its UTC form shown beside (`DocEdit.Pick`), so
+  neither can be set to something invalid; a date left on its second keeps its milliseconds. Edit as Text turns
+  either into shell syntax, the way to another type or to null. Anything else is shell syntax.
+- Code editor colours for the shell syntax (find, projection, sort, pipelines, document editor): a key is a key
+  whether bare or quoted, in the JSON view's key colour; strings in its string colour; braces and commas keep the
+  text colour.
+- MongoDB JSON view, line breaks (the bar's button, or Settings): each `\n` inside a string is shown as a line break
+  with a hanging indent under the string's start. The shown text keeps its length (`JSONFoldController.softBreaks`:
+  zero-width space + U+2028), so folding, colours, marks and line numbers are untouched, and copying always gives
+  the JSON itself. Not applied above 30 million characters shown.
+- Sidebar footer, + button (`NewObjectMenu`): what can be created in the focused database. SQL: New Table, View,
+  Index, Function, Procedure, Trigger, Sequence, Schema, Database, Role or User, as the dialect has them
+  (`NewObject.available`); each opens a query tab with the statement to fill in (`NewObject.template`, qualified
+  with the schema on screen) and runs nothing. MongoDB: New Collection… Not shown on CSV connections.
+- MongoDB find fields: find, projection and sort are always shown, each a small code editor (coloured, several
+  lines, growing with its text); ⌘↩ finds, Return is a new line. The count of what a filter matches has a server
+  time limit (`countLimitMS`, 4 s): a filter no index serves reads the whole collection to count, and the session
+  sends one command at a time, so a long count held the next find back. Past the limit there is no total.
+- MongoDB find: the row under the find field (projection, sort) also has skip and limit; Find applies them (a new
+  limit starts from the first document unless a skip was typed). The query builder has a Limit too, and its fields
+  are picked from a list that typing filters (`FieldPicker`).
+- New Collection… (a MongoDB database's menu and a collection's): asks a name, creates the empty collection, opens it.
+- MongoDB query builder (`MongoQueryBuilder`, the wand beside the find field, a popover): conditions of field,
+  operator (= ≠ > ≥ < ≤, contains, starts with, is one of, exists, does not exist, is null) and value, all (AND) or
+  any (OR); the fields returned (with Hide _id); and the sort (fields, ascending or descending). Fields are picked
+  from the dotted paths of the documents on the page (objects opened three levels, arrays not; up to 400) or typed.
+  A value is read by the field's type on the page: text for a string field, an ObjectId for 24 hex digits in an
+  ObjectId field, a date for an ISO date in a date field; otherwise shell syntax (`42`, `true`, `null`) and, failing
+  that, the text itself. Text searches are escaped regular expressions, case-insensitive. All conditions go in one
+  document, `$and` when a field repeats, `$or` for any; a condition without a field is left out. The popover shows
+  the find it would write; Apply replaces the find, projection and sort fields and runs it (asking first with staged
+  edits, as any find). It does not read an existing find back into conditions; its state lasts while the tab does.
+  The limit stays the page size of the bottom bar.
+- The sheet that sets one MongoDB value edits a string as its own text (`DocEdit.plain`: real line breaks, no quotes
+  or escapes, no Format button, saved as typed); other values stay in shell syntax.
+- Grid cells (every grid) have a tooltip with the whole value when the cell does not show it all (wider than its
+  column, or more than one line), cut at 2,000 characters: one tooltip rectangle moved to the pointer's cell
+  (`GridTableView.updateTip`). Screenshot runs take
   `--glass` to switch it on. Sheets, popovers and Settings are unchanged. Not checked by a
   test: the app's own pictures do not draw glass.
   The chrome surface (`Theme.chromeSurface`, `#F5F5F7` light / `#262628` dark, put on with `chromeSurface()`): the
@@ -636,8 +765,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Types, Roles, Replication Slots, Saved Queries and Keys stay rows of their own, and a Redis database's queues stay
   under their Bull row (see Bull and BullMQ queues). Applied at once, at every density;
   the selection, what is open and the search are kept (checked by the `sidebar-objects` screenshot view).
-  MongoDB: Document view (Tree, JSON, Table; default Tree), how a collection tab shows its documents when it opens
-  (`mongo.defaultView` in settings.json; an unknown value reads as Tree). Choosing a view in a tab still holds for
+  MongoDB: Document view (Cards, Tree, JSON, Table; default Cards), how a collection tab shows its documents when it opens
+  (`mongo.defaultView` in settings.json; an unknown value reads as Cards). Choosing a view in a tab still holds for
   that tab only; tabs already open keep theirs.
 - MCP: the local server switch, port (default 7398), "Allow statements that change data" (off by default;
   production-tagged connections are never writable), status, access token (Show, Copy, New Token), address, the
@@ -762,6 +891,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     too. The count and paging are unchanged. Foreign-key arrows and "referenced by" marks show on the columns read.
   - The Row panel and Copy as SQL INSERT have the columns read only (the others were not fetched). Export reads its
     own rows: its sheet offers every column, those not read start unticked.
+  - The Row panel in its Table order lists the fields as the grid has its columns, an order dragged there included
+    (`RowDetail.ordered`); in A–Z it goes by name whatever the grid does.
   - With A–Z the grid's columns come by name. An order dragged in the grid (below) goes over the order chosen here:
     it stays when Apply only changes the columns shown (a column shown again comes back where it was), and gives way
     when Apply changes the order (Table ↔ A–Z), which can be dragged again afterwards.
@@ -818,6 +949,17 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   and forgotten (as hiding the sorted column drops the sort); Clear Sort forgets it; a tab opened by a link keeps it. A view, or a table
   without a primary key, has no ORDER BY unless sorted (the server's order, which may change between pages). Every
   SQL engine (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery when the table reports a key).
+  The default (`TableSettings.defaultSort`: primary key ascending, descending, or none) is set in Settings › Rows ›
+  Default sort and in the filter bar's gear menu (the same setting; the menu also reloads the tab). MongoDB follows it
+  too: a find whose Sort field is empty asks for `{ _id: -1 }` when the setting is descending
+  (`MongoCollectionModel.defaultSort`, also what Copy All and Export read) and sends no sort otherwise, since a
+  collection's own order is already the order of insertion and a sort could take the planner off a filter's index.
+- While a MongoDB find, pipeline or shell command runs, the card over the result (`RunningOverlay`) shows the time so
+  far and, under it, what has arrived from the server since the request started (from 1 KB), every second: nothing
+  arriving is a slow server, a growing size is a large answer. The count is the driver's (`MongoDriver.received`, a
+  `ByteCounter` every socket of the driver adds what it reads to; read from the main thread under a lock). SQL tabs
+  have no such card.
+- A tab's context menu ends with Horizontal Tabs / Vertical Tabs, the same setting as Settings › Appearance › Tabs.
 - Filters: a bar of rows under the header. Each row: a tick, a column picker (the columns, "Any column" and "Raw
   SQL"), an operator, a value (two for BETWEEN), its own Apply, − and +. Operators: =, <>, <, >, <=, >=, IN, NOT IN,
   BETWEEN, NOT BETWEEN, LIKE, NOT LIKE, ILIKE (PostgreSQL only), Contains, Not contains, Has prefix, Has suffix,
@@ -1830,10 +1972,27 @@ structure, the sidebar and the completion catalog.
   name only when there are none): Apple's TLS server policy is not used, because it also refuses server certificates
   valid for more than 825 days and ones without the serverAuth usage, which a private CA may issue. The name sent
   (SNI) and checked is always the server's own, also through SSH.
-- Servers are tried in order; the first that answers `hello` is used. A replica-set member that isn't the primary
-  leads to the primary it names (`hello.primary`), so writes land there (not with `directConnection=true`, or one host
-  without `replicaSet` in a string); if the primary can't be reached, the member is kept and reads go with
-  `primaryPreferred`. A member of another replica set than `replicaSet` is refused.
+- On the first connection Niu tries the seeds in order. A replica-set member can lead to the primary it names
+  (`hello.primary`). Once authenticated, Niu remembers the set name and `hello.hosts` so it can reach another member
+  even if the only seed goes down. Each new connection checks the set name. Direct connections, including the default
+  for a single non-SRV URI host without `replicaSet`, and load-balanced connections skip this discovery.
+- After losing a primary, Niu polls for up to 12 seconds while a member reports the old primary or none, subject
+  to socket timeouts. A member can advertise a primary address that is unreachable outside Docker. Niu also tries
+  the configured seeds, including mapped ports. If the primary is unreachable, reads use `primaryPreferred` on
+  the working secondary. The next write after five seconds checks the route again. A new election takes precedence.
+- Niu checks the role before a write. If there is no reachable primary, it reports that the write was never sent.
+  Once sending starts, a missing reply leaves the result uncertain. Niu warns the user to check the data before
+  trying again and never resends the write. A disconnect or reported primary change can trigger one retry of an
+  independent read. A read deadline (300 seconds) closes the socket without a retry. Cursor fetches, transaction
+  commands and pipelines containing `$out` or `$merge` are also excluded from retries.
+- To test a disposable set, run the `drivers` self-test with `NIU_MONGO_TEST=1` and `NIU_MONGO_FAILOVER_URL` naming
+  the current primary as the only seed with `replicaSet`. At `READY`, change the primary externally and enter the
+  new primary's `host:port` on stdin. The test holds separate read, write and direct connections across the election.
+- `python3 tools/test-mongo-faults.py` runs the debug build against a disposable three-member set. Set
+  `NIU_MONGO_FAULT_PRIMARY_URL` to the loopback URI with the mapped primary port and `replicaSet`, and
+  `NIU_MONGO_FAULT_SECONDARY_PORT` to the secondary's loopback port. The script cuts an update in half, discards
+  a completed update's reply and delays a find reply. It counts requests and Niu checks the counter on a separate
+  connection. Add `--full-timeout` to exercise the production deadline as well as the short one.
 - Errors say which step failed, with what to try (English, Spanish, Catalan): servers not found (SRV/TXT: "Can't find
   the MongoDB servers of …"), TLS ("TLS handshake with … failed:" then the certificate (unknown issuer, name mismatch
   with the names it carries, expired, not yet valid) or the protocol (the TLS status), or the connection closing
@@ -2078,11 +2237,12 @@ structure, the sidebar and the completion catalog.
   children or Prioritized), each with the queue view's state colour and, when not zero, the jobs in it across the
   queues; one lists the queues with jobs in that state. Not offered: stalled jobs (a worker's bookkeeping set, not a
   state a job is listed in) and repeatable jobs (schedules, not jobs).
-  Colours: green and red (completed, failed) are a vivid pair chosen by eye, `#65C728` / `#65C728` and `#DF1515` /
-  `#FF4D4D`; orange and blue (active, waiting) are the shades the system gives with Increase Contrast (`#C93400` /
+  Colours: green and red (completed, failed) are a vivid pair chosen by eye, the same in light and dark, `#65C728`
+  and `#FF4D4D`; orange and blue (active, waiting) are the shades the system gives with Increase Contrast (`#C93400` /
   `#FFB340`, `#0040DD` / `#409CFF`), on a card `#F7F7F8` / `#262628` with a track `#E3E3E6` / `#3E3E42`. Each part is
-  at least 3:1 on the card and the track and the red text at least 4.5:1 on the card, except the green on a light
-  card, knowingly 2.0:1 (1.7:1 on the track): the bar repeats the card's own text (the self-test computes all of it).
+  at least 3:1 on the card and the track and the red text at least 4.5:1 on the card, except, knowingly, on a light
+  card: the green is 2.0:1 (1.7:1 on the track) and the red 3.05:1 (2.55:1 on the track; its "FAILED n" text too).
+  The bar repeats the card's own text (the self-test computes all of it). The bar is 8 pt with or without glass.
   Counts: `BullService.counts` (one LLEN or ZCARD per state, pipelined), one read per queue on the database's session
   queue, never on the main thread: when the board appears, with Reload (⌘R) and its Refresh button, and every 3 s
   while its Auto refresh is on (as a queue's tab: on by default, a tick skipped while a read is still running;

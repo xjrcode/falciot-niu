@@ -424,10 +424,51 @@ enum SelfTestMongoStaging {
         let none = try? JSONDecoder().decode(MongoSettings.self, from: Data("{}".utf8))
         check(none == MongoSettings(), "settings: a file without them gets the defaults")
         let view = { (json: String) in (try? JSONDecoder().decode(MongoSettings.self, from: Data(json.utf8)))?.defaultView }
-        check(none?.defaultView == "Tree" && view(#"{"defaultView": "JSON"}"#) == "JSON" && view(#"{"defaultView": "Table"}"#) == "Table"
-              && view(#"{"defaultView": "Grid"}"#) == "Tree" && view(#"{"defaultView": 3}"#) == "Tree",
-              "settings: the default document view is read (Tree when missing, unknown or mistyped)")
+        check(none?.defaultView == "Cards" && view(#"{"defaultView": "JSON"}"#) == "JSON" && view(#"{"defaultView": "Table"}"#) == "Table"
+              && view(#"{"defaultView": "Grid"}"#) == "Cards" && view(#"{"defaultView": 3}"#) == "Cards"
+              && view(#"{"defaultView": "Tree"}"#) == "Tree",
+              "settings: the default document view is read (Cards when missing, unknown or mistyped)")
         check(MongoSettings.views == DocViewMode.allCases.map(\.rawValue), "settings: the default view's choices are the tab's views")
+        // A boolean and a date are chosen, not typed (`DocEdit.Pick`): the date control works in seconds.
+        let anId = BSON.int32(1), at: Int64 = 1_700_000_000_123
+        let picked = { (v: BSON) in MongoCollectionModel.fieldEdit(id: anId, [.key("f")], v).pick }
+        let sameSecond = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: 1_700_000_000), original: at).value
+        let another = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: 1_700_000_060), original: at).value
+        let before1970 = MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: -2), original: -1_500).value
+        check(picked(.bool(false)) == .bool(false) && picked(.datetime(at)) == .date(Date(timeIntervalSince1970: 1_700_000_000.123), original: at)
+              && picked(.string("x")) == nil && picked(.int32(3)) == nil && picked(.null) == nil,
+              "edit: a boolean and a date get their own control, anything else its text")
+        check(sameSecond == .datetime(at) && another == .datetime(1_700_000_060_000) && before1970 == .datetime(-1_500)
+              && MongoCollectionModel.DocEdit.Pick.bool(true).value == .bool(true),
+              "edit: a date left on its second keeps its milliseconds, a changed one is whole seconds")
+        // The dates' card (`DateHint`, `DateHover`).
+        check(DateHint.seconds(1999) == 1 && DateHint.seconds(-1) == -1 && DateHint.seconds(-1000) == -1 && DateHint.seconds(-1001) == -2
+                && DateHint.seconds(.min) == Int64.min / 1000 - 1 && DateHint.seconds(.max) == Int64.max / 1000,
+              "dates: the second of a millisecond, at the ends too")
+        check(!DateHint.lines(.min, zone: .gmt, locale: Locale(identifier: "en_GB")).seconds.isEmpty
+                && MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: Double(Int64.max) / 1000), original: .max).value == .datetime(.max)
+                && MongoCollectionModel.DocEdit.Pick.date(Date(timeIntervalSince1970: Double(Int64.min) / 1000), original: .min).value == .datetime(.min),
+              "dates: a date at the ends of Int64 has its card and is edited without a trap")
+        var laughs = "a: &a [x, x, x, x, x, x, x, x, x]\n"
+        for (k, p) in zip("bcdefghij", "abcdefghi") { laughs += "\(k): &\(k) [" + Array(repeating: "*\(p)", count: 9).joined(separator: ", ") + "]\n" }
+        check(EmbeddedText.parse(laughs) == nil, "embedded texts: aliases that open out without end are left as text")
+        check(EmbeddedText.parse(#"{"id": 12345678901234567890}"#) == nil && EmbeddedText.parse(#"{"n": 01}"#) == nil
+                && EmbeddedText.parse(#"{"n": +1}"#) == nil && EmbeddedText.parse(#"{"n": -1.5e3, "m": 0}"#) != nil,
+              "embedded texts: an integer too long, or a number JSON does not write, stays a text")
+        let at2 = { (t: String) in DateHint.parse(t) }
+        check(at2("2023-11-14T22:13:20Z") == .init(ms: 1_700_000_000_000, zoned: true)
+              && at2("2023-11-14 22:13:20.5") == .init(ms: 1_700_000_000_500, zoned: false)
+              && at2("2023-11-15T00:13:20.123+02:00") == .init(ms: 1_700_000_000_123, zoned: true)
+              && at2("2023-11-14 17:13:20-05") == .init(ms: 1_700_000_000_000, zoned: true)
+              && at2("1970-01-01") == .init(ms: 0, zoned: false) && at2("1969-12-31T23:59:59Z")?.ms == -1000
+              && at2("2024-02-29")?.ms == 1_709_164_800_000,
+              "date hint: a text that is a date is read, with its zone or as UTC")
+        check(at2("2023-02-29") == nil && at2("2023-13-01") == nil && at2("2023-11-14T25:00:00Z") == nil && at2("2023-11-14 x") == nil
+              && at2("hello world") == nil && at2("") == nil && at2("2023-11-14T22:13:20Zx") == nil && at2("12345678901") == nil,
+              "date hint: a text that is not a date is not read as one")
+        check(DateHover.instancesRespond(to: NSSelectorFromString("mouseEntered:"))
+              && DateHover.instancesRespond(to: NSSelectorFromString("mouseExited:")),
+              "date hint: a place with a date answers the tracking area's messages")
         check(MongoPrefs.collectionKey(connection: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, db: "shop", collection: "orders")
               == "00000000-0000-0000-0000-000000000001/shop/orders", "settings: pins are kept per connection, database and collection")
     }

@@ -21,6 +21,8 @@ enum MainSheet: Identifiable {
     case importer
     case newGroup(UUID)
     case renameGroup(String)
+    /// New Collection… in a MongoDB database (the connection and its open database).
+    case newCollection(UUID, space: UUID)
     /// Back Up… or Restore… of a connected connection.
     case backup(BackupController)
     /// Duplicate… or Paste Collection… of a MongoDB collection.
@@ -34,6 +36,7 @@ enum MainSheet: Identifiable {
         case .importer: return "import"
         case .newGroup(let id): return "group-\(id)"
         case .renameGroup(let g): return "rename-\(g)"
+        case .newCollection(let c, let s): return "new-collection-\(c)-\(s)"
         case .backup(let b): return "backup-\(b.id)"
         case .collectionCopy(let c): return "collection-copy-\(c.id)"
         }
@@ -331,6 +334,13 @@ final class MainModel {
     }
 
     /// Duplicate… of a collection: the copy goes into the same database.
+    /// New Collection…: creates the empty collection `name` in open database `space` of connection `id` and opens it.
+    func createCollection(_ id: UUID, space: UUID, name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard let ws = workspaces[id], ws.kind == .mongo, let s = ws.space(space), !name.isEmpty else { return }
+        ws.createCollection(name, in: s)
+    }
+
     func openDuplicate(_ id: UUID, database: String, collection: String) {
         guard let ws = workspaces[id], ws.kind == .mongo, ws.state == .ready else { return }
         let c = ws.session.config

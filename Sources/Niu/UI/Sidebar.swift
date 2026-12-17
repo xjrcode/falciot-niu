@@ -355,9 +355,19 @@ extension View {
 
 private struct PathIndent: ViewModifier {
     @Environment(\.sidebarPath) private var path
+    @Environment(\.sidebarDisclosure) private var disclosure
     func body(content: Content) -> some View {
         let _ = MainStallWatch.count("sidebar: leveled modifier")
-        return content.sidebarIndent(level: path.count).frame(maxWidth: .infinity, alignment: .leading).sidebarDensityRow()
+        let row = content.sidebarIndent(level: path.count).frame(maxWidth: .infinity, alignment: .leading)
+        // A folder's label (the Databases not open): a double click opens or closes it, like its chevron. One tap
+        // gesture that reads the click count, as the rows do, so nothing waits for the double-click interval.
+        if let disclosure {
+            row.contentShape(Rectangle())
+                .gesture(TapGesture().onEnded { if NSApp.currentEvent?.clickCount == 2 { disclosure.toggle() } })
+                .sidebarDensityRow()
+        } else {
+            row.sidebarDensityRow()
+        }
     }
 }
 
@@ -1031,6 +1041,7 @@ private struct ItemMenu: View {
             Button("Export…") { model.transferCollection(t.name, export: true, in: space) }
             Button("Import…") { model.transferCollection(t.name, export: false, in: space) }
             Divider()
+            Button("New Collection…") { main.sheet = .newCollection(connectionID, space: space.id) }
             Button("Drop Collection…", role: .destructive) {
                 main.confirmation = Confirmation(title: String(format: L("Drop %@?"), t.name),
                                                  message: L("Every document and index in the collection is removed."),
@@ -1066,6 +1077,7 @@ private struct ItemMenu: View {
     /// A database section: work in it, back it up, close it.
     @ViewBuilder private func spaceItems(_ s: DatabaseSpace) -> some View {
         Button("New Query Tab") { model.openQueryTab(in: s) }
+        if model.kind == .mongo { Button("New Collection…") { main.sheet = .newCollection(connectionID, space: s.id) } }
         Button("Reload") { model.refreshObjects(in: s) }
         PasteCollectionItem(main: main, target: connectionID, database: s.name)
         backupItems(s.name)
@@ -1294,6 +1306,7 @@ private struct SidebarFooter: View {
                 DatabasePicker(model: ws, tag: c.tag)
             }
             Spacer(minLength: 0)
+            if let ws = main.selectedWorkspace, ws.kind != .csv { NewObjectMenu(model: ws) }
             Button { main.openDataFolder() } label: { Image(systemName: "folder") }
                 .buttonStyle(.borderless)
                 .iconControl(L("Open the data folder"), help: L("Open the data folder") + "\n" + (store.folder.path as NSString).abbreviatingWithTildeInPath)
@@ -1307,6 +1320,50 @@ private struct SidebarFooter: View {
     }
 }
 
+
+/// The footer's + button: what can be created on the connection on screen, in its focused database. On a SQL
+/// connection each choice opens a query tab with the statement to fill in and run (`NewObject`); nothing is run by
+/// choosing. MongoDB: New Collection… (asks the name, creates it).
+private struct NewObjectMenu: View {
+    @Environment(MainModel.self) var main
+    let model: WorkspaceModel
+
+    var body: some View {
+        let space = model.space
+        Menu {
+            switch space.session.backend {
+            case .sql:
+                if let d = space.session.sql {
+                    let all = NewObject.available(d.dialect, mariadb: model.kind == .mariadb)
+                    ForEach(all.filter { !$0.isServerLevel }) { o in item(o, d.dialect, space) }
+                    let server = all.filter(\.isServerLevel)
+                    if !server.isEmpty {
+                        Divider()
+                        ForEach(server) { o in item(o, d.dialect, space) }
+                    }
+                    Divider()
+                }
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            case .mongo:
+                Button { main.sheet = .newCollection(model.session.config.id, space: space.id) } label: {
+                    Label(L("New Collection…"), systemImage: "tray")
+                }
+                Divider()
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            case .redis:
+                Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            }
+        } label: { Image(systemName: "plus") }
+        .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize()
+        .iconControl(L("New"), help: L("New table, view, function and more: opens a query with the statement to fill in"))
+    }
+
+    private func item(_ o: NewObject, _ d: SQLDialect, _ space: DatabaseSpace) -> some View {
+        Button { model.openQueryTab(o.template(d, schema: space.currentSchema), in: space) } label: {
+            Label(L(o.rawValue) + "…", systemImage: o.icon)
+        }
+    }
+}
 
 /// Colour dot (the connection's tag) + the database new query tabs use (the focused one); a menu with every database
 /// (the open ones ticked: choosing one brings it forward, choosing another opens it beside them), and the schemas of

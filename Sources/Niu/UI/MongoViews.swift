@@ -56,7 +56,7 @@ enum MongoIDText {
 
 // MARK: - Collection tab
 
-enum DocViewMode: String, CaseIterable { case tree = "Tree", json = "JSON", table = "Table" }
+enum DocViewMode: String, CaseIterable { case cards = "Cards", tree = "Tree", json = "JSON", table = "Table" }
 enum CollectionSection: String, CaseIterable { case documents = "Documents", aggregate = "Aggregate", indexes = "Indexes", stats = "Info" }
 
 /// Documents read from the clipboard, waiting for the person to confirm the insert.
@@ -151,6 +151,14 @@ final class MongoCollectionModel: PendingSource {
     private(set) var resultVersion = 0
     /// When the view was last switched (the checks time the JSON progress against it).
     @ObservationIgnored private(set) var viewModeSince = Date()
+    /// The fields of the documents on screen, for completion in the find's fields (read once per result).
+    @ObservationIgnored private var fieldCache: (version: Int, fields: [MongoCompletion.Field])?
+    func completionFields() -> [MongoCompletion.Field] {
+        if let c = fieldCache, c.version == version { return c.fields }
+        let f = MongoCompletion.fields(docs)
+        fieldCache = (version, f)
+        return f
+    }
     @ObservationIgnored var ask: ((Confirmation) -> Void)?
     /// Save Changes: the window saves every pending change (this tab's and the others').
     @ObservationIgnored var saveAll: (() -> Void)?
@@ -164,13 +172,19 @@ final class MongoCollectionModel: PendingSource {
     /// The review line last clicked (shown selected).
     var reviewSelection: String?
     let treeActions = DocumentTreeActions()
+    let cardActions = DocumentTreeActions()
     var error: String?
     var notice: String?
     /// A find or an aggregate is on its way: the views show `RunningOverlay` (elapsed time, Cancel).
     var running = false
     var elapsed: TimeInterval = 0
+    /// The size of the documents the last find brought, in bytes (the bar under them says it).
+    var received = 0
     /// When the request shown as running started.
     var runStarted: Date?
+    /// The driver's byte count when the running request started; `runReceived` is what has arrived since.
+    @ObservationIgnored private var runBase: Int64 = 0
+    func runReceived() -> Int64 { driver.received.value - runBase }
     /// The count of the last find, asked after its page is shown (the page does not wait for it).
     var counting = false
     /// Bumped by every find and aggregate and by Cancel: an answer that comes back with an older number is dropped.
@@ -203,6 +217,30 @@ final class MongoCollectionModel: PendingSource {
         var title: String
         var text: String
         var mode: Mode
+        /// The text is a string's own text, line breaks and all, saved as typed (not shell syntax to parse).
+        var plain = false
+        /// A boolean or a date is chosen with a control, so only a valid one can be set; nil: the text is edited
+        /// (also after Edit as Text, the way to another type or to null).
+        var pick: Pick?
+        enum Pick: Equatable {
+            case bool(Bool)
+            /// The date chosen (to the second) and the value's own milliseconds, kept when the second is not changed.
+            case date(Date, original: Int64)
+
+            var value: BSON {
+                switch self {
+                case .bool(let b): return .bool(b)
+                case .date(let d, let original):
+                    // (A date at the ends of Int64 does not fit back from a Double: it stays what it was.)
+                    guard let ms = Int64(exactly: (d.timeIntervalSince1970 * 1000).rounded()) else { return .datetime(original) }
+                    // The control works in seconds: the same second is the same value, milliseconds and all.
+                    let s = DateHint.seconds(ms)
+                    if s == DateHint.seconds(original) { return .datetime(original) }
+                    let (whole, over) = s.multipliedReportingOverflow(by: 1000)
+                    return .datetime(over ? original : whole)
+                }
+            }
+        }
         /// `replace` and `setField` are staged (saved with Save Changes); `insert` is sent at once.
         enum Mode { case replace(BSON), insert, setField(BSON, [MongoStep]) }
         var staged: Bool { if case .insert = mode { return false }; return true }
@@ -222,6 +260,23 @@ final class MongoCollectionModel: PendingSource {
     func userRun() { guarded { [weak self] in self?.run() } }
     /// Find (the button, ⌘↩, Return in a query field): asks first when there are staged edits.
     func userFind(resetPage: Bool = false) { guarded { [weak self] in self?.find(resetPage: resetPage) } }
+
+    /// The query builder's conditions, fields and sort, kept while the tab lives (`MongoQueryBuilderView`).
+    var builder = MongoQueryBuilder.State()
+
+    /// Writes the builder's find, projection and sort into their fields (replacing what they had) and runs it.
+    func applyBuilder() {
+        let known = MongoQueryBuilder.fields(docs)
+        let t = MongoQueryBuilder.texts(builder, samples: Dictionary(known.map { ($0.path, $0.sample) }, uniquingKeysWith: { a, _ in a }))
+        guarded { [weak self] in
+            guard let self else { return }
+            self.filterText = t.filter
+            self.projectionText = t.projection
+            self.sortText = t.sort
+            if let n = Int(self.builder.limit.trimmingCharacters(in: .whitespaces)), (1...PageSizeMenu.maxRows).contains(n) { self.limit = n }
+            self.find(resetPage: true)
+        }
+    }
 
     func run() {
         switch section {
@@ -252,15 +307,27 @@ final class MongoCollectionModel: PendingSource {
         do { return try MongoJSON.parseDocument(t) } catch { throw DBError("\(L(what)): \(error.localizedDescription)") }
     }
 
+    /// The sort of a find whose Sort field is empty, from Settings › Default sort: newest first (`{ _id: -1 }`, served by
+    /// the `_id` index) for "Primary key, descending"; none otherwise, since the server's own order of a collection is
+    /// already the order of insertion and a sort would only give the planner a reason to leave a filter's index.
+    nonisolated static func defaultSort(_ setting: TableSettings.DefaultSort) -> BSONDocument? {
+        setting == .keyDescending ? try? MongoJSON.parseDocument("{ _id: -1 }") : nil
+    }
+
     /// The find of the tab without paging (or the whole collection): what Copy All and Export read.
     func querySpec(wholeCollection: Bool = false) throws -> MongoQuerySpec {
         var q = MongoQuerySpec(db: db, collection: collection)
         if wholeCollection { return q }
         q.filter = try parseOptional(filterText, "Filter") ?? BSONDocument()
         q.projection = try parseOptional(projectionText, "Projection")
-        q.sort = try parseOptional(sortText, "Sort")
+        q.sort = try parseOptional(sortText, "Sort") ?? Self.defaultSort(TablePrefs.value.defaultSort)
         return q
     }
+
+    /// How long the server may spend counting what a filter matches. A filter no index serves (a regular expression
+    /// in the middle of a text, say) reads the whole collection to count; the page is there already, and the session
+    /// sends one thing at a time, so a long count would hold the next find back. Past the limit there is no total.
+    nonisolated static let countLimitMS = 4_000
 
     func find(resetPage: Bool = false) {
         if resetPage { self.skip = 0 }
@@ -269,7 +336,7 @@ final class MongoCollectionModel: PendingSource {
         do {
             filter = try parseOptional(filterText, "Filter") ?? BSONDocument()
             proj = try parseOptional(projectionText, "Projection")
-            sort = try parseOptional(sortText, "Sort")
+            sort = try parseOptional(sortText, "Sort") ?? Self.defaultSort(TablePrefs.value.defaultSort)
         } catch { self.error = error.localizedDescription; return }
         hasFilter = !filter.isEmpty
         let token = begin()
@@ -282,6 +349,8 @@ final class MongoCollectionModel: PendingSource {
                 guard token == runToken else { return }   // cancelled, or a newer request
                 running = false
                 elapsed = Date().timeIntervalSince(start)
+                // What came: the documents' size as the server sends them (BSON).
+                received = list.reduce(0) { $0 + $1.encode().count }
                 serverDocs = list
                 resultVersion += 1
                 docs = list.map { staging.current($0) }
@@ -298,7 +367,7 @@ final class MongoCollectionModel: PendingSource {
                 // The count after the page, so a slow count never holds the page back.
                 counting = true
                 let n = try? await session.perform(origin: .user) { () -> Int in
-                    filter.isEmpty ? try d.estimatedCount(db: db, coll: c) : try d.count(db: db, coll: c, filter: filter)
+                    filter.isEmpty ? try d.estimatedCount(db: db, coll: c) : try d.count(db: db, coll: c, filter: filter, maxTimeMS: Self.countLimitMS)
                 }
                 guard token == runToken else { return }
                 total = n
@@ -319,6 +388,7 @@ final class MongoCollectionModel: PendingSource {
         counting = false
         error = nil
         runStarted = Date()
+        runBase = driver.received.value
         return runToken
     }
 
@@ -448,6 +518,8 @@ final class MongoCollectionModel: PendingSource {
         switch viewMode {
         case .tree:
             treeActions.reveal(doc: i, steps: line.path)
+        case .cards:
+            cardActions.reveal(doc: i, steps: line.path)
         case .json:
             json.reveal(doc: i, dotted: line.dotted)
         case .table:
@@ -649,7 +721,7 @@ final class MongoCollectionModel: PendingSource {
         }
         if marks.deleted.contains(i) { error = MongoStaging.Problem.deleted.localizedDescription; return }
         let v = MongoDrill.value(in: docs[i], steps) ?? .null
-        editing = DocEdit(title: String(format: L("Set %@"), steps.dotted), text: MongoJSON.format(v), mode: .setField(id, steps))
+        editing = Self.fieldEdit(id: id, steps, v)
     }
 
     func filterBy(_ n: DocNode) { filter(path: n.path, value: n.value) }
@@ -660,6 +732,20 @@ final class MongoCollectionModel: PendingSource {
             self.filterText = "{ \(MongoJSON.quote(path.joined(separator: "."))): \(MongoJSON.format(value, pretty: false)) }"
             self.find(resetPage: true)
         }
+    }
+
+    /// The sheet that sets one value: a string is edited as its own text (real line breaks, no quotes or escapes),
+    /// anything else in shell syntax.
+    static func fieldEdit(id: BSON, _ steps: [MongoStep], _ v: BSON) -> DocEdit {
+        let title = String(format: L("Set %@"), steps.dotted)
+        if case .string(let text) = v { return DocEdit(title: title, text: text, mode: .setField(id, steps), plain: true) }
+        var edit = DocEdit(title: title, text: MongoJSON.format(v), mode: .setField(id, steps))
+        switch v {
+        case .bool(let b): edit.pick = .bool(b)
+        case .datetime(let ms): edit.pick = .date(Date(timeIntervalSince1970: Double(ms) / 1000), original: ms)
+        default: break
+        }
+        return edit
     }
 
     /// Returns an error message to show in the sheet, or nil when the edit was staged (or the insert sent).
@@ -683,7 +769,9 @@ final class MongoCollectionModel: PendingSource {
             } else { return parseError(edit.text) }
             write("Insert") { d, db, c in String(format: L("Documents inserted: %d"), try d.insert(db: db, coll: c, docs: docs)) }
         case .setField(let id, let path):
-            guard let v = try? MongoJSON.parse(edit.text) else { return parseError(edit.text) }
+            guard let v = edit.pick?.value ?? (edit.plain ? BSON.string(edit.text) : try? MongoJSON.parse(edit.text)) else {
+                return parseError(edit.text)
+            }
             guard let shown = docs.first(where: { $0["_id"] == id }) else { return L("The document is no longer on this page.") }
             var s = staging
             do { try s.set(shown, at: path, to: v, seq: PendingSeq.next()) } catch { return error.localizedDescription }
@@ -821,6 +909,7 @@ final class MongoCollectionModel: PendingSource {
         drill.append(l)
         drillFilter = ""
         drillSort = nil
+        tableSelection = []
         showDrill(restore: nil)
     }
 
@@ -835,6 +924,8 @@ final class MongoCollectionModel: PendingSource {
         savedStates = Array(savedStates.prefix(n))
         drillFilter = ""
         drillSort = nil
+        // The grid puts the level's selection back without reporting it: the panel takes it from the same state.
+        tableSelection = state?.selection ?? []
         if drilled {
             showDrill(restore: state)
         } else {
@@ -928,7 +1019,123 @@ final class MongoCollectionModel: PendingSource {
     private func editDrilled(_ full: [MongoStep], value: BSON?) {
         guard let l = drill.last, let id = l.id else { error = L("This document has no _id, so it cannot be saved back."); return }
         if let i = document(l)?.index, marks.deleted.contains(i) { error = MongoStaging.Problem.deleted.localizedDescription; return }
-        editing = DocEdit(title: String(format: L("Set %@"), full.dotted), text: MongoJSON.format(value ?? .null), mode: .setField(id, full))
+        editing = Self.fieldEdit(id: id, full, value ?? .null)
+    }
+
+    // MARK: document panel (Table view)
+
+    /// The panel beside the Table view's grid, as the Row panel of a table: the selected row's value field by field.
+    var showDetail = true
+    var detailSearch = ""
+    @ObservationIgnored var detailWidth: CGFloat = 280
+    /// The rows selected in the Table view's grid, at the level shown.
+    var tableSelection = IndexSet()
+
+    /// One field of the panel. `id` names the document and the path, so a field of another row is another view and
+    /// text typed and not committed never lands in the row selected next.
+    struct PanelField: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var type: String
+        /// What an editor starts from: a string's own text, anything else in shell syntax on one line.
+        var text: String
+        var kind: GridCellKind
+        var doc: BSON?
+        var path: [MongoStep]
+        var value: BSON
+        var container: Bool
+        /// An array's element: listed in its own order whatever the field order chosen.
+        var indexed: Bool
+        /// Edited in the panel; false for `_id`, a marked-for-deletion document, one without `_id`, and text too long
+        /// to edit in a field (a click opens the sheet).
+        var editable: Bool
+        /// Has a staged change.
+        var edited: Bool
+        var isString: Bool { if case .string = value { return true }; return false }
+    }
+    /// The panel never lists more fields than this (an array of a hundred thousand numbers is read in the grid), and
+    /// edits in place text up to this long.
+    static let panelLimit = 1_000
+    static let panelTextLimit = 20_000
+
+    /// What the panel shows: the selected document, or at a drilled level the selected row's value, with its path
+    /// from the document root.
+    private func panelTarget() -> (doc: Int, path: [MongoStep], value: BSON)? {
+        guard tableSelection.count == 1, let r = tableSelection.first else { return nil }
+        guard let l = drill.last else { return docs.indices.contains(r) ? (r, [], .document(docs[r])) : nil }
+        guard let (i, d) = document(l), let rel = drillPath(row: r, column: nil),
+              let v = MongoDrill.value(in: d, l.path + rel) else { return nil }
+        return (i, l.path + rel, v)
+    }
+
+    var panelHasRow: Bool { panelTarget() != nil }
+
+    /// The fields of the selected value: a document's fields, an array's elements, or the one scalar. `hidden`: how
+    /// many are left out past `panelLimit`. The search keeps those whose name or value contains it; `alphabetical`
+    /// sorts a document's fields by name (an array keeps its order).
+    func panelFields(alphabetical: Bool) -> (shown: [PanelField], hidden: Int) {
+        guard let t = panelTarget(), docs.indices.contains(t.doc) else { return ([], 0) }
+        let id = docs[t.doc]["_id"], gone = marks.deleted.contains(t.doc)
+        let key = id.map { MongoJSON.format($0, pretty: false) } ?? "#\(t.doc)"
+        var out: [PanelField] = []
+        func add(_ name: String, _ v: BSON, _ p: [MongoStep], indexed: Bool) {
+            let kind = MongoTable.cell(v).1
+            var text: String
+            if case .string(let s) = v { text = s } else { text = MongoDrill.canDrill(v) ? MongoTablePreview.text(v, max: 200) : MongoJSON.format(v, pretty: false) }
+            let long = text.utf8.count > Self.panelTextLimit
+            if long { text = String(text.prefix(Self.panelTextLimit)) + "…" }
+            out.append(PanelField(id: key + "/" + p.dotted, name: name, type: MongoDrill.typeLabel(v), text: text, kind: kind, doc: id,
+                                  path: p, value: v, container: MongoDrill.canDrill(v), indexed: indexed,
+                                  editable: id != nil && !gone && !long && p.first != .key("_id") && !p.isEmpty,
+                                  edited: marks.touches(t.doc, p)))
+        }
+        switch t.value {
+        case .document(let d): for (k, e) in d.elements { add(k, e, t.path + [.key(k)], indexed: false) }
+        case .array(let a): for (i, e) in a.enumerated() { add(MongoStep.index(i).crumb, e, t.path + [.index(i)], indexed: true) }
+        default: add(t.path.last?.crumb ?? "value", t.value, t.path, indexed: true)
+        }
+        let q = detailSearch.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+            out = out.filter { $0.name.range(of: q, options: opts) != nil || $0.text.range(of: q, options: opts) != nil }
+        }
+        if alphabetical, out.first?.indexed == false {
+            out.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        let hidden = max(0, out.count - Self.panelLimit)
+        return (Array(out.prefix(Self.panelLimit)), hidden)
+    }
+
+    private func panelDoc(_ f: PanelField) -> Int? {
+        guard let id = f.doc else { return nil }
+        return docs.firstIndex { $0["_id"] == id }
+    }
+
+    /// A click on a field that is not edited in place: a document or array opens as a level of the Table view (the
+    /// breadcrumb leads back); `_id` opens the whole document, as its cell does; anything else opens the sheet.
+    func openPanelField(_ f: PanelField) {
+        guard let i = panelDoc(f) ?? panelTarget()?.doc, docs.indices.contains(i) else { return }
+        if f.container { push(DrillLevel(id: docs[i]["_id"], docIndex: i, path: f.path)); return }
+        if f.path == [.key("_id")] || f.path.isEmpty { editDocument(i); return }
+        editField(i, steps: f.path)
+    }
+
+    /// Text committed in a field of the panel: staged as a `$set`, like an edit in the sheet. A string stays a string,
+    /// exactly as typed; any other value is read as shell syntax (so `null`, `42`, `true`, `ISODate('…')`, and a
+    /// quoted text to turn it into a string). Returns the problem to show under the field, or nil.
+    func setPanelField(_ f: PanelField, text: String) -> String? {
+        guard let i = panelDoc(f) else { return L("The document is no longer on this page.") }
+        let v: BSON
+        if f.isString { v = .string(text) } else {
+            do { v = try MongoJSON.parse(text) } catch { return error.localizedDescription }
+        }
+        guard v != f.value else { return nil }
+        var st = staging
+        do { try st.set(docs[i], at: f.path, to: v, seq: PendingSeq.next()) } catch { return error.localizedDescription }
+        staging = st
+        error = nil
+        applyStaging()
+        return nil
     }
 
     func sortDrilled(column: Int, ascending: Bool) {
@@ -1350,30 +1557,45 @@ struct MongoCollectionView: View {
                 switch mode {
                 case .tree:
                     DocumentTree(docs: model.docs, version: model.version, marks: model.marks, pins: model.pins,
+                                 compact: TablePrefs.value.mongoTreeCompact,
                                  onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue($0) },
                                  onDuplicate: { model.duplicate($0) }, onDelete: { model.delete($0) },
                                  onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
                                  onTogglePin: { model.togglePin($0) }, onRemoveField: { model.removeField($0) },
                                  onRestore: { model.delete($0) }, actions: model.treeActions)
+                case .cards:
+                    DocumentCards(docs: model.docs, version: model.version, marks: model.marks, pins: model.pins,
+                                  compact: TablePrefs.value.mongoTreeCompact, raw: TablePrefs.value.mongoCardsRaw,
+                                  onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue($0) },
+                                  onDuplicate: { model.duplicate($0) }, onDelete: { model.delete($0) },
+                                  onFilterBy: { model.filterBy($0) }, onPaste: { model.pasteFromClipboard() },
+                                  onTogglePin: { model.togglePin($0) }, onRemoveField: { model.removeField($0) },
+                                  onRestore: { model.delete($0) }, actions: model.cardActions)
                 case .json:
                     MongoJSONView(controller: model.json, docs: model.docs, version: model.version, marks: model.marks,
-                                  result: model.resultVersion,
+                                  result: model.resultVersion, lineBreaks: TablePrefs.value.mongoJSONLineBreaks,
                                   onEditDocument: { model.editDocument($0) }, onEditValue: { model.editValue(doc: $0, dotted: $1) },
                                   onPaste: { model.pasteFromClipboard() })
                     .overlay { JSONBuildingOverlay(progress: model.json.progress) }
                 case .table:
+                    SidePaneSplit(edge: .trailing, width: model.detailWidth, minWidth: 200, maxWidth: 560, showSide: model.showDetail,
+                                  onResize: { model.detailWidth = $0 }) {
+                        MongoRowPanel(model: model)
+                    } main: {
                     VStack(spacing: 0) {
                         if model.drilled {
-                            DrillBar(model: model)
-                            Divider()
+                            DrillBar(model: model).glassBand()
+                            Divider().bandDivider()
                         }
                         DataGrid(data: model.shownGrid, callbacks: model.drilled
                             ? GridCallbacks(
+                                onSelect: { model.tableSelection = $0 },
                                 onSort: { model.sortDrilled(column: $0, ascending: $1) },
                                 onDoubleClickCell: { model.drillCell(row: $0, column: $1) },
                                 rowMenu: { model.drillRowMenu(rows: $0, column: $1) },
                                 onEscape: { model.drillBack() })
                             : GridCallbacks(
+                                onSelect: { model.tableSelection = $0 },
                                 onSort: { model.sort(column: $0, ascending: $1) },
                                 onDoubleClickCell: { model.editCell(row: $0, column: $1) },
                                 rowMenu: { model.tableRowMenu(rows: $0, column: $1) },
@@ -1385,12 +1607,13 @@ struct MongoCollectionView: View {
                         // (`GridData.restore`) and is not kept.
                         .remembers(model.drilled ? nil : "documents")
                     }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if model.running {
-                    RunningOverlay(started: model.runStarted, what: L("Reading the documents…")) { model.cancelRun() }
+                    RunningOverlay(started: model.runStarted, what: L("Reading the documents…"), received: { model.runReceived() }) { model.cancelRun() }
                 } else if model.docs.isEmpty, model.version > 0 || model.error != nil {
                     ResultEmptyState(failed: model.error != nil, filtered: model.hasFilter)
                 }
@@ -1422,13 +1645,32 @@ struct MongoCollectionView: View {
                 // One button, the one that does something now: Expand All while something is folded (JSON) or
                 // nothing is open (tree), Collapse All otherwise. The context menus keep both.
                 if model.viewMode == .json {
+                    let on = TablePrefs.value.mongoJSONLineBreaks
+                    Button { TablePrefs.update { $0.mongoJSONLineBreaks = !on } } label: { Image(systemName: "text.append") }
+                        .iconControl(L("Line Breaks in Strings"), help: on ? L("Show strings as JSON writes them (\\n)") : L("Show the line breaks of strings as lines"))
+                        .foregroundStyle(on ? Color.accentColor : Color.primary)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                 }
-                if model.viewMode == .tree {
+                if model.viewMode == .cards {
+                    let raw = TablePrefs.value.mongoCardsRaw
+                    Button { TablePrefs.update { $0.mongoCardsRaw = !raw } } label: { Image(systemName: "curlybraces") }
+                        .iconControl(L("Raw Values"), help: raw ? L("Values written for reading: dates, links, text without quotes")
+                                                                : L("Raw values: as the shell writes them"))
+                        .accessibilityAddTraits(raw ? .isSelected : [])
+                }
+                if model.viewMode == .tree || model.viewMode == .cards {
+                    let compact = TablePrefs.value.mongoTreeCompact
+                    Button { TablePrefs.update { $0.mongoTreeCompact = !compact } } label: {
+                        Image(systemName: compact ? "textformat.size.larger" : "textformat.size.smaller")
+                    }
+                    .iconControl(L("Compact Rows"), help: compact ? L("Comfortable rows: larger text") : L("Compact rows: smaller text, more of the document on screen"))
+                    .accessibilityAddTraits(compact ? .isSelected : [])
                     // As in the JSON view; ⌥-click on a triangle does it for one document or value.
-                    FoldAllButton(expands: !model.treeActions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
+                    let actions = model.viewMode == .tree ? model.treeActions : model.cardActions
+                    FoldAllButton(expands: !actions.foldState.on, expandHelp: L("Expand All (⌥-click a triangle: everything under it)"),
                                   collapseHelp: L("Collapse All (⌥-click a triangle: everything under it)"),
-                                  expand: { model.treeActions.expandAll() }, collapse: { model.treeActions.collapseAll() })
+                                  expand: { actions.expandAll() }, collapse: { actions.collapseAll() })
                 }
                 if model.viewMode == .table, model.table.hiddenColumns > 0 {
                     Text(verbatim: String(format: L("%d more columns not shown"), model.table.hiddenColumns)).foregroundStyle(.secondary)
@@ -1436,6 +1678,12 @@ struct MongoCollectionView: View {
                 Spacer()
                 OffsetChip(offset: model.skip) { model.goTo(skip: 0) }
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                Text(verbatim: "·").foregroundStyle(.secondary)
+                ElapsedText(seconds: model.elapsed).lineLimit(1).layoutPriority(1)
+                if model.received > 0 {
+                    Text(verbatim: "· " + formatBytes(Int64(model.received))).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                        .help(L("Size of the documents received"))
+                }
                 Button { model.goTo(skip: model.skip - model.limit) } label: { Image(systemName: "chevron.left") }.disabled(model.skip == 0)
                     .iconControl(L("Previous page"))
                 Button { model.goTo(skip: model.skip + model.limit) } label: { Image(systemName: "chevron.right") }
@@ -1443,47 +1691,111 @@ struct MongoCollectionView: View {
                     .iconControl(L("Next page"))
                 PageSizeMenu(presets: MongoCollectionModel.pageSizes, limit: model.limit, offset: model.skip,
                              choose: { model.setPageSize($0) }, apply: { model.setPage(limit: $0, skip: $1) })
+                if model.viewMode == .table {
+                    Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
+                        .accessibilityAddTraits(model.showDetail ? .isSelected : [])
+                }
             }
         }
     }
 
     private var rangeText: String {
         let from = model.skip
-        let ms = String(format: L("%d ms"), Int(model.elapsed * 1000))
-        if model.docs.isEmpty { return L("No documents") + " · " + ms }
-        if let t = model.total { return String(format: L("%d–%d of %d"), from + 1, from + model.docs.count, t) + " · " + ms }
+        if model.docs.isEmpty { return L("No documents") }
+        if let t = model.total { return String(format: L("%d–%d of %d"), from + 1, from + model.docs.count, t) }
         let range = String(format: L("%d–%d"), from + 1, from + model.docs.count)
-        return range + (model.counting ? " · " + L("counting…") : "") + " · " + ms
+        return range + (model.counting ? " · " + L("counting…") : "")
+    }
+}
+
+/// A field of the find (filter, projection, sort): a small code editor, so it is coloured and can take several
+/// lines; it grows with its text up to `maxHeight`. Return (or ⌘↩) runs the find; ⇧↩ or ⌥↩ is a new line. It
+/// completes the names of the fields of the documents on screen and the operators (`MongoCompletion`).
+private struct QueryEditor: View {
+    @Binding var text: String
+    let prompt: String
+    var maxHeight: CGFloat = 90
+    var fields: () -> [MongoCompletion.Field] = { [] }
+    let run: () -> Void
+    @State private var height: CGFloat = 27
+
+    var body: some View {
+        CodeEditor(text: $text, language: .javascript, onRun: run, returnRuns: true, onContentHeight: { h in
+            let next = min(max(27, h), maxHeight)
+            if abs(next - height) > 0.5 { height = next }
+        }, completion: { text, cursor in MongoCompletion.suggest(text: text, cursor: cursor, fields: fields()) })
+        .frame(height: height)
+        .overlay(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(verbatim: prompt).font(Theme.codeMono).foregroundStyle(.tertiary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.18)))
     }
 }
 
 private struct QueryFields: View {
     @Bindable var model: MongoCollectionModel
-    @State private var more = false
+    @State private var building = false
+    @State private var limitText = ""
+    @State private var skipText = ""
+
+    private func sync() {
+        limitText = String(model.limit)
+        skipText = String(model.skip)
+    }
+
+    /// Find, with the skip and limit typed: a new limit starts from the first document unless a skip was typed too.
+    private func submit() {
+        func number(_ t: String, _ range: ClosedRange<Int>) -> Int? {
+            Int(t.trimmingCharacters(in: .whitespaces)).flatMap { range.contains($0) ? $0 : nil }
+        }
+        let l = number(limitText, 1...PageSizeMenu.maxRows) ?? model.limit
+        let s = number(skipText, 0...PageSizeMenu.maxOffset) ?? model.skip
+        if s != model.skip { model.setPage(limit: l, skip: s) }
+        else if l != model.limit { model.setPage(limit: l, skip: 0) }
+        else { model.userFind(resetPage: true) }
+        sync()
+    }
 
     var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text(verbatim: "find").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
-                TextField("", text: $model.filterText, prompt: Text(verbatim: "{ field: 'value' }"))
-                    .font(Theme.codeMono).textFieldStyle(.roundedBorder)
-                    .onSubmit { model.userFind(resetPage: true) }
-                Button { more.toggle() } label: { Image(systemName: more ? "chevron.up" : "slider.horizontal.3") }
-                    .buttonStyle(.borderless).iconControl(L("Projection and sort"))
-                Button("Find") { model.userFind(resetPage: true) }.keyboardShortcut(.return, modifiers: .command).primaryButton()
+        func label(_ t: String, bold: Bool = false) -> some View {
+            Text(verbatim: t).font(.system(size: 11, weight: bold ? .semibold : .regular, design: .monospaced)).foregroundStyle(.secondary).padding(.top, 7)
+        }
+        return VStack(spacing: 5) {
+            HStack(alignment: .top, spacing: 6) {
+                label("find", bold: true).frame(width: 74, alignment: .trailing)
+                QueryEditor(text: $model.filterText, prompt: "{ field: 'value' }", maxHeight: 190, fields: { model.completionFields() }, run: submit)
+                Button { building.toggle() } label: { Image(systemName: "wand.and.stars").foregroundStyle(.primary) }
+                    .buttonStyle(.borderless)
+                    .iconControl(L("Build Query"), help: L("Build the find, the fields returned and the sort from fields, operators and values"))
+                    .appPopover(isPresented: $building, arrowEdge: .bottom) {
+                        MongoQueryBuilderView(model: model) { building = false }
+                    }
+                    .padding(.top, 5)
+                Button("Find", action: submit).keyboardShortcut(.return, modifiers: .command).primaryButton()
+                    .help(L("Find (⌘↩). Return in the fields makes a new line."))
             }
-            if more || !model.projectionText.isEmpty || !model.sortText.isEmpty {
-                HStack(spacing: 6) {
-                    Text(verbatim: "projection").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 74, alignment: .trailing)
-                    TextField("", text: $model.projectionText, prompt: Text(verbatim: "{ name: 1, _id: 0 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit { model.userFind(resetPage: true) }
-                    Text(verbatim: "sort").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                    TextField("", text: $model.sortText, prompt: Text(verbatim: "{ createdAt: -1 }"))
-                        .font(Theme.codeMono).textFieldStyle(.roundedBorder).onSubmit { model.userFind(resetPage: true) }
-                }
+            HStack(alignment: .top, spacing: 6) {
+                label("projection").frame(width: 74, alignment: .trailing)
+                QueryEditor(text: $model.projectionText, prompt: "{ name: 1, _id: 0 }", maxHeight: 90, fields: { model.completionFields() }, run: submit)
+                label("sort")
+                QueryEditor(text: $model.sortText, prompt: "{ createdAt: -1 }", maxHeight: 90, fields: { model.completionFields() }, run: submit)
+                label("skip")
+                TextField("", text: $skipText, prompt: Text(verbatim: "0"))
+                    .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 76).onSubmit(submit)
+                    .accessibilityLabel(Text(verbatim: "skip")).padding(.top, 2)
+                label("limit")
+                TextField("", text: $limitText, prompt: Text(verbatim: "50"))
+                    .font(Theme.codeMono).textFieldStyle(.roundedBorder).frame(width: 64).onSubmit(submit)
+                    .accessibilityLabel(Text(verbatim: "limit")).padding(.top, 2)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
+        .onAppear(perform: sync)
+        .onChange(of: model.limit) { _, _ in sync() }
+        .onChange(of: model.skip) { _, _ in sync() }
     }
 }
 
@@ -1492,7 +1804,10 @@ private struct AggregatePane: View {
     var body: some View {
         VSplitView {
             VStack(spacing: 0) {
-                CodeEditor(text: $model.pipelineText, language: .javascript, onRun: { model.aggregate() })
+                CodeEditor(text: $model.pipelineText, language: .javascript, onRun: { model.aggregate() },
+                           completion: { text, cursor in
+                               MongoCompletion.suggest(text: text, cursor: cursor, fields: model.completionFields(), pipeline: true)
+                           })
                 Divider()
                 BottomBar {
                     Button { model.aggregate() } label: { Label("Run Pipeline", systemImage: "play.fill") }
@@ -1504,7 +1819,7 @@ private struct AggregatePane: View {
             DocumentTree(docs: model.aggDocs, version: model.aggVersion).frame(minHeight: 150)
                 .overlay {
                     if model.running {
-                        RunningOverlay(started: model.runStarted, what: L("Running the pipeline…")) { model.cancelRun() }
+                        RunningOverlay(started: model.runStarted, what: L("Running the pipeline…"), received: { model.runReceived() }) { model.cancelRun() }
                     } else if model.aggDocs.isEmpty, model.aggRan || model.error != nil {
                         ResultEmptyState(failed: model.error != nil, filtered: true)
                     }
@@ -1568,19 +1883,31 @@ struct DocumentEditorSheet: View {
                     .buttonStyle(.borderless)
                     .iconControl(L("Close"), help: L("Close without saving (Esc)"))
             }
-            Text("Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            CodeEditor(text: $edit.text, language: .javascript)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(problem == nil ? Color(nsColor: .separatorColor) : .red))
+            if let pick = edit.pick {
+                picker(pick)
+                Spacer(minLength: 0)
+            } else {
+                Text(edit.plain ? "Text: saved as a string exactly as typed, line breaks included."
+                     : "Shell syntax works: ObjectId('…'), ISODate('…'), NumberLong(…), unquoted keys, comments.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                CodeEditor(text: $edit.text, language: edit.plain ? .plain : .javascript)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(problem == nil ? Color(nsColor: .separatorColor) : .red))
+            }
             HStack {
                 if let p = problem { Text(verbatim: p).foregroundStyle(.red).font(.caption).lineLimit(2) }
                 else if edit.staged {
                     Text("Not written yet: the change waits for Save Changes (⌘S).").foregroundStyle(.secondary).font(.caption).lineLimit(2)
                 }
                 Spacer()
-                Button("Format") {
-                    if let v = try? MongoJSON.parse(edit.text) { edit.text = MongoJSON.format(v); problem = nil }
-                    else { problem = (try? MongoJSON.parse(edit.text)).map { _ in "" } ?? parseMessage() }
+                if let pick = edit.pick {
+                    // The way to another type, or to null: the value as text, in shell syntax.
+                    Button("Edit as Text") { edit.text = MongoJSON.format(pick.value); edit.pick = nil }
+                        .help(L("Write the value in shell syntax, to set another type or null"))
+                } else if !edit.plain {
+                    Button("Format") {
+                        if let v = try? MongoJSON.parse(edit.text) { edit.text = MongoJSON.format(v); problem = nil }
+                        else { problem = (try? MongoJSON.parse(edit.text)).map { _ in "" } ?? parseMessage() }
+                    }
                 }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(edit.staged ? "Apply" : "Insert") {
@@ -1592,9 +1919,30 @@ struct DocumentEditorSheet: View {
         .padding(18)
         // Never taller than the window it hangs from (a sheet taller than its window runs off the bottom of the screen
         // and takes its buttons with it): a long value scrolls inside the editor, the buttons stay at the bottom.
-        .frame(minWidth: 480, idealWidth: 640, maxWidth: 1100,
-               minHeight: min(300, Self.room), idealHeight: min(520, Self.room), maxHeight: Self.room)
+        .frame(minWidth: 480, idealWidth: edit.pick == nil ? 640 : 480, maxWidth: 1100,
+               minHeight: min(edit.pick == nil ? 300 : 170, Self.room),
+               idealHeight: min(edit.pick == nil ? 520 : 170, Self.room), maxHeight: Self.room)
         .onExitCommand { dismiss() }
+    }
+
+    /// A boolean is one of two; a date is a date the control holds valid.
+    @ViewBuilder private func picker(_ pick: MongoCollectionModel.DocEdit.Pick) -> some View {
+        switch pick {
+        case .bool(let b):
+            Text("Boolean: choose true or false.").font(.system(size: 11)).foregroundStyle(.secondary)
+            SegmentedPicker(selection: Binding(get: { b }, set: { edit.pick = .bool($0) }),
+                            options: [(true, "true"), (false, "false")])
+                .frame(width: 180)
+        case .date(let d, let original):
+            Text(verbatim: String(format: L("Date and time in your time zone (%@)."), TimeZone.current.identifier))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            DateField(date: Binding(get: { d }, set: { edit.pick = .date($0, original: original) }))
+                .fixedSize()
+            if case .datetime(let ms) = pick.value, let iso = MongoJSON.isoString(ms: ms) {
+                Text(verbatim: "UTC  " + iso).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
     }
 
     /// The height a sheet can take: the window's content height, less a margin; the screen's when there is no window.
@@ -1606,6 +1954,34 @@ struct DocumentEditorSheet: View {
 
     private func parseMessage() -> String {
         do { _ = try MongoJSON.parse(edit.text); return "" } catch { return error.localizedDescription }
+    }
+}
+
+/// A date and its time to the second, typed part by part or stepped: it never holds a date that does not exist.
+private struct DateField: NSViewRepresentable {
+    @Binding var date: Date
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSDatePicker {
+        let p = NSDatePicker()
+        p.datePickerStyle = .textFieldAndStepper
+        p.datePickerElements = [.yearMonthDay, .hourMinuteSecond]
+        p.dateValue = date
+        p.target = context.coordinator
+        p.action = #selector(Coordinator.changed(_:))
+        return p
+    }
+
+    func updateNSView(_ p: NSDatePicker, context: Context) {
+        context.coordinator.parent = self
+        if p.dateValue != date { p.dateValue = date }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: DateField
+        init(_ parent: DateField) { self.parent = parent }
+        @objc func changed(_ sender: NSDatePicker) { parent.date = sender.dateValue }
     }
 }
 
@@ -1633,6 +2009,9 @@ final class MongoShellModel {
     var running = false
     var elapsed: TimeInterval = 0
     var runStarted: Date?
+    /// The driver's byte count when the running request started; `runReceived` is what has arrived since.
+    @ObservationIgnored private var runBase: Int64 = 0
+    func runReceived() -> Int64 { driver.received.value - runBase }
     /// A command has come back at least once (for the empty state).
     var ran = false
     @ObservationIgnored private var runToken = 0
@@ -1669,6 +2048,7 @@ final class MongoShellModel {
         notice = nil
         let start = Date()
         runStarted = start
+        runBase = driver.received.value
         Task {
             do {
                 let (result, newDB) = try await session.perform(origin: .user) { () -> (MongoShellResult, String) in
@@ -1766,7 +2146,7 @@ struct MongoShellView: View {
                     }
                     if let n = model.notice { NoticeBanner(text: n) { model.notice = nil } }
                     if model.running {
-                        RunningOverlay(started: model.runStarted, what: L("Running…")) { model.cancelRun() }
+                        RunningOverlay(started: model.runStarted, what: L("Running…"), received: { model.runReceived() }) { model.cancelRun() }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let o = model.output {
                         CodeEditor(text: .constant(o), language: .javascript, editable: false)
@@ -1782,6 +2162,7 @@ struct MongoShellView: View {
                     } else {
                         switch model.viewMode {
                         case .tree: DocumentTree(docs: model.docs, version: model.version)
+                        case .cards: DocumentCards(docs: model.docs, version: model.version)
                         case .json: MongoJSONView(controller: model.json, docs: model.docs, version: model.version)
                             .overlay { JSONBuildingOverlay(progress: model.json.progress) }
                         case .table: DataGrid(data: model.table.grid, callbacks: GridCallbacks(headerMenu: { model.tableHeaderMenu(column: $0) })).widths("shell|\(ObjectIdentifier(model).hashValue)", persist: false)
@@ -1799,7 +2180,7 @@ struct MongoShellView: View {
                         }
                         Spacer()
                         if model.output == nil { Text(verbatim: String(format: L("%d documents"), model.docs.count)).foregroundStyle(.secondary) }
-                        Text(verbatim: String(format: L("%d ms"), Int(model.elapsed * 1000))).monospacedDigit().foregroundStyle(.secondary)
+                        ElapsedText(seconds: model.elapsed)
                     }
                 }
                 .frame(minHeight: 150)
@@ -1866,6 +2247,9 @@ struct CrumbLink: View {
 struct RunningOverlay: View {
     let started: Date?
     let what: String
+    /// What has arrived from the server since the request started (asked every second; nil: no size line). It tells
+    /// a slow server (nothing arrives) from a large answer (it keeps growing).
+    var received: (() -> Int64)? = nil
     let cancel: () -> Void
 
     var body: some View {
@@ -1874,8 +2258,14 @@ struct RunningOverlay: View {
             Text(verbatim: what).font(.callout.weight(.medium))
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let s = max(0, Int(context.date.timeIntervalSince(started ?? context.date)))
-                Text(verbatim: s < 60 ? String(format: L("%d s"), s) : String(format: L("%d min %02d s"), s / 60, s % 60))
-                    .monospacedDigit().foregroundStyle(.secondary)
+                // One under the other: a timeline's views are otherwise laid one over the other.
+                VStack(spacing: 3) {
+                    Text(verbatim: s < 60 ? String(format: L("%d s"), s) : String(format: L("%d min %02d s"), s / 60, s % 60))
+                    if let n = received?(), n >= 1024 {
+                        Text(verbatim: String(format: L("%@ received"), formatBytes(n))).font(.caption)
+                    }
+                }
+                .monospacedDigit().foregroundStyle(.secondary)
             }
             Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
         }
@@ -1937,7 +2327,7 @@ struct DocViewStack<Content: View>: View {
 
     var body: some View {
         ZStack {
-            ForEach([DocViewMode.tree, .table], id: \.self) { m in
+            ForEach([DocViewMode.tree, .cards, .table], id: \.self) { m in
                 if made.contains(m) || (made.isEmpty && m == mode) {   // the tab's first view: in the first frame
                     content(m)
                         .environment(\.docViewHidden, mode != m)

@@ -171,6 +171,9 @@ enum SelfTestTable {
 
         // Settings decode field by field; a file without the section gets the defaults.
         let s = try? JSONDecoder().decode(TableSettings.self, from: Data("{\"defaultSort\":\"keyDescending\",\"unknown\":1}".utf8))
+        check(MongoCollectionModel.defaultSort(.keyDescending).map { MongoJSON.format($0, pretty: false) }?.replacingOccurrences(of: " ", with: "").contains("_id:-1") == true
+              && MongoCollectionModel.defaultSort(.keyAscending) == nil && MongoCollectionModel.defaultSort(.none) == nil,
+              "default sort: a MongoDB find without a sort asks for _id descending only when Settings says descending")
         check(s?.defaultSort == .keyDescending && s?.filterColumn == TableSettings().filterColumn && s?.filterNewRowTicked == TableSettings().filterNewRowTicked,
               "filter settings: decoded field by field")
         check(TableTabModel.orderClause(.postgres, sort: nil, primaryKey: ["id"], keyAscending: false) == "\"id\" DESC"

@@ -190,7 +190,13 @@ struct DBError: LocalizedError, CustomStringConvertible {
     var message: String
     /// The server's SQLSTATE, when it sends one (PostgreSQL).
     var sqlState: String?
-    init(_ message: String, sqlState: String? = nil) { self.message = message; self.sqlState = sqlState }
+    /// Set only when socket I/O observed a disconnect. A local deadline leaves this false.
+    let connectionLost: Bool
+    init(_ message: String, sqlState: String? = nil, connectionLost: Bool = false) {
+        self.message = message
+        self.sqlState = sqlState
+        self.connectionLost = connectionLost
+    }
     var errorDescription: String? { message }
     var description: String { message }
 }
