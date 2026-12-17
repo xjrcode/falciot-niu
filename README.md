@@ -64,6 +64,10 @@ Several databases of one server open side by side, each with its own tabs.
 - A fast grid with a row panel beside it.
 - **Filters without typing SQL:** column, operator and value rows joined with AND or OR, raw SQL when you need it,
   and "Filter by This Value" from a right-click on a cell. A table's filters and sort are remembered.
+- **Default sort:** by key ascending, descending (the newest first) or none, for every table without a sort of its
+  own (Settings › Rows). A MongoDB find with an empty Sort follows it too.
+- **Dates explain themselves:** rest the pointer on a date, in any grid or document, and a card says how long ago it
+  was, the moment in UTC and in your Mac's time zone, and its timestamp; a click copies a line.
 - **Foreign keys you can follow:** jump to the referenced row, or see the rows that point at this one.
 - **Your columns:** choose which columns a table reads, drag titles to reorder them; both are remembered per table.
 - **Export and import:** CSV, JSON and SQL INSERT out; CSV in, with a dry run before anything is written.
@@ -91,7 +95,7 @@ Several databases of one server open side by side, each with its own tabs.
 
 ## MongoDB
 
-![MongoDB](docs/img/mongo-tree-light.png)
+![MongoDB](docs/img/mongo-cards-light.png)
 
 A collection opens in four ways, switched with one control, sharing the same colours and staged edits:
 
@@ -100,8 +104,16 @@ A collection opens in four ways, switched with one control, sharing the same col
 - **JSON:** coloured Extended JSON with line numbers, folding and find.
 - **Table:** sort from a header, flatten an object into columns, drill into an object or array at any depth.
 
-Plus filters in shell syntax (`ObjectId('…')`, `ISODate('…')`, unquoted keys), a shell, aggregations, indexes, import
-and export (JSON, NDJSON, CSV), and copying a collection from one server to another with every type, `_id` and index.
+![The card of a date](docs/img/dates-light.png)
+
+Plus filters in shell syntax (`ObjectId('…')`, `ISODate('…')`, unquoted keys) with completion of field names and
+operators, a query builder, a shell, aggregations, indexes, import and export (JSON, NDJSON, CSV), and copying a
+collection from one server to another with every type, `_id` and index.
+
+- **Texts that are JSON or YAML** open like an object in the cards.
+- **A boolean is edited with true or false and a date with a date picker.**
+- **Replica sets:** Niu follows the primary through an election; a write whose reply was lost is never sent twice.
+- **While a request runs** its card shows the time and how much of the answer has arrived.
 
 ## Redis and queues
 
@@ -139,7 +151,7 @@ An assistant on your Mac can list connections, look at tables and run queries th
 
 ## Look and feel
 
-Built with SwiftUI and AppKit. Light or dark, tabs on top or on the side, a sidebar in three densities, one font for
+Built with SwiftUI and AppKit. Light or dark, tabs on top or on the side (also from a tab's menu), a sidebar in three densities, one font for
 data and another for code, and optional **Liquid Glass** panels (Settings › Appearance). English, Spanish and Catalan.
 
 ## Install
