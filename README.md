@@ -62,6 +62,8 @@ Several databases of one server open side by side, each with its own tabs.
 ![Rows](docs/img/filters-light.png)
 
 - A fast grid with a row panel beside it.
+- Under the results, how long the query took (the exact milliseconds in its tooltip) and, in MongoDB, the size of
+  what it brought.
 - **Filters without typing SQL:** column, operator and value rows joined with AND or OR, raw SQL when you need it,
   and "Filter by This Value" from a right-click on a cell. A table's filters and sort are remembered.
 - **Default sort:** by key ascending, descending (the newest first) or none, for every table without a sort of its
@@ -102,7 +104,8 @@ A collection opens in four ways, switched with one control, sharing the same col
 - **Cards:** one card per document, its plain fields beside its objects and arrays, values written for reading.
 - **Tree:** each value with its BSON type, any field pinned as a column, values edited in place.
 - **JSON:** coloured Extended JSON with line numbers, folding and find.
-- **Table:** sort from a header, flatten an object into columns, drill into an object or array at any depth.
+- **Table:** sort from a header, flatten an object into columns, drill into an object or array at any depth, with a
+  Row panel whose fields are edited in place.
 
 ![The card of a date](docs/img/dates-light.png)
 
@@ -130,6 +133,7 @@ command outside a short list of harmless ones stops the restore until you decide
 ## Connections
 
 - **Environment tags** from Local to Production, a sidebar section per environment, and groups.
+- **A `+` in the sidebar** creates tables, views, functions, users and collections.
 - **SSH tunnels** through your Mac's own `ssh`: your config, aliases, ProxyJump, the agent and known_hosts work as in
   Terminal.
 - **TLS, verified:** the server's certificate and name are checked; a self-signed server needs an explicit,
@@ -167,6 +171,7 @@ Niu can update itself, with [Sparkle](https://sparkle-project.org): Niu › Chec
 yes when Niu asks on its second launch (Settings › General changes it). Only a new version is offered, never a rebuild
 of the one you have, and only a download signed with Niu's own update key is installed. Each
 update is signed and notarised like the first download.
+The update window lists what changed in that version and in every version since the one you have.
 
 ## Build it yourself
 
