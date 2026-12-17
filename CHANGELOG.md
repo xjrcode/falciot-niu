@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.6
+
+- **Default sort, in Settings.** Settings › Rows › Default sort sets the order of a table that has no sort of its own: by key ascending, by key descending (the newest first) or none. A MongoDB find with an empty Sort field follows it too, by `_id`.
+- **While a MongoDB request runs** its card says, under the time, how much of the answer has arrived, so a slow server can be told from a large answer.
+- A tab's context menu offers horizontal or vertical tabs, without opening Settings.
+- MongoDB replica sets: Niu follows the primary through an election or its loss instead of failing or waiting; a read is tried again once, and a write whose reply was lost is never sent twice: the message says that the server may have applied it.
+- Drivers: a connection that drops is recovered without repeating a statement that may have run; several corrections to catalog queries and to how values of SQLite, CSV, Redis, BigQuery and MongoDB are read; MongoDB passwords with special characters sign in with SCRAM-SHA-256.
+
 ## 0.3.5
 
 - **Liquid Glass, if you like it.** Settings › Appearance › Liquid Glass › Glass panels turns the tab strip, each tab's header, the filter bar and the bottom bars into floating glass panels. Off by default.
