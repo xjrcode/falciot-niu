@@ -1814,6 +1814,9 @@ final class DocCardRowView: NeutralRowView {
                 b.stroke()
             }
         }
+        // The shared label is in no window, so it keeps the appearance the app had when it was made: after a change of
+        // theme (or of the Mac's own, light by day and dark by night) it drew dark mode's texts on a light card.
+        if CardCell.drawLabel.appearance?.name != effectiveAppearance.name { CardCell.drawLabel.appearance = effectiveAppearance }
         // The texts are drawn as strings, where a label would put them (two points in from its frame's sides). A
         // header's right end is measured as its label is, to sit on the same baseline.
         var sided: (size: NSSize, baseline: CGFloat)?
