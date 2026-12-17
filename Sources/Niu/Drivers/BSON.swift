@@ -63,7 +63,8 @@ func bsonHexNibble(_ c: UInt8) -> UInt8? {
 
 enum BSON: Equatable, Sendable {
     case double(Double), string(String), document(BSONDocument), array([BSON]), binary(UInt8, Data), undefined,
-         objectId(ObjectId), bool(Bool), datetime(Int64), null, regex(String, String), javascript(String),
+         objectId(ObjectId), bool(Bool), datetime(Int64), null, regex(String, String), dbPointer(String, ObjectId),
+         javascript(String), symbol(String), codeWithScope(String, BSONDocument),
          int32(Int32), timestamp(UInt32, UInt32), int64(Int64), decimal128([UInt8]), minKey, maxKey
 
     var typeName: String {
@@ -79,7 +80,10 @@ enum BSON: Equatable, Sendable {
         case .datetime: return "Date"
         case .null: return "Null"
         case .regex: return "Regex"
+        case .dbPointer: return "DBPointer"
         case .javascript: return "JavaScript"
+        case .symbol: return "Symbol"
+        case .codeWithScope: return "JavaScript with scope"
         case .int32: return "Int32"
         case .timestamp: return "Timestamp"
         case .int64: return "Int64"
@@ -101,7 +105,7 @@ enum BSON: Equatable, Sendable {
         switch self {
         case .int32(let v): return Int(v)
         case .int64(let v): return Int(v)
-        case .double(let v) where v.isFinite: return Int(v)
+        case .double(let v) where v.isFinite: return Int(exactly: v.rounded(.towardZero))
         case .bool(let b): return b ? 1 : 0
         default: return nil
         }
@@ -134,7 +138,10 @@ enum BSON: Equatable, Sendable {
         case let (.bool(x), .bool(y)): return x == y
         case let (.datetime(x), .datetime(y)): return x == y
         case let (.regex(p1, o1), .regex(p2, o2)): return p1 == p2 && o1 == o2
+        case let (.dbPointer(ns1, id1), .dbPointer(ns2, id2)): return ns1 == ns2 && id1 == id2
         case let (.javascript(x), .javascript(y)): return x == y
+        case let (.symbol(x), .symbol(y)): return x == y
+        case let (.codeWithScope(x, a), .codeWithScope(y, b)): return x == y && a == b
         case let (.int32(x), .int32(y)): return x == y
         case let (.timestamp(t1, i1), .timestamp(t2, i2)): return t1 == t2 && i1 == i2
         case let (.int64(x), .int64(y)): return x == y
@@ -236,7 +243,17 @@ struct BSONDocument: Equatable, Sendable {
         case .null: head(0x0A)
         case .regex(let p, let o):
             head(0x0B); w.cstring(cstr(p)); w.cstring(String(cstr(o).sorted()))
+        case .dbPointer(let ns, let id):
+            head(0x0C); writeString(ns, into: &w); w.append(id.bytes)
         case .javascript(let s): head(0x0D); writeString(s, into: &w)
+        case .symbol(let s): head(0x0E); writeString(s, into: &w)
+        case .codeWithScope(let code, let scope):
+            head(0x0F)
+            let start = w.bytes.count
+            w.i32le(0)
+            writeString(code, into: &w)
+            write(scope, into: &w)
+            patch(&w, at: start, Int32(w.bytes.count - start))
         case .int32(let i): head(0x10); w.i32le(i)
         case .timestamp(let t, let i): head(0x11); w.u32le(i); w.u32le(t)
         case .int64(let i): head(0x12); w.i64le(i)
@@ -298,14 +315,16 @@ struct BSONDocument: Equatable, Sendable {
         case 0x0C: // DBPointer (deprecated)
             let ns = try readString(&r)
             let oid = ObjectId(raw: try r.take(12))
-            return .document(BSONDocument([("$ref", .string(ns)), ("$id", .objectId(oid))]))
+            return .dbPointer(ns, oid)
         case 0x0D: return .javascript(try readString(&r))
-        case 0x0E: return .string(try readString(&r)) // symbol
-        case 0x0F: // code with scope: keep the code
-            _ = try r.i32le()
+        case 0x0E: return .symbol(try readString(&r))
+        case 0x0F:
+            let start = r.pos
+            let length = Int(try r.i32le())
             let code = try readString(&r)
-            _ = try readDocument(&r, depth: depth + 1)
-            return .javascript(code)
+            let scope = try readDocument(&r, depth: depth + 1)
+            guard r.pos - start == length else { throw DBError("Invalid BSON code with scope length") }
+            return .codeWithScope(code, scope)
         case 0x10: return .int32(try r.i32le())
         case 0x11:
             let i = try r.u32le()

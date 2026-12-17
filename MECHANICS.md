@@ -1972,10 +1972,27 @@ structure, the sidebar and the completion catalog.
   name only when there are none): Apple's TLS server policy is not used, because it also refuses server certificates
   valid for more than 825 days and ones without the serverAuth usage, which a private CA may issue. The name sent
   (SNI) and checked is always the server's own, also through SSH.
-- Servers are tried in order; the first that answers `hello` is used. A replica-set member that isn't the primary
-  leads to the primary it names (`hello.primary`), so writes land there (not with `directConnection=true`, or one host
-  without `replicaSet` in a string); if the primary can't be reached, the member is kept and reads go with
-  `primaryPreferred`. A member of another replica set than `replicaSet` is refused.
+- On the first connection Niu tries the seeds in order. A replica-set member can lead to the primary it names
+  (`hello.primary`). Once authenticated, Niu remembers the set name and `hello.hosts` so it can reach another member
+  even if the only seed goes down. Each new connection checks the set name. Direct connections, including the default
+  for a single non-SRV URI host without `replicaSet`, and load-balanced connections skip this discovery.
+- After losing a primary, Niu polls for up to 12 seconds while a member reports the old primary or none, subject
+  to socket timeouts. A member can advertise a primary address that is unreachable outside Docker. Niu also tries
+  the configured seeds, including mapped ports. If the primary is unreachable, reads use `primaryPreferred` on
+  the working secondary. The next write after five seconds checks the route again. A new election takes precedence.
+- Niu checks the role before a write. If there is no reachable primary, it reports that the write was never sent.
+  Once sending starts, a missing reply leaves the result uncertain. Niu warns the user to check the data before
+  trying again and never resends the write. A disconnect or reported primary change can trigger one retry of an
+  independent read. A read deadline (300 seconds) closes the socket without a retry. Cursor fetches, transaction
+  commands and pipelines containing `$out` or `$merge` are also excluded from retries.
+- To test a disposable set, run the `drivers` self-test with `NIU_MONGO_TEST=1` and `NIU_MONGO_FAILOVER_URL` naming
+  the current primary as the only seed with `replicaSet`. At `READY`, change the primary externally and enter the
+  new primary's `host:port` on stdin. The test holds separate read, write and direct connections across the election.
+- `python3 tools/test-mongo-faults.py` runs the debug build against a disposable three-member set. Set
+  `NIU_MONGO_FAULT_PRIMARY_URL` to the loopback URI with the mapped primary port and `replicaSet`, and
+  `NIU_MONGO_FAULT_SECONDARY_PORT` to the secondary's loopback port. The script cuts an update in half, discards
+  a completed update's reply and delays a find reply. It counts requests and Niu checks the counter on a separate
+  connection. Add `--full-timeout` to exercise the production deadline as well as the short one.
 - Errors say which step failed, with what to try (English, Spanish, Catalan): servers not found (SRV/TXT: "Can't find
   the MongoDB servers of …"), TLS ("TLS handshake with … failed:" then the certificate (unknown issuer, name mismatch
   with the names it carries, expired, not yet valid) or the protocol (the TLS status), or the connection closing

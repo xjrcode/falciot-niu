@@ -1578,6 +1578,13 @@
 
 /* MongoDB through SSH, mongodb+srv://, TLS certificates */
 "%@ belongs to the replica set %@, not to %@ (replicaSet)." = "%@ pertany al replica set %@, no a %@ (replicaSet).";
+"%@ did not report the requested replica set %@ (replicaSet)." = "%@ no ha indicat que formi part del conjunt de rèpliques sol·licitat %@ (replicaSet).";
+"The connection was lost before the command was sent." = "S’ha perdut la connexió abans d’enviar l’ordre.";
+"MongoDB may have applied the write. Check the data before trying again." = "És possible que MongoDB hagi aplicat l’escriptura. Comprova les dades abans de tornar-ho a provar.";
+"MongoDB has no reachable primary. The write was not sent. Check the addresses in the connection string." = "No es pot accedir al primari de MongoDB. No s’ha enviat l’escriptura. Revisa les adreces de la cadena de connexió.";
+"COPY with STDIN or STDOUT is not supported." = "No s'admet COPY amb STDIN ni STDOUT.";
+"loadBalanced=true requires one host and cannot be combined with replicaSet, directConnection=true or a positive srvMaxHosts." = "loadBalanced=true requereix un sol servidor i no es pot combinar amb replicaSet, directConnection=true ni un valor positiu de srvMaxHosts.";
+"The server does not support loadBalanced=true." = "El servidor no admet loadBalanced=true.";
 "%@ closed the connection before answering (%@)." = "%@ ha tancat la connexió abans de respondre (%@).";
 "%@ holds no certificate (PEM or DER)" = "%@ no conté cap certificat (PEM o DER)";
 "CA certificate" = "Certificat de la CA";

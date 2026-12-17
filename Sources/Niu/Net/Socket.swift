@@ -51,6 +51,8 @@ final class Socket {
     deinit { close() }
 
     var isOpen: Bool { connection != nil }
+    /// Only a failure known before submitting a query allows a transparent reconnect.
+    var canSend: Bool { isOpen && !wire.hasFailed }
 
     /// `tlsLater`: the protocol talks in plain text before `startTLS` (PostgreSQL's SSLRequest,
     /// MySQL's SSL request, SQL Server's PRELOGIN).
@@ -397,6 +399,7 @@ private final class Wire: @unchecked Sendable {
     var currentMode: Mode { locked { mode } }
     var isUndecided: Bool { locked { mode == .undecided } }
     var hasInput: Bool { locked { !inbox.isEmpty } }
+    var hasFailed: Bool { locked { failure != nil } }
     var handshakeFraming: TLSFraming? { locked { framing } }
 
     // MARK: connection and framer events
@@ -475,7 +478,7 @@ private final class Wire: @unchecked Sendable {
     func take(from c: NWConnection?, until deadline: Date) throws -> [UInt8] {
         cond.lock()
         while inbox.isEmpty {
-            if let f = failure { cond.unlock(); throw DBError(f.readMessage) }
+            if let f = failure { cond.unlock(); throw DBError(f.readMessage, connectionLost: true) }
             if let c, !receiving, mode == .direct || mode == .kept {
                 receiving = true
                 cond.unlock()
@@ -535,7 +538,7 @@ private final class Wire: @unchecked Sendable {
 
     private func issue() throws -> Int {
         try locked {
-            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
             issued += 1
             return issued
         }
@@ -546,7 +549,7 @@ private final class Wire: @unchecked Sendable {
             while done < ticket && failure == nil {
                 if !cond.wait(until: deadline) && done < ticket { throw DBError("Connection lost while sending (timed out)") }
             }
-            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))") }
+            if done < ticket, let f = failure { throw DBError("Connection lost while sending (\(f.reason))", connectionLost: true) }
         }
     }
 }
