@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.7
+
+- Faster grids with many columns: moving the pointer over the rows and scrolling a wide table do much less work.
+- Grid: after dragging a column to another place every value stays under its own title, and a text cut short shows more of itself as soon as its column is made wider.
+
 ## 0.3.6
 
 - **Default sort, in Settings.** Settings › Rows › Default sort sets the order of a table that has no sort of its own: by key ascending, by key descending (the newest first) or none. A MongoDB find with an empty Sort field follows it too, by `_id`.
