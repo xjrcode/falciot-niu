@@ -19,7 +19,7 @@ import AppKit
 /// bull-jobs (ScreenshotQueueBoard.swift, invented queues and no server), and the development aids mongo:host:port[/db],
 /// redis:host:port, redis-keys:host:port. Also run-band (two statements, the band behind the one Run would send).
 /// Extra flags: `--appearance light|dark`, `--lang en|es|ca`, `--glass` (Liquid Glass panels on; only a screen
-/// capture shows them).
+/// capture shows them), `--translucent` (Translucent sidebar on).
 @MainActor
 enum ScreenshotRunner {
     /// Steps that wait for something (a connection to be ready) before they run.
@@ -72,6 +72,7 @@ enum ScreenshotRunner {
         // `--switch-lang es`: changes the language as Settings does, after launch, to check the live switch.
         if let lang = AppDelegate.argument("--switch-lang") { app.store.settings.language = lang }
         if CommandLine.arguments.contains("--glass") { app.store.settings.liquidGlass = true }
+        if CommandLine.arguments.contains("--translucent") { app.store.settings.translucentSidebar = true }
         // NIU_SCREENSHOT_SIDEBAR_DENSITY=cosy|compact: any scene with the sidebar at that density.
         if let d = ProcessInfo.processInfo.environment["NIU_SCREENSHOT_SIDEBAR_DENSITY"].flatMap(SidebarDensity.init(rawValue:)) {
             app.store.settings.sidebarDensity = d.rawValue

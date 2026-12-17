@@ -1,6 +1,121 @@
 import SwiftUI
 import AppKit
 
+/// What lies behind the sidebar's search field, header, list and footer.
+/// - Translucent sidebar (Settings › Appearance › Sidebar): the desktop, blurred (a behind-window material) instead
+///   of the system's own sidebar surface.
+/// - Glass panels (Settings › Appearance › Liquid Glass): the sidebar is one floating panel, `inset` points inside
+///   the column on every side (title bar included, so the window buttons are on it), with `radius` corners. The
+///   system draws the column as an edge-to-edge surface with a divider line at its right; nothing public insets it
+///   or removes the line, so the column is covered with the window's colour and the panel is drawn over that, and
+///   `SidebarDividerCover` hides the line. No system view is looked for or changed.
+///   The list blurs what scrolls under its header and footer, the panel behind them included, which smeared the
+///   panel's corners: the surround of the panel and its hairline edge are therefore drawn again in front of the
+///   content (`SidebarPanelSurround`), where they take no click.
+/// Values, not branches: switching either setting keeps the list (its scroll position, its rows) as it is.
+struct SidebarSurface: ViewModifier {
+    let floating: Bool
+    let translucent: Bool
+    static let inset: CGFloat = 6
+    static let radius: CGFloat = 16
+    static var gap: Color { Color(nsColor: .windowBackgroundColor) }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(floating || translucent ? .hidden : .automatic)
+            .padding([.horizontal, .bottom], floating ? Self.inset : 0)
+            .background {
+                if floating {
+                    ZStack {
+                        Self.gap
+                        Group {
+                            if translucent {
+                                BehindWindowMaterial(radius: Self.radius)
+                            } else {
+                                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
+                            }
+                        }
+                        .padding(Self.inset)
+                    }
+                    .ignoresSafeArea()
+                } else if translucent {
+                    BehindWindowMaterial(radius: 0).ignoresSafeArea()
+                }
+            }
+            .overlay {
+                if floating {
+                    ZStack {
+                        SidebarPanelSurround(inset: Self.inset, radius: Self.radius)
+                            .fill(Self.gap, style: FillStyle(eoFill: true))
+                        RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                            .padding(Self.inset)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// The column around the floating panel: everything but the panel's rounded rectangle (filled even-odd).
+private struct SidebarPanelSurround: Shape {
+    let inset: CGFloat
+    let radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var p = Path(rect)
+        p.addPath(RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect.insetBy(dx: inset, dy: inset)))
+        return p
+    }
+}
+
+/// The desktop behind the window, blurred, as the system's sidebar material. Rounded through the view's own mask
+/// image: a behind-window material is not clipped by a layer mask or a SwiftUI clip shape.
+private struct BehindWindowMaterial: NSViewRepresentable {
+    let radius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .sidebar
+        v.blendingMode = .behindWindow
+        v.state = .followsWindowActiveState
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        guard radius > 0 else { v.maskImage = nil; return }
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        v.maskImage = image
+    }
+}
+
+/// Where the sidebar ends and the content starts, in the window: kept outside `MainView`'s own state so that dragging
+/// the sidebar redraws only `SidebarDividerCover`.
+@Observable @MainActor final class SidebarEdge {
+    var x: CGFloat = 0
+}
+
+/// With the sidebar floating: a line of the gap's colour over the split view's divider, which lies in the last point
+/// of the sidebar column in front of both columns. Never takes a click, so the edge is still dragged to resize.
+private struct SidebarDividerCover: View {
+    let edge: SidebarEdge
+    var body: some View {
+        if edge.x > 1 {
+            SidebarSurface.gap.frame(width: 1).frame(maxHeight: .infinity)
+                .offset(x: edge.x - 1)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 /// The one window: connections in the sidebar, the connection on screen (its tabs) in the content area.
 struct MainView: View {
     @Environment(MainModel.self) var main
@@ -10,6 +125,7 @@ struct MainView: View {
     /// redraw the window on every frame.
     @State private var detailInset: CGFloat = 0
     @State private var lockedDismissed = false
+    @State private var sidebarEdge = SidebarEdge()
     /// Where the content may start with the sidebar hidden: past the traffic lights (to about 76 pt) and the system
     /// sidebar toggle the title bar shows after them (96 to 132 pt), with a gap.
     nonisolated static let hiddenSidebarClearance: CGFloat = 142
@@ -22,6 +138,7 @@ struct MainView: View {
         // toggle) must keep the system's style.
         NavigationSplitView(columnVisibility: $bound.columnVisibility) {
             SidebarView()
+                .modifier(SidebarSurface(floating: store.settings.liquidGlass, translucent: store.settings.translucentSidebar))
                 .buttonStyle(SecondaryButtonStyle())
                 // The column's part of the title bar (beside the traffic lights and the sidebar toggle) is top band.
                 .background { TitleBarArea(titleBarOnly: true).ignoresSafeArea() }
@@ -40,6 +157,7 @@ struct MainView: View {
                     let x = g.frame(in: .global).minX
                     return x < 200 ? max(0, MainView.hiddenSidebarClearance - x) : 0
                 } action: { detailInset = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { sidebarEdge.x = $0 }
         }
         .searchable(text: $bound.search, placement: .sidebar, prompt: Text("Search connections and tables"))
         .navigationTitle(windowTitle)
@@ -52,6 +170,7 @@ struct MainView: View {
             if let s = c.secondary { Button(s.title) { main.confirmation = nil; s.action() } }
             Button("Cancel", role: .cancel) { main.confirmation = nil }
         } message: { c in Text(verbatim: c.message) }
+        .overlay(alignment: .topLeading) { if store.settings.liquidGlass { SidebarDividerCover(edge: sidebarEdge) } }
         .overlay(alignment: .bottom) { bannerView }
     }
 

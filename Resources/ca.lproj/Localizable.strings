@@ -2217,8 +2217,10 @@
 "Nothing has run yet. Statements show here as they are sent, also on connections that are not open in the window." = "Encara no s'ha executat res. Les sentències apareixen aquí a mesura que s'envien, també en connexions que no estan obertes a la finestra.";
 "Kept in memory only, until Niu quits." = "Només a la memòria, fins que es tanca Niu.";
 "Liquid Glass" = "Liquid Glass";
+"Translucent sidebar" = "Barra lateral translúcida";
+"The desktop shows, blurred, behind the sidebar. Applied at once." = "L'escriptori es veu, difuminat, darrere la barra lateral. S'aplica a l'instant.";
 "Glass panels" = "Panells de vidre";
-"The tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once." = "La barra de pestanyes, la capçalera de cada pestanya, la barra de filtres i les barres inferiors són panells de vidre flotants en lloc de bandes planes. S'aplica a l'instant.";
+"The sidebar, the tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once." = "La barra lateral, la barra de pestanyes, la capçalera de cada pestanya, la barra de filtres i les barres inferiors són panells de vidre flotants en lloc de bandes planes. S'aplica a l'instant.";
 "Boolean: choose true or false." = "Booleà: tria true o false.";
 "Date and time in your time zone (%@)." = "Data i hora a la teva zona horària (%@).";
 "Edit as Text" = "Edita com a text";

@@ -198,6 +198,20 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   glass panel (radius 14, no outline except under the pointer; each card's own, since a glass container around the
   grid draws the glass over the text) and its bar a lit tube (a highlight along the top) instead of the flat one, both 8 pt; a
   job's detail header is a glass panel too. The MongoDB Table view's breadcrumb bar (`DrillBar`) is a glass panel as well.
+  The sidebar is one floating panel too (`SidebarSurface` in MainView.swift): 6 pt inside its column on every side,
+  the title bar included (the window buttons and the sidebar toggle are on it), 16 pt corners, a hairline edge. The
+  system draws the sidebar column edge to edge with a divider line at its right and offers nothing public to inset
+  it or to remove the line, and no system view is looked for or changed: the column is covered with the window's
+  colour, the panel (`glassEffect`) is drawn over that behind the list, and a 1 pt line of the same colour, drawn
+  from the window's root in front of the split view (`SidebarDividerCover`, placed by the content column's left
+  edge, taking no click so the edge still resizes), hides the divider. The list blurs what scrolls under its header
+  and footer, the panel included, which smeared its corners: the panel's surround and edge are drawn again in front
+  of the content (`SidebarPanelSurround`).
+- Translucent sidebar (Settings › Appearance › Sidebar, `translucentSidebar` in the settings, off by default): the
+  desktop shows, blurred, behind the sidebar (an `NSVisualEffectView`, sidebar material, behind-window blending,
+  in place of the list's own background). With Glass panels on it is the floating panel's surface, rounded by the
+  view's mask image (a behind-window material ignores layer masks and clip shapes). `--translucent` turns it on in a
+  screenshot run.
 - The MongoDB Table view has a Row panel like a table's (`MongoRowPanel`, toggled from the bottom bar, width dragged
   200–560): with one row selected it lists the document's fields (at a drilled level, the selected row's value: a
   document's fields, an array's elements, or the one scalar), each with its type, in the document's order or A–Z (the

@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.8
+
+- **Translucent sidebar.** Settings › Appearance › Sidebar › Translucent sidebar lets the desktop show, blurred, behind the sidebar. Off by default.
+- Liquid Glass: with Glass panels on, the sidebar is a floating panel too, with rounded corners and no line between it and the content.
+
 ## 0.3.7
 
 - Faster grids with many columns: moving the pointer over the rows and scrolling a wide table do much less work.

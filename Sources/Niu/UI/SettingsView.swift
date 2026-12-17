@@ -337,7 +337,7 @@ struct AppearanceSettings: View {
             }
             SettingCard(title: L("Liquid Glass")) {
                 SettingRow(title: L("Glass panels"),
-                           detail: L("The tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once.")) {
+                           detail: L("The sidebar, the tab strip, each tab's header, the filter bar and the bottom bars are floating glass panels instead of flat bands. Applied at once.")) {
                     Toggle("", isOn: Binding(get: { store.settings.liquidGlass },
                                              set: { store.settings.liquidGlass = $0; store.settings.save() }))
                         .toggleStyle(.switch)
@@ -358,6 +358,12 @@ struct AppearanceSettings: View {
                            detail: L("A database's tables, views, functions and other objects in folders by type. Off, they are one alphabetical list, each with its own icon. Also in View › Group Objects by Type.")) {
                     Toggle("", isOn: Binding(get: { store.settings.sidebarGroupObjects },
                                              set: { store.settings.sidebarGroupObjects = $0; store.settings.save() }))
+                        .toggleStyle(.switch)
+                }
+                SettingRow(title: L("Translucent sidebar"),
+                           detail: L("The desktop shows, blurred, behind the sidebar. Applied at once.")) {
+                    Toggle("", isOn: Binding(get: { store.settings.translucentSidebar },
+                                             set: { store.settings.translucentSidebar = $0; store.settings.save() }))
                         .toggleStyle(.switch)
                 }
             }
