@@ -158,8 +158,10 @@ final class CompletingTextView: NSTextView {
         if typed.unicodeScalars.count == 1, let ch = typed.unicodeScalars.first,
            ch == "." || ch == "_" || CharacterSet.alphanumerics.contains(ch) {
             refresh(open: true)
-        } else if typed == "$" || typed == " ", let r = completer?(self.string, selectedRange().location), typed == "$" ? r.prefix.hasSuffix("$") : r.values {
-            // An operator of MongoDB starts with a dollar; after `paid = ` or `createdAt: ` what the column can be is known.
+        } else if ["$", " ", "'", "\"", "(", "["].contains(typed), let r = completer?(self.string, selectedRange().location),
+                  typed == "$" ? r.prefix.hasSuffix("$") : r.values {
+            // An operator of MongoDB starts with a dollar; after `paid = ` or `createdAt: ` what the column can be is known;
+            // after `getCollection(` or `use ` the names it takes.
             refresh(open: true)
         } else {
             close()
@@ -202,11 +204,22 @@ final class CompletingTextView: NSTextView {
 
     @objc private func windowLostKey() { close() }
 
+    /// What the completer knows has grown (a collection's fields arrived): the list is looked at again, and opened
+    /// if the cursor is still where typing last asked for it and found nothing.
+    func completionDataChanged() {
+        guard let window, window.firstResponder === self, selectedRange().length == 0 else { return }
+        if popup.isVisible { refresh(open: false) } else if askedAt == selectedRange().location { refresh(open: true) }
+    }
+
+    /// Where typing last asked for the list (UTF-16), whether or not it opened.
+    private var askedAt: Int?
+
     // MARK: the list
 
     /// Recomputes the candidates at the cursor. `open`: may show the list (else only updates or closes it); `byHand`:
     /// also with no word started yet.
     private func refresh(open: Bool, byHand: Bool = false) {
+        if open { askedAt = selectedRange().location }
         guard let completer, let window, window.firstResponder === self, selectedRange().length == 0,
               let r = completer(string, selectedRange().location), !r.items.isEmpty,
               byHand || !r.prefix.isEmpty || r.qualified || r.values || popup.isVisible else { return close() }

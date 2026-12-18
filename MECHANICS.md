@@ -296,7 +296,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   as a form: key, then the value at one place per parent and side (`keyColumn`), in its type's colour. Values are
   written for reading: dates in the user's format with how long ago, ObjectIds as digits, booleans with a dot,
   strings without quotes, web addresses as links (also Open Link in the menu). Raw values (the bar's braces
-  button, Settings › MongoDB documents, `mongoCardsRaw`) writes them as the shell does. The one column follows
+  button, Settings › MongoDB documents, `mongoCardsRaw`) writes them as the shell does. The same settings card
+  holds the shell's first-run limit (`mongoShellLimit`, see the Shell tab). The one column follows
   the visible width (`fitColumn`, also from the table's `tile`). The table has no selection of its own (a row can
   hold two items): `select` keeps the item, its cell shows an accent wash; arrows move it within its column and
   open or close. The fills of a cell (staged edit, selection) are set in `updateLayer`, where colours resolve in
@@ -329,7 +330,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - MongoDB completion (`MongoCompletion`, shown by the SQL editor's list, `CompletingTextView`): in the find's
   filter, projection and sort and in the pipeline editor, the names of the fields of the documents on screen
   (dotted paths, quoted when they need it; `MongoCollectionModel.completionFields`, once per result) and the
-  operators after `$` (stages, expressions and `$field` in a pipeline). Not the collection's whole schema: a field
+  operators after `$` (stages, expressions and `$field` in a pipeline); a path may hold `@` and `-` (quoted, as any
+  path that is not a plain name). The shell completes them too, with its own commands around them (see the Shell
+  tab, `MongoShellAssist`). Not the collection's whole schema: a field
   no document of the page has is not offered. In the filter and in a pipeline's `$match` the place of the cursor is
   read (`MongoCompletion.place`: key or value, the field's path, its operator). At a value: what the field's type can
   be (a date's `today`, `yesterday`, `tomorrow` and `now`, written as `ISODate('…Z')`; `true` / `false`; `ObjectId('…')`)
@@ -349,8 +352,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   pointer leaves both, and on a scroll, a key or a click elsewhere. A text is a date when it is one whole
   (`2024-05-01`, with a time, with a zone or not; without a zone it is read as UTC and the card says so). A place
   with a date is a `DateHover` (a tracking area with its own owner). Cards: Dates and such texts, which also have
-  the "ago" after them. Tree: the value column. Grids (tables, query results, MongoDB's Table): the cells of the
-  columns whose first value reads as a date (`Coordinator.dateIDs`). Not in the JSON view nor the Row panel.
+  the "ago" after them. Tree: the value column. Grids (tables, query results, MongoDB's Table and the shell's): the cells of the
+  columns whose first value reads as a date (`Coordinator.dateIDs`), and of columns of MongoDB ObjectIds
+  (`GridCellKind.objectId`), whose card has the second the ObjectId was made (`DateHint.objectId`, its first four
+  bytes), as the Cards' header says how long ago a document was made. Not in the JSON view nor the Row panel.
   Pictures: the scene `mongo-cards-date` shows the card at once as a child of the window (`showForPicture`), since a
   capture takes the window and its children, and a row of the Cards view only has real cells under the pointer.
 - Editing one value of a document (`DocEdit`): a string as its own text, a boolean with a true/false control and
@@ -1208,7 +1213,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   row outside the selection first selects that row alone, so the menu is about the row under the pointer; inside the
   selection it keeps it (before, the menu acted on the clicked row while another stayed selected).
 - Filtering from the grid (table and view tabs of every SQL engine, CSV and BigQuery; MongoDB has its own Filter by
-  This Value, Redis none): a cell's menu has Filter by This Value, in a group of its own after the copy items. It
+  This Value, which adds `'path': value` to the find's filter as typed, before its closing brace, a field already
+  there taking the new value and a filter that doesn't parse being replaced (`MongoCollectionModel.addingCondition`);
+  Redis none): a cell's menu has Filter by This Value, in a group of its own after the copy items. It
   puts one row in the filter bar as a followed link does (`ForeignKeyCatalog.merge`: a row that already says the same
   is reused, every other row is unticked and kept, none removed), shows the bar and runs Apply All, so only that row
   runs; it asks first about unsaved changes, and is remembered as any change of the filter. The row: `=` the cell's
@@ -2158,8 +2165,46 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   supported commands." (with the column when the parser knows it); the result shown is the last command's ("Ran 3
   commands…" says so). A trailing `;` and `()` after `show …` / `use …` are accepted; `show databases` and
   `show tables` are aliases. `help` lists the supported commands, as does the ? button; errors no longer repeat the
-  list. A new tab starts with two comment lines and `show collections`, which runs as it is. A find without `limit`
-  returns 50 documents. Its results use the same three views.
+  list. A new tab starts with two comment lines and `show collections`, which runs as it is. Every command run
+  together is read first (`MongoShell.parse`, pure) and runs only if they all read, so a mistake in the third leaves
+  the first two undone. Its results use the same views.
+- Shell errors say what was found and what to write: a command that starts with something other than db, show or use
+  names what it starts with ("this one starts with “;”", with "Remove it" for a stray `;`, `,` or bracket; variables
+  (`const x = …`), SQL and a line starting with `.` each have their own hint); `db.some-name.find()` (a name with a
+  character other than letters, digits, `_` and `$`, or starting with a digit) answers with the command rewritten as
+  `db.getCollection('some-name').find()`; an unknown method lists the ones a collection (or `db`, or a find's cursor)
+  accepts (`MongoShell.collectionMethods`, `databaseMethods`, `cursorMethods`) and a name at most one or two letters
+  off adds "Did you mean .find()?"; a collection with no method says how to add one; two commands on one line without
+  `;` name the second.
+- Shell completion (`MongoShellAssist`, pure, with a `Catalog` of closures; the shell model's catalog reads what it
+  lacks in the background, once): at a command's start `db`, `show`, `use`, `help`; after `show ` its words; after
+  `use ` the databases. After `db.` the collections of the database (sorted) and `db`'s methods; a collection whose
+  name is not a plain one goes in as `getCollection('some-name')`. Inside `getCollection(`, `db[` and
+  `getSiblingDB(` the names (databases for the last), quoted and closed as needed: typing `(` or `'` there opens the
+  list. After a collection its methods, put in with their brackets and the cursor inside (`find({ | })`,
+  `aggregate([ | ])`, `distinct('|')`, `updateOne({ | }, { $set: {  } })`) and what they take beside them; after a
+  find (on the same line or the next) the cursor's methods; after an aggregate `limit`. Inside a method's documents
+  `MongoCompletion` (below) on that argument's text with the collection's fields: the filter of find, findOne,
+  countDocuments, update, replace, delete and distinct's second; names for find's projection, sort(),
+  projection(), createIndex and distinct's field (inside its quotes); a pipeline for aggregate (stages, `'$field'`,
+  `$match`'s fields and values); an update's operators (`$set`, `$inc`, `$unset`…) at its first level and the
+  fields inside them. The fields of a collection come from its 50 newest documents (by `_id`), read the first time
+  the cursor needs them, plus those of every find or aggregate of it run in the tab; the list opens by itself when
+  they arrive if the cursor is still where typing asked (`CompletingTextView.completionDataChanged`). The command
+  under the cursor is found as Run finds it; nothing is offered inside a string. Global SQL's MongoDB blocks do not
+  use it yet.
+- Shell results without a limit of their own: a find or an aggregate with no `.limit()` brings `mongoShellLimit`
+  documents (Settings › MongoDB documents › Shell documents at first, default 50; also the "At first: N" menu under
+  the results). When it brings exactly that many a bar under the results says "Showing the first N documents; there
+  may be more" with Load N More (the same command again with `skip` past those shown, or a `$skip` stage added to the
+  pipeline; the new documents go after them) and Show All (the same, with no limit: every document left); the count
+  in the bottom bar reads "First N documents" meanwhile. A `.limit()` in the command is always followed and never
+  offers more. `MongoShell.Window` and `Outcome.capped` carry it; Global SQL's blocks pass their own limit.
+- Shell table: a click on a column title sorts the documents of the result on this Mac (`MongoTable.order`, as MongoDB
+  orders types: missing, null, numbers by value whatever their type, texts, objects, arrays, binary, ObjectIds,
+  booleans, dates, timestamps), stable; the columns keep their place. Only the documents loaded are sorted: while
+  more may be on the server a note says so and gives the `.sort({ field: 1 })` to add. Tree, Cards and JSON keep the
+  server's order. A new run clears the sort.
 - Edits are staged (see Staged edits): nothing is written before Save Changes. A document without `_id` cannot be
   edited, and `_id` cannot change.
 

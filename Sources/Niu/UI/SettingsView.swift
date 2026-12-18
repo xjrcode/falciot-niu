@@ -467,6 +467,13 @@ struct MongoViewSettingsCard: View {
                 Toggle("", isOn: Binding(get: { TablePrefs.value.mongoCardsRaw }, set: { v in TablePrefs.update { $0.mongoCardsRaw = v } }))
                     .labelsHidden().toggleStyle(.switch)
             }
+            SettingRow(title: L("Shell documents at first"),
+                       detail: L("How many documents a find or an aggregate without a .limit() of its own brings in the shell. Under the results, Load More brings as many again and Show All the rest; a .limit() in the command is always followed.")) {
+                Picker("", selection: Binding(get: { TablePrefs.value.mongoShellLimit }, set: { v in TablePrefs.update { $0.mongoShellLimit = v } })) {
+                    ForEach(ShellLimitMenu.choices, id: \.self) { n in Text(verbatim: n.formatted()).tag(n) }
+                }
+                .labelsHidden().fixedSize()
+            }
         }
     }
 }

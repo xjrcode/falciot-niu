@@ -25,6 +25,11 @@ LANGS = ["es", "ca"]
 
 # Keys that reach L() through a variable.
 EXTRA = [
+    # MongoShellAssist: what each method takes and the first words, shown in the completion list
+    "filter, projection", "[ stages ]", "filter", "'field', filter", "document", "[ documents ]", "filter, update",
+    "filter, document", "keys, options", "'name'", "drops the collection", "'database'", "command", "drops the database",
+    "{ field: 1 | -1 }", "number", "{ field: 1 }", "the database: db.orders.find()", "show dbs, show collections",
+    "use <database>", "the supported commands", "the collections of this database", "the databases",
     # StructureSection (StructureSections.swift); the sidebar's Connected group (Sidebar.swift)
     "Indexes", "Triggers", "Auto-increment", "Definition", "Connected (group)",
     # PGRoleDetail.attributeTitles (RolesTab.swift)

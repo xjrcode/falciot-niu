@@ -512,6 +512,11 @@ struct TableSettings: Codable, Equatable, Sendable {
     var mongoTreeCompact = false
     /// MongoDB cards: values as the shell writes them (false: written for reading). Also the view's own button.
     var mongoCardsRaw = false
+    /// MongoDB shell: how many documents a find or an aggregate without a `.limit()` of its own brings at first;
+    /// Load More brings as many again, Show All the rest. Also the menu under the shell's results.
+    var mongoShellLimit = 50
+
+    static let mongoShellLimits = [20, 50, 100, 200, 500, 1000, 5000]
 
     init() {}
 
@@ -529,6 +534,7 @@ struct TableSettings: Codable, Equatable, Sendable {
         mongoJSONLineBreaks = v(.mongoJSONLineBreaks, false)
         mongoTreeCompact = v(.mongoTreeCompact, false)
         mongoCardsRaw = v(.mongoCardsRaw, false)
+        mongoShellLimit = max(1, min(100_000, v(.mongoShellLimit, 50)))
     }
 }
 

@@ -21,6 +21,12 @@ enum MongoCompletion {
 
     static let maxFields = 600
 
+    /// A field's path written as a key: as it is when it is a plain name, else in quotes (`'address.city'`).
+    static func keyText(_ path: String) -> String {
+        let plain = !path.isEmpty && path.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "$" }
+        return plain ? path : "'" + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
+    }
+
     /// The paths of the fields of `docs`, in the order first seen: fields of documents, and of the documents inside
     /// arrays (under the array's own path, as queries name them). Bounded, so a huge document costs little.
     static func fields(_ docs: [BSONDocument], maxDepth: Int = 5) -> [Field] {
@@ -223,7 +229,7 @@ enum MongoCompletion {
     }
 
     private static func isWord(_ c: unichar) -> Bool {
-        (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46 || c == 36 || c == 45
+        (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46 || c == 36 || c == 45 || c == 64
     }
 
     /// What to offer at `cursor` (UTF-16). In a pipeline, stages and expression operators too, and `$field` references.

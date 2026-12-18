@@ -736,9 +736,32 @@ final class MongoCollectionModel: PendingSource {
     func filter(path: [String], value: BSON) {
         guarded { [weak self] in
             guard let self else { return }
-            self.filterText = "{ \(MongoJSON.quote(path.joined(separator: "."))): \(MongoJSON.format(value, pretty: false)) }"
+            self.filterText = Self.addingCondition(to: self.filterText, path.joined(separator: "."), value)
             self.find(resetPage: true)
         }
+    }
+
+    /// Filter by This Value adds its condition to the filter already there (the find then wants both), as the SQL
+    /// filter bar keeps its rows: the text stays as typed and the condition goes before its closing brace. A field the
+    /// filter already names takes the new value instead (the document is written out again); a filter that doesn't
+    /// parse is replaced, since it couldn't run anyway.
+    nonisolated static func addingCondition(to filter: String, _ key: String, _ value: BSON) -> String {
+        let cond = "\(MongoJSON.quote(key)): \(MongoJSON.format(value, pretty: false))"
+        let t = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var doc = try? MongoJSON.parseDocument(t), !doc.isEmpty else { return "{ \(cond) }" }
+        if doc[key] != nil {
+            guard doc[key] != value else { return filter }
+            doc[key] = value
+            return MongoJSON.format(doc, pretty: t.contains("\n"))
+        }
+        guard t.hasSuffix("}") else { return "{ \(cond) }" }
+        var head = String(t.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        if head.hasSuffix(",") { head.removeLast() }
+        guard t.contains("\n") else { return head + ", " + cond + " }" }
+        // A filter on several lines gets the condition on a line of its own, indented as the one before it.
+        let last = head.split(separator: "\n").last.map(String.init) ?? ""
+        let indent = String(last.prefix { $0 == " " || $0 == "\t" })
+        return head + ",\n" + (indent.isEmpty ? "  " : indent) + cond + "\n}"
     }
 
     /// The sheet that sets one value: a string is edited as its own text (real line breaks, no quotes or escapes),
@@ -2003,12 +2026,15 @@ final class MongoShellModel {
     let editor = EditorHandle()
     var db: String
     var text: String
+    /// The documents of the last result, in the server's order (Load More adds to them).
     var docs: [BSONDocument] = []
     /// `docs` as a table, built off the main thread once per result (and only while the table is shown), not in a view
     /// body: a view that reads the editor text (which lives on this model) redraws on every keystroke.
     private(set) var table = MongoTable()
     private var tableVersion = -1
     var flattened: Set<[String]> = [] { didSet { tableVersion = -1; buildTable() } }
+    /// The table's sort (a column title clicked): the documents of the result are put in order here, not on the server.
+    private(set) var tableSort: (path: [String], ascending: Bool)?
     let json = JSONFoldController()
     var output: String?
     var version = 0
@@ -2024,6 +2050,10 @@ final class MongoShellModel {
     /// A command has come back at least once (for the empty state).
     var ran = false
     @ObservationIgnored private var runToken = 0
+    /// The last result came from a find or an aggregate without a limit of its own and stopped at the shell's limit:
+    /// there may be more. `more` is the command that gave it and the database it ran in (Load More, Show All).
+    private(set) var capped = false
+    @ObservationIgnored private var more: (command: MongoScript.Command, parsed: MongoShell.Parsed, db: String)?
 
     init(session: DBSession, driver: MongoDriver, db: String, text: String) {
         self.session = session
@@ -2041,7 +2071,7 @@ final class MongoShellModel {
 
     /// ⌘↩ and Run: the commands the selection touches, or the one under the cursor; `all`: every command, in order.
     /// They run one after the other; the first error stops the rest and says on which line it is. The result shown
-    /// is the last command's.
+    /// is the last command's. A find or an aggregate without a limit of its own brings `mongoShellLimit` documents.
     func run(all: Bool = false) {
         let selection = editor.textView?.selectedRange() ?? NSRange(location: (text as NSString).length, length: 0)
         let commands = all ? MongoScript.split(text) : MongoScript.commands(in: text, selection: selection)
@@ -2049,46 +2079,99 @@ final class MongoShellModel {
             error = L("Type a command.") + " " + MongoShell.helpHint
             return
         }
-        let d = driver, startDB = db
-        runToken += 1
-        let token = runToken
-        running = true
-        error = nil
-        notice = nil
-        let start = Date()
-        runStarted = start
-        runBase = driver.received.value
+        // Every command is read before any runs: a mistake in the third does not leave the first two done.
+        var reading: [MongoShell.Parsed] = []
+        for c in commands {
+            do { reading.append(try MongoShell.parse(c.text)) } catch {
+                self.error = MongoScript.located(error.localizedDescription, c)
+                notice = nil
+                return
+            }
+        }
+        let parsed = reading
+        let d = driver, startDB = db, limit = TablePrefs.value.mongoShellLimit
+        start()
+        let token = runToken, started = runStarted ?? Date()
         Task {
             do {
-                let (result, newDB) = try await session.perform(origin: .user) { () -> (MongoShellResult, String) in
-                    var current = startDB
-                    var last = MongoShellResult.message("")
-                    for c in commands {
-                        do { last = try MongoShell.run(c.text, driver: d, db: &current, defaultLimit: 50) }
+                let (outcome, newDB, lastDB) = try await session.perform(origin: .user) { () -> (MongoShell.Outcome, String, String) in
+                    var current = startDB, before = startDB
+                    var last = MongoShell.Outcome(result: .message(""))
+                    for (c, p) in zip(commands, parsed) {
+                        before = current
+                        do { last = try MongoShell.execute(p, driver: d, db: &current, window: .init(limit: limit)) }
                         catch { throw DBError(MongoScript.located(error.localizedDescription, c)) }
                     }
-                    return (last, current)
+                    return (last, current, before)
                 }
                 guard token == runToken else { return }   // cancelled, or a newer command
-                running = false
-                elapsed = Date().timeIntervalSince(start)
-                ran = true
+                finish(started)
                 db = newDB
                 if commands.count > 1 { notice = String(format: L("Ran %d commands; the result is the last one’s."), commands.count) }
-                switch result {
+                tableSort = nil
+                capped = outcome.capped
+                more = outcome.capped ? (commands[commands.count - 1], parsed[parsed.count - 1], lastDB) : nil
+                switch outcome.result {
                 case .documents(let list): docs = list; output = nil
                 case .value(let v): docs = []; output = MongoJSON.format(v)
                 case .message(let m): docs = []; output = m
+                }
+                if case .collection(let cdb, let coll, _, _)? = parsed.last, case .documents(let list) = outcome.result {
+                    learnFields(db: cdb ?? lastDB, collection: coll, from: list)
                 }
                 version += 1
                 buildTable()
             } catch {
                 guard token == runToken else { return }
-                running = false
-                elapsed = Date().timeIntervalSince(start)
+                finish(started)
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// Load More (`all` false: as many again as the shell brings at first) or Show All (`all`: every document left):
+    /// the same command again, passing over the documents already here, which stay; the new ones go after them.
+    func loadMore(all: Bool) {
+        guard let m = more, !running else { return }
+        let d = driver, have = docs.count, limit = all ? 0 : TablePrefs.value.mongoShellLimit
+        start()
+        let token = runToken, started = runStarted ?? Date()
+        Task {
+            do {
+                let outcome = try await session.perform(origin: .user) { () -> MongoShell.Outcome in
+                    var current = m.db
+                    do { return try MongoShell.execute(m.parsed, driver: d, db: &current, window: .init(limit: limit, skip: have)) }
+                    catch { throw DBError(MongoScript.located(error.localizedDescription, m.command)) }
+                }
+                guard token == runToken else { return }
+                finish(started)
+                if case .documents(let list) = outcome.result { docs += list }
+                capped = outcome.capped
+                if !capped { more = nil }
+                version += 1
+                tableVersion = -1
+                buildTable()
+            } catch {
+                guard token == runToken else { return }
+                finish(started)
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func start() {
+        runToken += 1
+        running = true
+        error = nil
+        notice = nil
+        runStarted = Date()
+        runBase = driver.received.value
+    }
+
+    private func finish(_ started: Date) {
+        running = false
+        elapsed = Date().timeIntervalSince(started)
+        ran = true
     }
 
     /// Cancel while a command runs: as `MongoCollectionModel.cancelRun` (the server finishes the request).
@@ -2103,13 +2186,29 @@ final class MongoShellModel {
     private func buildTable() {
         guard viewMode == .table, tableVersion != version else { return }
         tableVersion = version
-        let list = docs, fl = flattened, v = version
+        let list = docs, fl = flattened, v = version, s = tableSort
         let gridVersion = Int(Date().timeIntervalSinceReferenceDate * 1000)
         Task {
-            let t = await offMain { MongoTable.build(list, flattened: fl, version: gridVersion, sorted: nil) }
+            let t = await offMain {
+                MongoTable.build(list, flattened: fl, version: gridVersion, sorted: s.map { ($0.path.joined(separator: "."), $0.ascending) },
+                                 rows: s.map { MongoTable.order(list, path: $0.path, ascending: $0.ascending) })
+            }
             guard v == version, fl == flattened else { return }
             table = t
         }
+    }
+
+    /// A column title clicked: the documents here are put in order by that field (on this Mac; the server is not
+    /// asked again). With more documents on the server, only those loaded are sorted, and a note says so.
+    func sortTable(column c: Int, ascending: Bool) {
+        guard table.paths.indices.contains(c) else { return }
+        tableSort = (table.paths[c], ascending)
+        if capped {
+            notice = String(format: L("Sorted the %d documents loaded. To sort them all, add .sort({ %@: %d }) to the command."),
+                            docs.count, MongoCompletion.keyText(table.name(c)), ascending ? 1 : -1)
+        }
+        tableVersion = -1
+        buildTable()
     }
 
     func tableHeaderMenu(column c: Int) -> [GridMenuItem] {
@@ -2124,6 +2223,82 @@ final class MongoShellModel {
         }
         items.append(GridMenuItem(title: L("Copy Field Path")) { copyToPasteboard(name) })
         return items
+    }
+
+    // MARK: the assistant's catalog
+
+    /// What the editor's completion knows: databases, each database's collections, each collection's fields (from a
+    /// sample of its newest documents, and from what a find or an aggregate of it brought). Read once, in the
+    /// background, the first time the cursor needs it; until then the list offers what it has.
+    @ObservationIgnored private var databaseNames: [String]?
+    @ObservationIgnored private var collectionNames: [String: [String]] = [:]
+    @ObservationIgnored private var fieldSamples: [String: [MongoCompletion.Field]] = [:]
+    @ObservationIgnored private var reading: Set<String> = []
+    /// How many documents the sample of a collection reads for its fields.
+    nonisolated static let sampleSize = 50
+
+    var catalog: MongoShellAssist.Catalog {
+        MongoShellAssist.Catalog(
+            databases: { [weak self] in self?.databases() ?? [] },
+            collections: { [weak self] d in self?.collections(d) ?? [] },
+            fields: { [weak self] d, c in self?.fields(d, c) ?? [] })
+    }
+
+    func completion(_ text: String, _ cursor: Int) -> SQLCompletion.Result? {
+        MongoShellAssist.suggest(text: text, cursor: cursor, catalog: catalog)
+    }
+
+    private func databases() -> [String] {
+        if let n = databaseNames { return n }
+        read("dbs") { d in try d.listDatabases().map(\.name) } done: { [weak self] in self?.databaseNames = $0 }
+        return []
+    }
+
+    private func collections(_ name: String?) -> [String] {
+        let target = name ?? db
+        if let n = collectionNames[target] { return n }
+        read("c:" + target) { d in try d.listCollections(db: target).map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+            done: { [weak self] in self?.collectionNames[target] = $0 }
+        return []
+    }
+
+    private func fields(_ name: String?, _ coll: String) -> [MongoCompletion.Field] {
+        let target = name ?? db, key = target + "\u{0}" + coll
+        if let f = fieldSamples[key] { return f }
+        read("f:" + key) { d in
+            try d.find(db: target, coll: coll, filter: BSONDocument(), projection: nil,
+                       sort: BSONDocument([("_id", .int32(-1))]), skip: 0, limit: Self.sampleSize)
+        } done: { [weak self] docs in self?.learnFields(db: target, collection: coll, from: docs) }
+        return []
+    }
+
+    /// The fields of `docs` join those known for the collection (first seen first).
+    private func learnFields(db target: String, collection coll: String, from docs: [BSONDocument]) {
+        let key = target + "\u{0}" + coll
+        let old = fieldSamples[key] ?? []
+        let seen = Set(old.map(\.path))
+        fieldSamples[key] = old + MongoCompletion.fields(docs).filter { !seen.contains($0.path) }
+    }
+
+    /// Reads something for the catalog once (`what` names it), on the session's queue, then tells the editor. A read
+    /// that fails is not tried again in this tab (no request at every key typed); the list offers what it has.
+    private func read<T: Sendable>(_ what: String, _ work: @escaping @Sendable (MongoDriver) throws -> T, done: @escaping (T) -> Void) {
+        guard !reading.contains(what) else { return }
+        reading.insert(what)
+        let d = driver
+        Task {
+            let value = try? await session.perform(origin: .app) { try work(d) }
+            if let value { done(value) }
+            (editor.textView as? CompletingTextView)?.completionDataChanged()
+        }
+    }
+}
+
+/// The values of the shell's first-run limit menu (with the setting's own value when it is not one of them).
+enum ShellLimitMenu {
+    @MainActor static var choices: [Int] {
+        let c = TablePrefs.value.mongoShellLimit, l = TableSettings.mongoShellLimits
+        return l.contains(c) ? l : (l + [c]).sorted()
     }
 }
 
@@ -2147,7 +2322,8 @@ struct MongoShellView: View {
             }
             Divider()
             VSplitView {
-                CodeEditor(text: $model.text, language: .javascript, handle: model.editor, onRun: { model.run() })
+                CodeEditor(text: $model.text, language: .javascript, handle: model.editor, onRun: { model.run() },
+                           completion: { model.completion($0, $1) })
                     .frame(minHeight: 110, idealHeight: 180)
                 VStack(spacing: 0) {
                     if let e = model.error {
@@ -2166,6 +2342,8 @@ struct MongoShellView: View {
                         VStack(spacing: 6) {
                             Text("Results show here").foregroundStyle(.tertiary)
                             Text(verbatim: "db.orders.find({ status: 'paid' }).sort({ total: -1 })").font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+                            Text("Type db. and the list offers the collections, then their methods and fields (⌃Space opens it anywhere).")
+                                .font(.caption).foregroundStyle(.tertiary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -2174,8 +2352,15 @@ struct MongoShellView: View {
                         case .cards: DocumentCards(docs: model.docs, version: model.version)
                         case .json: MongoJSONView(controller: model.json, docs: model.docs, version: model.version)
                             .overlay { JSONBuildingOverlay(progress: model.json.progress) }
-                        case .table: DataGrid(data: model.table.grid, callbacks: GridCallbacks(headerMenu: { model.tableHeaderMenu(column: $0) })).widths("shell|\(ObjectIdentifier(model).hashValue)", persist: false)
+                        case .table: DataGrid(data: model.table.grid, callbacks: GridCallbacks(
+                                onSort: { model.sortTable(column: $0, ascending: $1) },
+                                headerMenu: { model.tableHeaderMenu(column: $0) }))
+                            .widths("shell|\(ObjectIdentifier(model).hashValue)", persist: false)
                         }
+                    }
+                    if model.output == nil, model.capped, !model.running {
+                        Divider()
+                        ShellMoreBar(model: model)
                     }
                     Divider()
                     BottomBar {
@@ -2188,13 +2373,50 @@ struct MongoShellView: View {
                             FoldAllButton(expands: model.json.foldState.on, expand: { model.json.expandAll() }, collapse: { model.json.collapseAll() })
                         }
                         Spacer()
-                        if model.output == nil { Text(verbatim: String(format: L("%d documents"), model.docs.count)).foregroundStyle(.secondary) }
+                        if model.output == nil {
+                            Text(verbatim: model.capped ? String(format: L("First %d documents"), model.docs.count) : String(format: L("%d documents"), model.docs.count))
+                                .foregroundStyle(.secondary)
+                        }
                         ElapsedText(seconds: model.elapsed)
                     }
                 }
                 .frame(minHeight: 150)
             }
         }
+    }
+}
+
+/// Under a result that stopped at the shell's limit: what is shown, Load More, Show All, and the limit itself (the
+/// setting `mongoShellLimit`, also in Settings › MongoDB documents). Never a silent cap.
+private struct ShellMoreBar: View {
+    let model: MongoShellModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "ellipsis.circle").foregroundStyle(Color.paletteIcon)
+            Text(verbatim: String(format: L("Showing the first %d documents; there may be more."), model.docs.count))
+                .lineLimit(1).truncationMode(.tail)
+            let n = TablePrefs.value.mongoShellLimit
+            Button(String(format: L("Load %d More"), n)) { model.loadMore(all: false) }
+                .help(L("Runs the command again for the next documents, passing over those already here"))
+            Button(L("Show All")) { model.loadMore(all: true) }
+                .help(L("Runs the command again for every document left; a large result takes time and memory"))
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(ShellLimitMenu.choices, id: \.self) { v in
+                    Button { TablePrefs.update { $0.mongoShellLimit = v } } label: {
+                        if v == n { Label(v.formatted(), systemImage: "checkmark") } else { Text(verbatim: v.formatted()) }
+                    }
+                }
+            } label: {
+                Text(verbatim: String(format: L("At first: %d"), n))
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .help(L("How many documents a find or an aggregate without a .limit() brings at first (Settings › MongoDB documents)"))
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 10).padding(.vertical, 5)
     }
 }
 

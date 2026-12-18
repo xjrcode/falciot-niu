@@ -7,7 +7,8 @@ enum MongoShellResult: Sendable {
 }
 
 /// A small mongosh-like command reader: `db.coll.find({...}).sort({...}).limit(10)` and friends.
-/// It reads the command; it does not run JavaScript.
+/// It reads the command; it does not run JavaScript. Reading (`parse`) is pure and says what is wrong in words the
+/// person can act on; running (`execute`) talks to the server.
 enum MongoShell {
     static let supported = """
     Supported: help, show dbs (databases), show collections (tables), show collections, use <db>, db.<coll>.find/findOne/countDocuments/estimatedDocumentCount/\
@@ -17,9 +18,54 @@ enum MongoShell {
     db.getCollectionNames(), db.createCollection('name'), db.dropDatabase(), db.stats(), db.version()
     """
 
-    private struct Call {
+    /// The methods of a collection, in the order help and errors list them (then the old names still accepted).
+    static let collectionMethods = [
+        "find", "findOne", "aggregate", "countDocuments", "estimatedDocumentCount", "distinct", "insertOne", "insertMany",
+        "updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany", "getIndexes", "createIndex", "dropIndex", "drop", "stats",
+    ]
+    static let collectionAliases = ["count", "save", "insert", "update", "remove", "indexes", "ensureIndex"]
+    /// The methods of `db` itself.
+    static let databaseMethods = [
+        "getCollection", "getSiblingDB", "runCommand", "adminCommand", "getCollectionNames", "getCollectionInfos",
+        "createCollection", "dropDatabase", "stats", "version", "getName", "serverBuildInfo",
+    ]
+    static let databaseAliases = ["getSisterDB", "buildInfo"]
+    /// What can follow a find (`.sort()`…); those that change nothing are accepted and ignored.
+    static let cursorMethods = ["sort", "skip", "limit", "projection", "count", "toArray", "pretty"]
+    static let cursorAccepted = ["project", "filter", "itcount", "size", "batchSize", "maxTimeMS", "comment", "hint",
+                                 "allowDiskUse", "noCursorTimeout"]
+    /// The methods that only read: what Global SQL blocks may run.
+    static let readMethods: Set<String> = ["find", "findOne", "aggregate", "countDocuments", "count", "estimatedDocumentCount", "distinct"]
+
+    struct Call: Sendable, Equatable {
         var name: String
         var args: [BSON]
+    }
+
+    /// A command read, before it runs.
+    enum Parsed: Sendable, Equatable {
+        case help
+        /// `show dbs` (`databases`) or `show collections` (`tables`), by its first name.
+        case show(String)
+        case use(String)
+        /// A method of the database (`db.stats()`); `database` nil: the current one.
+        case database(database: String?, method: Call)
+        /// A collection's method and what follows it (`.sort()`, `.limit()`).
+        case collection(database: String?, name: String, method: Call, modifiers: [Call])
+    }
+
+    /// How many documents a find or an aggregate without a limit of its own brings, and how many to pass over first
+    /// (the shell's Load More). `limit` 0: all of them.
+    struct Window: Sendable, Equatable {
+        var limit: Int
+        var skip = 0
+    }
+
+    /// What a command gave, and whether `Window.limit` cut it: a find or an aggregate with no limit of its own that
+    /// brought exactly that many documents (there may be more).
+    struct Outcome: Sendable {
+        var result: MongoShellResult
+        var capped = false
     }
 
     static var readOnlyRefusal: String {
@@ -33,10 +79,17 @@ enum MongoShell {
     /// `readOnly` (Global SQL blocks): only a collection's find, findOne, aggregate without $out or $merge,
     /// countDocuments, estimatedDocumentCount and distinct.
     static func run(_ text: String, driver: MongoDriver, db: inout String, defaultLimit: Int, readOnly: Bool = false) throws -> MongoShellResult {
+        try execute(parse(text, readOnly: readOnly), driver: driver, db: &db, window: Window(limit: defaultLimit)).result
+    }
+
+    // MARK: reading
+
+    /// Reads one command without running it. Its errors say what was found and what to write instead.
+    static func parse(_ text: String, readOnly: Bool = false) throws -> Parsed {
         var src = MongoScript.blankComments(text).trimmingCharacters(in: .whitespacesAndNewlines)
         while src.hasSuffix(";") { src = String(src.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !src.isEmpty else { throw DBError(L("Type a command.") + " " + helpHint) }
-        if src == "help" || src == "help()" { return .message(supported) }
+        if src == "help" || src == "help()" { return .help }
         if readOnly && (src.hasPrefix("show") || src.hasPrefix("use")) { throw DBError(readOnlyRefusal) }
 
         // show / use
@@ -45,42 +98,47 @@ enum MongoShell {
         if words.first == "show" {
             guard words.count == 2 else { throw DBError(L("Write: show dbs, show collections") + ". " + helpHint) }
             switch words[1] {
-            case "dbs", "databases":
-                return .documents(try driver.listDatabases().map {
-                    BSONDocument([("name", .string($0.name)), ("sizeOnDisk", .int64($0.sizeOnDisk))])
-                })
-            case "collections", "tables":
-                return .documents(try driver.listCollections(db: db).map {
-                    BSONDocument([("name", .string($0.name)), ("type", .string($0.type))])
-                })
-            default: throw DBError(String(format: L("Unknown “show %@”."), words[1]) + " " + helpHint)
+            case "dbs", "databases": return .show("dbs")
+            case "collections", "tables": return .show("collections")
+            default:
+                var msg = String(format: L("Unknown “show %@”."), words[1])
+                if let near = closest(words[1], among: ["dbs", "databases", "collections", "tables"]) {
+                    msg += " " + String(format: L("Did you mean %@?"), "show " + near)
+                }
+                throw DBError(msg + " " + helpHint)
             }
         }
         if words.first == "use" {
-            guard words.count == 2 else { throw DBError("Write: use <database>") }
-            db = words[1]
-            return .message("switched to db \(db)")
+            guard words.count == 2 else { throw DBError(L("Write: use <database>")) }
+            return .use(words[1])
         }
 
         var p = MongoJSONParser(src)
-        guard p.identifier() == "db" else { throw DBError(L("Commands start with db, show or use.") + " " + helpHint) }
+        guard p.identifier() == "db" else { throw DBError(badStart(src)) }
 
         // Walk the chain: properties, calls, then cursor modifiers.
-        var targetDB = db
         var props: [String] = []
         var calls: [Call] = []
         while true {
             p.skipSpace()
             if p.atEnd { break }
             if p.consume(".") {
-                guard let name = p.identifier() else { throw p.error("Expected a name after '.'") }
+                let nameAt = p.pos
+                let ident = p.identifier()
+                // `db.some-name`, `db.2024`: a collection the shell can only name with getCollection.
+                if calls.isEmpty, props.isEmpty, let odd = Self.oddName(p, from: nameAt) {
+                    let rest = String(String.UnicodeScalarView(p.chars[odd.end...])).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fix = "db.getCollection('" + odd.name + "')" + (rest.count > 50 ? String(rest.prefix(50)) + "…" : rest)
+                    throw DBError(String(format: L("“%@” is not a name that can follow db. (it has a character other than letters, digits and _). Write: %@"), odd.name, fix))
+                }
+                guard let name = ident else { throw p.error(L("Expected a name after '.'")) }
                 p.skipSpace()
                 if p.peek() == "(" {
                     calls.append(Call(name: name, args: try p.parseArgs()))
                 } else if calls.allSatisfy({ $0.name == "getSiblingDB" || $0.name == "getSisterDB" }) {
                     props.append(name)
                 } else {
-                    throw p.error("Unexpected '.\(name)'")
+                    throw p.error(String(format: L("Unexpected “.%@”: a method needs its brackets, such as .%@()"), name, name))
                 }
             } else if p.consume("[") {
                 let name = try p.parseString()
@@ -88,12 +146,15 @@ enum MongoShell {
                 guard calls.allSatisfy({ $0.name == "getSiblingDB" || $0.name == "getSisterDB" }) else { throw p.error("Unexpected '['") }
                 props.append(name)
             } else {
-                throw p.error("Unexpected text")
+                let rest = String(String.UnicodeScalarView(p.chars[p.pos...]))
+                let shown = rest.count > 20 ? String(rest.prefix(20)) + "…" : rest
+                throw p.error(String(format: L("Unexpected “%@” after the command; only one command per line, or separate them with “;”"), shown))
             }
         }
         guard !calls.isEmpty || !props.isEmpty else { throw DBError(L("Add a collection and a method, such as db.orders.find().") + " " + helpHint) }
 
         // db.getSiblingDB('x') / db.getCollection('y') at the start of the chain.
+        var targetDB: String?
         var collection: String? = props.isEmpty ? nil : props.joined(separator: ".")
         while let first = calls.first, collection == nil || first.name == "getSiblingDB" || first.name == "getSisterDB" {
             if first.name == "getSiblingDB" || first.name == "getSisterDB" {
@@ -103,18 +164,45 @@ enum MongoShell {
                 continue
             }
             if first.name == "getCollection" {
-                guard let n = first.args.first?.stringValue else { throw DBError("getCollection needs a name") }
+                guard let n = first.args.first?.stringValue else { throw DBError(L("getCollection needs a name: db.getCollection('orders')")) }
                 collection = n
                 calls.removeFirst()
                 continue
             }
             break
         }
-        guard let method = calls.first else { throw DBError(L("Add a method, such as .find().") + " " + helpHint) }
+        guard let method = calls.first else {
+            let coll = collection.map { "db." + Self.written($0) } ?? "db"
+            throw DBError(String(format: L("%@ needs a method, such as %@.find(), %@.aggregate([…]) or %@.countDocuments()."), coll, coll, coll, coll))
+        }
         let modifiers = Array(calls.dropFirst())
+
+        guard let coll = collection else {
+            guard databaseMethods.contains(method.name) || databaseAliases.contains(method.name) else {
+                var msg = String(format: L("Unknown method %@."), "db.\(method.name)()")
+                if let near = closest(method.name, among: databaseMethods) { msg += " " + String(format: L("Did you mean %@?"), "db.\(near)()") }
+                msg += " " + String(format: L("After db. comes a collection (db.orders.find()) or one of: %@."), databaseMethods.joined(separator: ", "))
+                throw DBError(msg)
+            }
+            if readOnly { throw DBError(readOnlyRefusal) }
+            return .database(database: targetDB, method: method)
+        }
+        guard collectionMethods.contains(method.name) || collectionAliases.contains(method.name) else {
+            var msg = String(format: L("Unknown method %@."), "db.\(Self.written(coll)).\(method.name)()")
+            if let near = closest(method.name, among: collectionMethods) { msg += " " + String(format: L("Did you mean %@?"), ".\(near)()") }
+            msg += " " + String(format: L("A collection's methods: %@."), collectionMethods.joined(separator: ", "))
+            throw DBError(msg)
+        }
+        if method.name == "find" {
+            for c in modifiers where !cursorMethods.contains(c.name) && !cursorAccepted.contains(c.name) {
+                var msg = String(format: L("Unknown cursor method .%@()."), c.name)
+                if let near = closest(c.name, among: cursorMethods) { msg += " " + String(format: L("Did you mean %@?"), ".\(near)()") }
+                msg += " " + String(format: L("After find() can come: %@."), cursorMethods.map { "." + $0 + "()" }.joined(separator: " "))
+                throw DBError(msg)
+            }
+        }
         if readOnly {
-            let reads: Set<String> = ["find", "findOne", "aggregate", "countDocuments", "count", "estimatedDocumentCount", "distinct"]
-            guard collection != nil, reads.contains(method.name) else { throw DBError(readOnlyRefusal) }
+            guard readMethods.contains(method.name) else { throw DBError(readOnlyRefusal) }
             var stages = method.args
             if case .array(let p)? = method.args.first { stages = p }
             if method.name == "aggregate",
@@ -122,11 +210,102 @@ enum MongoShell {
                 throw DBError(L("An aggregation with $out or $merge writes: it cannot run here."))
             }
         }
+        return .collection(database: targetDB, name: coll, method: method, modifiers: modifiers)
+    }
 
-        guard let coll = collection else {
-            return try runDatabaseMethod(method, driver: driver, db: targetDB)
+    /// How a collection is written after `db`: `orders`, or `getCollection('some-name')` when it is not a plain name.
+    static func written(_ name: String) -> String {
+        plainName(name) ? name : "getCollection('" + name.replacingOccurrences(of: "'", with: "\\'") + "')"
+    }
+
+    /// A name that can follow `db.` as it is: letters, digits, `_` and `$`, not starting with a digit.
+    static func plainName(_ name: String) -> Bool {
+        guard let f = name.unicodeScalars.first, !CharacterSet.decimalDigits.contains(f) else { return false }
+        return name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "$" }
+    }
+
+    /// After `db.`: a name that runs on past where an identifier stops (`some-name`, `2024logs`, `a@b`), up to the
+    /// next `.`, `(`, `[`, space or `;`. nil when the name is an ordinary one.
+    private static func oddName(_ p: MongoJSONParser, from start: Int) -> (name: String, end: Int)? {
+        var end = start
+        while end < p.chars.count, !".([ \t\n\r;".unicodeScalars.contains(p.chars[end]) { end += 1 }
+        guard end > start else { return nil }
+        let name = String(String.UnicodeScalarView(p.chars[start..<end]))
+        return plainName(name) ? nil : (name, end)
+    }
+
+    /// The message for a command that does not start with db, show or use: what it starts with, and the likely fix.
+    static func badStart(_ src: String) -> String {
+        let firstLine = src.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? src
+        let word = firstLine.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }
+        let lower = word.lowercased()
+        let start = word.isEmpty ? String(firstLine.prefix(1)) : String(word)
+        var msg = String(format: L("Commands start with db, show or use; this one starts with “%@”."), start)
+        if ["var", "let", "const"].contains(lower) {
+            msg += " " + L("Variables are not supported: write the command alone, such as db.orders.find({ status: 'paid' }).")
+        } else if ["select", "insert", "update", "delete", "with", "create", "drop"].contains(lower) {
+            msg += " " + L("That is SQL; here commands are MongoDB's, such as db.orders.find({ status: 'paid' }).")
+        } else if start == ";" || start == "," || start == ")" || start == "}" || start == "]" {
+            msg += " " + L("Remove it: it is left over from the command before.")
+        } else if start == "." {
+            msg += " " + L("A line starting with “.” goes on the command above it; put it right under that command.")
+        } else if let near = closest(lower, among: ["db", "show", "use", "help"]), !lower.isEmpty {
+            msg += " " + String(format: L("Did you mean %@?"), near)
+        } else {
+            msg += " " + helpHint
         }
-        return try runCollectionMethod(method, modifiers: modifiers, coll: coll, driver: driver, db: targetDB, defaultLimit: defaultLimit)
+        return msg
+    }
+
+    /// The name among `names` nearest to `word` (at most two letters apart, case aside), for "Did you mean…".
+    static func closest(_ word: String, among names: [String]) -> String? {
+        let w = Array(word.lowercased())
+        guard !w.isEmpty else { return nil }
+        var best: (name: String, d: Int)?
+        for n in names {
+            let c = Array(n.lowercased())
+            if c == w { return n }
+            var row = Array(0...c.count)
+            for i in 1...w.count {
+                var prev = row[0]
+                row[0] = i
+                for j in 1...max(1, c.count) where j <= c.count {
+                    let cur = row[j]
+                    row[j] = min(row[j] + 1, row[j - 1] + 1, prev + (w[i - 1] == c[j - 1] ? 0 : 1))
+                    prev = cur
+                }
+            }
+            let d = row[c.count]
+            let limit = c.count >= 5 ? 2 : 1
+            if d <= limit, best == nil || d < best!.d { best = (n, d) }
+        }
+        return best?.name
+    }
+
+    // MARK: running
+
+    /// Runs a command read by `parse`. `window`: a find or an aggregate with no limit of its own brings
+    /// `window.limit` documents (0: all) after passing over `window.skip`.
+    static func execute(_ parsed: Parsed, driver: MongoDriver, db: inout String, window: Window) throws -> Outcome {
+        switch parsed {
+        case .help: return Outcome(result: .message(supported))
+        case .show(let what):
+            if what == "dbs" {
+                return Outcome(result: .documents(try driver.listDatabases().map {
+                    BSONDocument([("name", .string($0.name)), ("sizeOnDisk", .int64($0.sizeOnDisk))])
+                }))
+            }
+            return Outcome(result: .documents(try driver.listCollections(db: db).map {
+                BSONDocument([("name", .string($0.name)), ("type", .string($0.type))])
+            }))
+        case .use(let name):
+            db = name
+            return Outcome(result: .message("switched to db \(db)"))
+        case .database(let target, let method):
+            return Outcome(result: try runDatabaseMethod(method, driver: driver, db: target ?? db))
+        case .collection(let target, let coll, let method, let modifiers):
+            return try runCollectionMethod(method, modifiers: modifiers, coll: coll, driver: driver, db: target ?? db, window: window)
+        }
     }
 
     private static func doc(_ args: [BSON], _ i: Int, _ what: String) throws -> BSONDocument {
@@ -135,8 +314,8 @@ enum MongoShell {
         return d
     }
 
-    private static func ack(_ pairs: [(String, BSON)]) -> MongoShellResult {
-        .value(.document(BSONDocument([("acknowledged", .bool(true))] + pairs)))
+    private static func ack(_ pairs: [(String, BSON)]) -> Outcome {
+        Outcome(result: .value(.document(BSONDocument([("acknowledged", .bool(true))] + pairs))))
     }
 
     private static func runDatabaseMethod(_ m: Call, driver: MongoDriver, db: String) throws -> MongoShellResult {
@@ -174,7 +353,7 @@ enum MongoShell {
     }
 
     private static func runCollectionMethod(_ m: Call, modifiers: [Call], coll: String, driver: MongoDriver,
-                                            db: String, defaultLimit: Int) throws -> MongoShellResult {
+                                            db: String, window: Window) throws -> Outcome {
         let a = m.args
         switch m.name {
         case "find", "findOne":
@@ -182,40 +361,46 @@ enum MongoShell {
             var projection = a.count > 1 ? try doc(a, 1, "The projection") : nil
             var sort: BSONDocument?
             var skip = 0
-            var limit = m.name == "findOne" ? 1 : defaultLimit
+            var own: Int? = m.name == "findOne" ? 1 : nil
             var countOnly = false
             for c in modifiers {
                 switch c.name {
                 case "sort": sort = try doc(c.args, 0, "sort()")
                 case "skip": skip = c.args.first?.intValue ?? 0
-                case "limit": let l = abs(c.args.first?.intValue ?? 0); limit = l == 0 ? defaultLimit : l
+                case "limit": let l = abs(c.args.first?.intValue ?? 0); own = l == 0 ? nil : l
                 case "projection", "project": projection = try doc(c.args, 0, "projection()")
                 case "filter": filter = try doc(c.args, 0, "filter()")
                 case "count", "itcount", "size": countOnly = true
                 case "pretty", "toArray", "batchSize", "maxTimeMS", "comment", "hint", "allowDiskUse", "noCursorTimeout": break
-                default: throw DBError("Unknown cursor method .\(c.name)()")
+                default: throw DBError(String(format: L("Unknown cursor method .%@()."), c.name))
                 }
             }
-            if countOnly { return .value(.int64(Int64(try driver.count(db: db, coll: coll, filter: filter)))) }
-            let docs = try driver.find(db: db, coll: coll, filter: filter, projection: projection, sort: sort, skip: skip, limit: limit)
-            if m.name == "findOne" && docs.isEmpty { return .value(.null) }
-            return .documents(docs)
+            if countOnly { return Outcome(result: .value(.int64(Int64(try driver.count(db: db, coll: coll, filter: filter))))) }
+            let limit = own ?? window.limit
+            let docs = try driver.find(db: db, coll: coll, filter: filter, projection: projection, sort: sort,
+                                       skip: skip + (own == nil ? window.skip : 0), limit: limit)
+            if m.name == "findOne" && docs.isEmpty { return Outcome(result: .value(.null)) }
+            return Outcome(result: .documents(docs), capped: own == nil && limit > 0 && docs.count >= limit)
         case "countDocuments", "count":
-            return .value(.int64(Int64(try driver.count(db: db, coll: coll, filter: try doc(a, 0, "The filter")))))
+            return Outcome(result: .value(.int64(Int64(try driver.count(db: db, coll: coll, filter: try doc(a, 0, "The filter"))))))
         case "estimatedDocumentCount":
-            return .value(.int64(Int64(try driver.estimatedCount(db: db, coll: coll))))
+            return Outcome(result: .value(.int64(Int64(try driver.estimatedCount(db: db, coll: coll)))))
         case "aggregate":
-            let pipeline: [BSON]
+            var pipeline: [BSON]
             if case .array(let p)? = a.first { pipeline = p } else { pipeline = a }
-            var limit = defaultLimit
-            for c in modifiers where c.name == "limit" { limit = c.args.first?.intValue ?? limit }
-            return .documents(try driver.aggregate(db: db, coll: coll, pipeline: pipeline, limit: limit))
+            var own: Int?
+            for c in modifiers where c.name == "limit" { if let l = c.args.first?.intValue, l > 0 { own = l } }
+            // The next documents of a pipeline: the same pipeline, passing over those already shown.
+            if own == nil, window.skip > 0 { pipeline.append(.document(BSONDocument([("$skip", .int64(Int64(window.skip)))]))) }
+            let limit = own ?? window.limit
+            let docs = try driver.aggregate(db: db, coll: coll, pipeline: pipeline, limit: limit)
+            return Outcome(result: .documents(docs), capped: own == nil && limit > 0 && docs.count >= limit)
         case "distinct":
             guard let key = a.first?.stringValue else { throw DBError("distinct needs a field name") }
-            return .value(.array(try driver.distinct(db: db, coll: coll, key: key, filter: try doc(a, 1, "The filter"))))
+            return Outcome(result: .value(.array(try driver.distinct(db: db, coll: coll, key: key, filter: try doc(a, 1, "The filter")))))
         case "insertOne", "save", "insert":
             if m.name == "insert", case .array? = a.first {
-                return try runCollectionMethod(Call(name: "insertMany", args: a), modifiers: [], coll: coll, driver: driver, db: db, defaultLimit: defaultLimit)
+                return try runCollectionMethod(Call(name: "insertMany", args: a), modifiers: [], coll: coll, driver: driver, db: db, window: window)
             }
             let d = MongoDriver.withId(try doc(a, 0, "The document"))
             _ = try driver.insert(db: db, coll: coll, docs: [d])
@@ -247,24 +432,24 @@ enum MongoShell {
             let n = try driver.delete(db: db, coll: coll, filter: try doc(a, 0, "The filter"), multi: multi)
             return ack([("deletedCount", .int32(Int32(n)))])
         case "getIndexes", "indexes":
-            return .documents(try driver.indexes(db: db, coll: coll))
+            return Outcome(result: .documents(try driver.indexes(db: db, coll: coll)))
         case "createIndex", "ensureIndex":
             let keys = try doc(a, 0, "The index keys")
             let opts = try doc(a, 1, "The options")
             try driver.createIndex(db: db, coll: coll, keys: keys, options: opts)
-            return .value(opts["name"] ?? .string(MongoDriver.indexName(keys)))
+            return Outcome(result: .value(opts["name"] ?? .string(MongoDriver.indexName(keys))))
         case "dropIndex":
             let name: String
             if let s = a.first?.stringValue { name = s } else { name = MongoDriver.indexName(try doc(a, 0, "The index")) }
             try driver.dropIndex(db: db, coll: coll, name: name)
-            return .message("Index \(name) dropped")
+            return Outcome(result: .message("Index \(name) dropped"))
         case "drop":
             try driver.dropCollection(db: db, name: coll)
-            return .value(.bool(true))
+            return Outcome(result: .value(.bool(true)))
         case "stats":
-            return .documents([try driver.collStats(db: db, coll: coll)])
+            return Outcome(result: .documents([try driver.collStats(db: db, coll: coll)]))
         default:
-            throw DBError(String(format: L("Unknown method %@."), "db.\(coll).\(m.name)()") + " " + helpHint)
+            throw DBError(String(format: L("Unknown method %@."), "db.\(written(coll)).\(m.name)()") + " " + helpHint)
         }
     }
 }

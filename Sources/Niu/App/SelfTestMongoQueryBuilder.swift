@@ -4,6 +4,18 @@ import Foundation
 /// by the field's type, and the find, projection and sort it writes. No server.
 enum SelfTestMongoQueryBuilder {
     static func run(_ check: (Bool, String) -> Void) {
+        // Filter by This Value adds its condition to the filter already there.
+        let add = MongoCollectionModel.addingCondition
+        check(add("{}", "a.b", .string("x")) == "{ 'a.b': 'x' }" && add("", "n", .int32(1)) == "{ 'n': 1 }",
+              "mongo filter by value: an empty filter gets the condition alone (\(add("{}", "a.b", .string("x"))))")
+        check(add("{ 'data.status': 'IMPORTED' }", "data.queue", .string("q")) == "{ 'data.status': 'IMPORTED', 'data.queue': 'q' }",
+              "mongo filter by value: added to the filter already there (\(add("{ 'data.status': 'IMPORTED' }", "data.queue", .string("q"))))")
+        check(add("{ a: 1, }", "b", .int32(2)) == "{ a: 1, 'b': 2 }", "mongo filter by value: a trailing comma isn't doubled")
+        check(add("{\n  a: 1\n}", "b", .int32(2)) == "{\n  a: 1,\n  'b': 2\n}",
+              "mongo filter by value: a filter on several lines gets a line of its own (\(add("{\n  a: 1\n}", "b", .int32(2)).debugDescription))")
+        check(add("{ a: 1, b: 2 }", "a", .int32(5)) == "{ a: 5, b: 2 }" && add("{ a: 1 }", "a", .int32(1)) == "{ a: 1 }",
+              "mongo filter by value: a field already there takes the new value (\(add("{ a: 1, b: 2 }", "a", .int32(5))))")
+        check(add("{ a: ", "b", .int32(2)) == "{ 'b': 2 }", "mongo filter by value: a filter that doesn't parse is replaced")
         typealias B = MongoQueryBuilder
         let oid = (try? MongoJSON.parse("ObjectId('65a1b2c3d4e5f60718293a4b')")) ?? .null
         let date = (try? MongoJSON.parse("ISODate('2026-05-02T10:00:00Z')")) ?? .null
