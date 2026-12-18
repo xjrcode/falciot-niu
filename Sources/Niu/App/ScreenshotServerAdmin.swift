@@ -201,8 +201,7 @@ extension ScreenshotRunner {
                     m.selection = shown
                     if let a = m.selectedAccount { _ = m.setLimit(a, .userConnections, "40") }
                     if view == "roles-mariadb" {
-                        m.grantsDatabase = "niu_test_shop"
-                        m.loadTables()
+                        m.choosePrivilegesDatabase("niu_test_shop")
                         after({ m.tables?.database == "niu_test_shop" }) {
                             m.selectedTable = "orders"
                             if let t = m.selectedTableGrant { m.setTablePrivilege(t, "DELETE", true) }

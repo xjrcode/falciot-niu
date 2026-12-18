@@ -67,9 +67,9 @@ final class RolesTabModel {
     var tablesGrantedOnly = false
     var selectedTable: String?
     @ObservationIgnored private var tablesGeneration = 0
-    /// The database whose privileges the MySQL checklist shows (the one in use, unless another is picked).
-    var grantsDatabase = ""
-    @ObservationIgnored private var followedDatabase = ""
+    /// The database whose tables the MySQL table privileges show: the one picked, else the tab's own. Database
+    /// privileges show for every database (`privilegesFilter` nil) or the one picked; SHOW GRANTS has them all.
+    var grantsDatabase: String { detailDatabase }
 
     var detailError: String?
     var detailLoading = false
@@ -115,9 +115,6 @@ final class RolesTabModel {
                     pg = try await session.perform(origin: .user) { try PGRoles.load(d) }
                 case .mysql:
                     my = try await session.perform(origin: .user) { try MySQLAccounts.load(d) }
-                    let current = workspace?.currentDatabase ?? ""
-                    if grantsDatabase.isEmpty || followedDatabase != current { grantsDatabase = current }
-                    followedDatabase = current
                 }
                 error = nil
             } catch { self.error = error.localizedDescription }
@@ -392,7 +389,7 @@ final class RolesTabModel {
 
     /// nil: every database.
     func choosePrivilegesDatabase(_ name: String?) {
-        guard engine == .postgres, name != privilegesFilter else { return }
+        guard name != privilegesFilter else { return }
         privilegesFilter = name
         if name != nil { databasePrivileges = [] }
         loadDetail()
@@ -668,22 +665,30 @@ final class RolesTabModel {
         grants?.databases.keys.first { MySQLAccountSQL.databaseName(ofPattern: $0) == database }
     }
 
-    private func serverDatabasePrivilege(_ p: String) -> Bool {
-        guard let g = grants, let pat = pattern(for: grantsDatabase) else { return false }
-        return g.databases[pat]?.contains(p) ?? false
+    /// What the server grants the selected account on exactly `db` (not through a pattern).
+    func serverDatabasePrivileges(_ db: String) -> Set<String> {
+        guard let g = grants, let pat = pattern(for: db) else { return [] }
+        return g.databases[pat] ?? []
     }
 
-    func databasePrivilegeMy(_ p: String) -> Bool {
+    /// The databases whose privileges show: every one (the picker's list) or the one picked.
+    var myPrivilegeDatabases: [String] {
+        if let f = privilegesFilter { return [f] }
+        return privilegesDatabases.filter { !$0.isEmpty }
+    }
+
+    func databasePrivilegeMy(_ p: String, in db: String? = nil) -> Bool {
+        let db = db ?? grantsDatabase
         guard let a = selectedAccount else { return false }
-        return serverDatabasePrivilege(p) != isStaged(a.ref, "db:\(grantsDatabase):\(p)")
+        return serverDatabasePrivileges(db).contains(p) != isStaged(a.ref, "db:\(db):\(p)")
     }
 
-    func setDatabasePrivilegeMy(_ p: String, _ on: Bool) {
-        guard let a = selectedAccount, !grantsDatabase.isEmpty else { return }
-        let key = "db:\(grantsDatabase):\(p)"
-        if on == serverDatabasePrivilege(p) { unstage(a.ref, key); return }
-        stage(a.ref, key, MySQLAccountSQL.privilege(p, database: grantsDatabase, pattern: on ? nil : pattern(for: grantsDatabase),
-                                                     account: a.ref, grant: on))
+    func setDatabasePrivilegeMy(_ p: String, _ on: Bool, in db: String? = nil) {
+        let db = db ?? grantsDatabase
+        guard let a = selectedAccount, !db.isEmpty else { return }
+        let key = "db:\(db):\(p)"
+        if on == serverDatabasePrivileges(db).contains(p) { unstage(a.ref, key); return }
+        stage(a.ref, key, MySQLAccountSQL.privilege(p, database: db, pattern: on ? nil : pattern(for: db), account: a.ref, grant: on))
     }
 
     // Roles (MySQL 8, MariaDB).
@@ -1539,23 +1544,7 @@ private struct MySQLAccountDetail: View {
                     } header: {
                         Text(verbatim: L("Global privileges (ON *.*)"))
                     }
-                    Section {
-                        Picker("Database", selection: $model.grantsDatabase) {
-                            ForEach(databases, id: \.self) { Text(verbatim: $0).tag($0) }
-                        }.valuePopUp()
-                        LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                            ForEach(MySQLAccountSQL.databasePrivileges, id: \.self) { p in
-                                pendingToggle(p, on: model.databasePrivilegeMy(p), server: databaseServer(p), disabled: !editable) {
-                                    model.setDatabasePrivilegeMy(p, $0)
-                                }
-                                .toggleStyle(.checkbox)
-                            }
-                        }
-                        .disabled(model.grantsDatabase.isEmpty)
-                    } header: { Text("Database privileges") } footer: {
-                        Text("A grant is written for that database only (_ and % escaped). Grants on patterns are listed under Grants.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    databasePrivilegesSection(editable: editable)
                     MySQLTablePrivilegesSection(model: model, disabled: !editable).id("tables")
                     Section("Grants (SHOW GRANTS)") {
                         Text(verbatim: model.grants?.lines.joined(separator: "\n") ?? "")
@@ -1570,19 +1559,34 @@ private struct MySQLAccountDetail: View {
             }
         }
         .onChange(of: account) { _, _ in password = "" }
-        .onChange(of: model.grantsDatabase) { _, _ in model.loadTables() }
     }
 
-    private var databases: [String] {
-        var list = model.workspace?.databases ?? []
-        if !model.grantsDatabase.isEmpty && !list.contains(model.grantsDatabase) { list.insert(model.grantsDatabase, at: 0) }
-        return list
-    }
-
-    private func databaseServer(_ p: String) -> Bool {
-        guard let g = model.grants, let pat = g.databases.keys.first(where: { MySQLAccountSQL.databaseName(ofPattern: $0) == model.grantsDatabase })
-        else { return false }
-        return g.databases[pat]?.contains(p) ?? false
+    /// Every database's privileges, a block each (the default), or the one database picked, as for PostgreSQL. SHOW
+    /// GRANTS already has them all: nothing more is read, and no database is opened.
+    @ViewBuilder private func databasePrivilegesSection(editable: Bool) -> some View {
+        let dbs = model.myPrivilegeDatabases
+        Section {
+            Picker("Database", selection: Binding(get: { model.privilegesFilter ?? "" },
+                                                  set: { model.choosePrivilegesDatabase($0.isEmpty ? nil : $0) })) {
+                Text("All databases").tag("")
+                Divider()
+                ForEach(model.privilegesDatabases.filter { !$0.isEmpty }, id: \.self) { Text(verbatim: $0).tag($0) }
+            }
+            .valuePopUp()
+        } header: {
+            Text(verbatim: model.privilegesFilter.map { String(format: L("Privileges in database %@"), $0) } ?? L("Privileges in every database"))
+        }
+        ForEach(dbs, id: \.self) { db in
+            Section {
+                MySQLDatabasePrivilegesBlock(model: model, database: db, server: model.serverDatabasePrivileges(db), editable: editable)
+                    .equatable()
+            } footer: {
+                if db == dbs.last {
+                    Text("A grant is written for that database only (_ and % escaped). Grants on patterns are listed under Grants.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     private func header(manage: Bool, locked: Bool) -> some View {
@@ -1605,6 +1609,37 @@ private struct MySQLAccountDetail: View {
                                      : L("Adds DROP USER to Review Changes and opens it; nothing runs until Apply"))
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
+    }
+}
+
+/// One database's privileges for the selected MySQL or MariaDB account. Equal while what the server grants there is:
+/// a staged change still redraws it, through what its body reads of the model.
+private struct MySQLDatabasePrivilegesBlock: View, Equatable {
+    let model: RolesTabModel
+    let database: String
+    let server: Set<String>
+    let editable: Bool
+
+    private let columns = [GridItem(.adaptive(minimum: 170), alignment: .leading)]
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.model === b.model && a.database == b.database && a.server == b.server && a.editable == b.editable
+    }
+
+    var body: some View {
+        // One row, the name on its left as in PostgreSQL's blocks: alone, a Form row would centre it.
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: database).font(.body.weight(.medium))
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+                ForEach(MySQLAccountSQL.databasePrivileges, id: \.self) { p in
+                    pendingToggle(p, on: model.databasePrivilegeMy(p, in: database), server: server.contains(p), disabled: !editable) {
+                        model.setDatabasePrivilegeMy(p, $0, in: database)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

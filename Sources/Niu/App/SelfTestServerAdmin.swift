@@ -22,7 +22,7 @@ enum SelfTestServerAdmin {
             pgWorkspace(c, check)
         }
         for (key, kind) in [("NIU_MCP_MYSQL_URL", DBKind.mysql), ("NIU_MCP_MARIADB_URL", .mariadb)] {
-            if let u = env[key], let c = config(kind, u) { mysqlLive(c, check) }
+            if let u = env[key], let c = config(kind, u) { mysqlLive(c, check); myWorkspace(c, check) }
         }
     }
 
@@ -762,6 +762,66 @@ enum SelfTestServerAdmin {
     }
 
     // MARK: live MySQL, MariaDB
+
+    /// The Users tab of a MySQL or MariaDB connection: every database's privileges by default, a block each, from SHOW
+    /// GRANTS alone (no database opened); a grant in any of them waits in the server's Review Changes; picking one
+    /// shows only it and its tables.
+    @MainActor
+    private static func myWorkspace(_ c: ConnectionConfig, _ check: (Bool, String) -> Void) {
+        let name = c.kind.rawValue
+        let admin = MySQLDriver(config: c)
+        guard (try? admin.connect()) != nil else { check(false, "\(name) workspace: connect"); return }
+        let acc = MySQLAccountRef(user: "niu_test_ws", host: "%")
+        let otherDB = "niu_test_wsdb"
+        func cleanup() {
+            _ = try? admin.execute("DROP USER IF EXISTS \(MySQLAccountSQL.account(acc))")
+            _ = try? admin.execute("DROP DATABASE IF EXISTS `\(otherDB)`")
+        }
+        cleanup()
+        _ = try? admin.execute("CREATE DATABASE `\(otherDB)`")
+        _ = try? admin.execute("CREATE TABLE `\(otherDB)`.t (id INT PRIMARY KEY)")
+        _ = try? admin.execute("CREATE USER \(MySQLAccountSQL.account(acc))")
+        if let g = MySQLAccountSQL.privilege("SELECT", database: otherDB, account: acc, grant: true) { _ = try? admin.execute(g.sql) }
+        let session = DBSession(config: c)
+        let ws = WorkspaceModel(session: session)
+        defer {
+            ws.staged.discard(scope: .database); ws.staged.discard(scope: .server)
+            ws.closeAll()
+            session.close()
+            cleanup()
+            admin.close()
+        }
+        Task { await ws.connect() }
+        guard spin(20, until: { ws.state == .ready && !ws.loadingItems && ws.features.roles }) else { check(false, "\(name) workspace: connect"); return }
+        let home = ws.currentDatabase
+        Task { await ws.loadDatabases() }
+        _ = spin(10, until: { ws.databases.contains(otherDB) })
+        ws.openRoles()
+        guard case .roles(let roles)? = ws.activeTab?.content else { check(false, "\(name) workspace: users tab"); return }
+        _ = spin(10, until: { !roles.loading && roles.my.accounts.contains { $0.ref == acc } })
+        roles.selection = roles.my.accounts.first { $0.ref == acc }?.id
+        roles.loadDetail()
+        _ = spin(10, until: { roles.grants != nil && !roles.detailLoading })
+        check(roles.privilegesFilter == nil && roles.myPrivilegeDatabases.contains(otherDB) && roles.myPrivilegeDatabases.contains(home)
+              && roles.serverDatabasePrivileges(otherDB) == ["SELECT"] && roles.databasePrivilegeMy("SELECT", in: otherDB)
+              && !ws.openSpaces.contains { $0.name == otherDB && $0.name != home },
+              "\(name) workspace: every database shows by default, from SHOW GRANTS (\(roles.serverDatabasePrivileges(otherDB).sorted()))")
+        roles.setDatabasePrivilegeMy("INSERT", true, in: otherDB)
+        let sql = ws.staged.items.map(\.statement.sql)
+        check(sql.count == 1 && sql[0].hasPrefix("GRANT INSERT ON") && sql[0].contains("wsdb") && roles.databasePrivilegeMy("INSERT", in: otherDB)
+              && !roles.databasePrivilegeMy("INSERT", in: home),
+              "\(name) workspace: a grant in another database waits in Review Changes, only there (\(sql))")
+        roles.setDatabasePrivilegeMy("INSERT", false, in: otherDB)
+        check(ws.staged.items.isEmpty, "\(name) workspace: setting it back unstages it")
+        roles.choosePrivilegesDatabase(otherDB)
+        _ = spin(10, until: { roles.tables?.database == otherDB && !roles.detailLoading })
+        check(roles.myPrivilegeDatabases == [otherDB] && roles.tables?.database == otherDB && roles.tables?.tables.contains { $0.name == "t" } == true,
+              "\(name) workspace: picking a database shows only it, and its tables (\(roles.tables?.database ?? "none"))")
+        roles.choosePrivilegesDatabase(nil)
+        _ = spin(10, until: { roles.tables?.database == home && !roles.detailLoading })
+        check(roles.privilegesFilter == nil && roles.myPrivilegeDatabases.count > 1 && (home.isEmpty || roles.tables?.database == home),
+              "\(name) workspace: back to every database, the tables are the tab's own database's (\(roles.tables?.database ?? "none"))")
+    }
 
     @MainActor
     private static func mysqlLive(_ c: ConnectionConfig, _ check: (Bool, String) -> Void) {

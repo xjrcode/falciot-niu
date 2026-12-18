@@ -1899,12 +1899,13 @@ structure, the sidebar and the completion catalog.
 - MySQL / MariaDB: accounts are `user@host`, from `mysql.user` (MySQL: `account_locked`; MariaDB: `mysql.user` is a
   view without it, read from `mysql.global_priv`'s JSON, where an account never locked has no key = unlocked; MariaDB
   roles are left out). An account that cannot read `mysql.user` sees only its own, with the server's message. The
-  detail: Locked (ACCOUNT LOCK / UNLOCK), authentication plugin, password, global privileges (ON *.*) and those of one
-  database (the one in use by default; a picker for the others) as checklists, and SHOW GRANTS as text with password
-  hashes masked. A database grant is written for that database only (`_` and `%` escaped); a revoke uses the pattern
+  detail: Locked (ACCOUNT LOCK / UNLOCK), authentication plugin, password, global privileges (ON *.*) and database
+  privileges as checklists, and SHOW GRANTS as text with password hashes masked. As for PostgreSQL, every database of
+  the server shows by default, a block each, and the Database picker narrows it to one; SHOW GRANTS already holds every
+  database's grants, so nothing more is read and no database is opened, and every change waits with the server's. A database grant is written for that database only (`_` and `%` escaped); a revoke uses the pattern
   the grant has in `information_schema.SCHEMA_PRIVILEGES`; grants on wildcard patterns are listed under SHOW GRANTS
   only. Without CREATE USER only its own password can change.
-- Table privileges (MySQL / MariaDB, the database picked for database privileges): its tables and views, at most
+- Table privileges (MySQL / MariaDB, the database picked above, else the tab's own): its tables and views, at most
   `mysql_table_privileges_cap`, filter and "Only with privileges", plus tables the account holds grants on that no
   longer exist (the server keeps them; marked "gone", can only be revoked). SELECT, INSERT, UPDATE, DELETE, CREATE,
   DROP, ALTER, INDEX, REFERENCES, TRIGGER, CREATE VIEW, SHOW VIEW (GRANT … ON `db`.`table`: the name is literal, no
