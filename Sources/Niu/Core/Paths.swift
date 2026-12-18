@@ -85,6 +85,17 @@ struct AppSettings: Codable, Equatable {
     var table = TableSettings()
     /// The SQL run from query tabs is kept on disk (passwords masked) for the history panel.
     var historyEnabled = true
+    /// Changes saved from grids and document editors are kept, sealed, for Change History (`ChangeHistoryStore`):
+    /// on by default, for `changeHistoryDays` days (0: for ever), except for the connections in `changeHistoryOff`.
+    var changeHistoryEnabled = true
+    var changeHistoryDays = 90
+    var changeHistoryOff: [String] = []
+    /// ⌘S and Save Changes open Review Changes (the statements that will run) instead of saving at once. Off by
+    /// default; the very first save opens it anyway (`saveTourReviewed`), and the first save kept by the server points
+    /// at Change History (`saveTourHistoryShown`).
+    var reviewBeforeSave = false
+    var saveTourReviewed = false
+    var saveTourHistoryShown = false
     /// The Code font (code editors, the MongoDB JSON view and find fields, completion lists, the Redis console): a
     /// family name ("" the system's monospaced font), a face (`FontSetting.face`, "" regular) and a size. Settings
     /// files from before them lack the keys: the defaults apply.
@@ -185,6 +196,12 @@ struct AppSettings: Codable, Equatable {
         dumpToolPaths = value(.dumpToolPaths, [:])
         table = value(.table, TableSettings())
         historyEnabled = value(.historyEnabled, true)
+        changeHistoryEnabled = value(.changeHistoryEnabled, true)
+        changeHistoryDays = value(.changeHistoryDays, 90)
+        changeHistoryOff = value(.changeHistoryOff, [])
+        reviewBeforeSave = value(.reviewBeforeSave, false)
+        saveTourReviewed = value(.saveTourReviewed, false)
+        saveTourHistoryShown = value(.saveTourHistoryShown, false)
         codeFontFamily = value(.codeFontFamily, "")
         codeFontSize = value(.codeFontSize, CodeFont.defaultSize)
         codeFontFace = value(.codeFontFace, "")

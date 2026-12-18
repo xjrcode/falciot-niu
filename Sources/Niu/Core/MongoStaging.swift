@@ -290,6 +290,9 @@ struct MongoWrite: Sendable {
     var collection: String
     var id: BSON
     var update: BSONDocument?
+    /// Insert the document when no document has this `_id` (a restore of a deleted document; `update` is then the
+    /// whole document).
+    var upsert = false
 }
 
 /// A line of the review panel: one changed field of one document.

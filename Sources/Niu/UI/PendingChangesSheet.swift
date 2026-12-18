@@ -9,6 +9,8 @@ struct PendingChangesSheet: View {
     @State private var confirmDiscard = false
     @State private var selected: String?
 
+    private var tour: some View { ReviewTourNote() }
+
     var body: some View {
         let changes = model.pendingChanges
         VStack(alignment: .leading, spacing: 0) {
@@ -18,6 +20,7 @@ struct PendingChangesSheet: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+            if model.reviewTour { tour }
             if let f = model.applyFailure {
                 ErrorBanner(text: f.message) { model.applyFailure = nil }
             }
@@ -68,6 +71,7 @@ struct PendingChangesSheet: View {
             .padding(.horizontal, 20).padding(.vertical, 14)
         }
         .frame(minWidth: 640, idealWidth: 760, minHeight: 380, idealHeight: 480)
+        .onDisappear { model.reviewTour = false }
         .confirmationDialog(String(format: L("Discard %d unsaved changes?"), changes.count), isPresented: $confirmDiscard) {
             Button("Discard Changes", role: .destructive) { model.discardAllPending() }
         } message: {
@@ -110,6 +114,30 @@ struct PendingChangesSheet: View {
         // A database with transactions, and a statement that cannot be in one (MySQL account and routine statements
         // commit by themselves; a replication slot is dropped at once).
         return L("They run in this order, one by one, without a transaction: the ones marked “commits at once” cannot be rolled back (MySQL and MariaDB commit account and routine statements by themselves; a replication slot is dropped at once). Those before a failure stay applied. Drag to change the order.")
+    }
+}
+
+/// The first save ever opens Review Changes with this note: what the window is, and how to keep it or not.
+private struct ReviewTourNote: View {
+    @State private var always = SaveFlow.reviewBeforeSave
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "lightbulb").foregroundStyle(.yellow).font(.title3)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Before anything reaches the server, this window shows every statement that will run, in order. Apply runs them; Close keeps your changes unsaved.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(L("Review changes every time I save"), isOn: Binding(get: { always }, set: { always = $0; SaveFlow.setReviewBeforeSave($0) }))
+                    .toggleStyle(.checkbox)
+                Text("Off, ⌘S saves at once from now on. Review Changes stays in ⇧⌘S, and in Settings › General.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .padding(12)
+        .background(Color.yellow.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 20).padding(.bottom, 10)
     }
 }
 

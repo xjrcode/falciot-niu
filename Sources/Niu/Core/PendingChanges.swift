@@ -41,6 +41,8 @@ struct PendingChange: Identifiable {
     var fields: [PendingField] = []
     /// MongoDB: the write that saves it (`statement` is then its shell form, for reading).
     var mongo: MongoWrite? = nil
+    /// What the change history keeps once the server has kept it (`ChangeHistoryStore`).
+    var history: ChangeDraft? = nil
 
     /// The text to show and copy: never a secret.
     var display: String { shown ?? statement }
@@ -100,21 +102,27 @@ final class StagedChanges: PendingSource {
         var label: String
         var icon: String
         var scope: PendingScope
+        /// MongoDB: the write that saves it (a restore from the change history); `statement` is then its shell form.
+        var mongo: MongoWrite? = nil
+        var history: ChangeDraft? = nil
     }
 
     private(set) var items: [Item] = []
     /// After a save that kept some of these changes: reload what shows them.
     @ObservationIgnored var onSaved: (() -> Void)?
 
-    func stage(key: String, subject: String, label: String, icon: String, scope: PendingScope, _ s: PreparedStatement) {
+    func stage(key: String, subject: String, label: String, icon: String, scope: PendingScope, _ s: PreparedStatement,
+               mongo: MongoWrite? = nil, history: ChangeDraft? = nil) {
         if let i = items.firstIndex(where: { $0.key == key }) {
             items[i].statement = s
             items[i].label = label
             items[i].icon = icon
             items[i].scope = scope
+            items[i].mongo = mongo
+            items[i].history = history
         } else {
             items.append(Item(id: UUID().uuidString, key: key, subject: subject, seq: PendingSeq.next(), statement: s,
-                              label: label, icon: icon, scope: scope))
+                              label: label, icon: icon, scope: scope, mongo: mongo, history: history))
         }
     }
 
@@ -133,16 +141,58 @@ final class StagedChanges: PendingSource {
     var pendingChanges: [PendingChange] {
         items.map { it in
             let id = it.id
-            return PendingChange(id: "staged/" + id, seq: it.seq, statement: it.statement.sql, label: it.label,
-                                 revert: { [weak self] in self?.unstage(id: id) },
-                                 saved: { [weak self] _ in self?.unstage(id: id) },
-                                 shown: it.statement.shown == it.statement.sql ? nil : it.statement.shown,
-                                 secrets: it.statement.secrets, transactional: it.statement.transactional,
-                                 runsFirst: it.statement.runsFirst, scope: it.scope, icon: it.icon)
+            var p = PendingChange(id: "staged/" + id, seq: it.seq, statement: it.statement.sql, label: it.label,
+                                  revert: { [weak self] in self?.unstage(id: id) },
+                                  saved: { [weak self] _ in self?.unstage(id: id) },
+                                  shown: it.statement.shown == it.statement.sql ? nil : it.statement.shown,
+                                  secrets: it.statement.secrets, transactional: it.statement.transactional && it.mongo == nil,
+                                  runsFirst: it.statement.runsFirst, scope: it.scope, icon: it.icon)
+            p.mongo = it.mongo
+            p.history = it.history
+            return p
         }
     }
 
     func pendingSaveFinished() { onSaved?() }
+}
+
+/// How ⌘S and Save Changes save: through Review Changes or at once, and the two first-time steps that show how saving
+/// works (the first save goes through Review Changes; the first save kept points at Change History). Set from the
+/// settings at launch and on every change; `update` writes a change of them back (the app sets it).
+@MainActor
+enum SaveFlow {
+    static var reviewBeforeSave = false
+    static var reviewed = true
+    static var historyShown = true
+    static var update: ((@MainActor (inout AppSettings) -> Void) -> Void)?
+    /// Off for screenshot and probe runs (and the self-tests, which never apply settings): no first-time steps there.
+    static var tours = true
+
+    static func apply(_ s: AppSettings) {
+        reviewBeforeSave = s.reviewBeforeSave
+        reviewed = s.saveTourReviewed || !tours
+        historyShown = s.saveTourHistoryShown || !tours
+    }
+
+    /// Whether a save opens Review Changes first.
+    static var reviewsFirst: Bool { reviewBeforeSave || !reviewed }
+
+    static func markReviewed() {
+        guard !reviewed else { return }
+        reviewed = true
+        update? { $0.saveTourReviewed = true }
+    }
+
+    static func markHistoryShown() {
+        guard !historyShown else { return }
+        historyShown = true
+        update? { $0.saveTourHistoryShown = true }
+    }
+
+    static func setReviewBeforeSave(_ on: Bool) {
+        reviewBeforeSave = on
+        update? { $0.reviewBeforeSave = on }
+    }
 }
 
 /// Something that contributes pending changes to a workspace.
@@ -286,7 +336,7 @@ enum MongoApply {
             do {
                 let n: Int
                 if let u = w.update {
-                    n = try d.update(db: w.db, coll: w.collection, filter: filter, update: .document(u), multi: false, upsert: false).matched
+                    n = try d.update(db: w.db, coll: w.collection, filter: filter, update: .document(u), multi: false, upsert: w.upsert).matched
                 } else {
                     n = try d.delete(db: w.db, coll: w.collection, filter: filter, multi: false)
                 }

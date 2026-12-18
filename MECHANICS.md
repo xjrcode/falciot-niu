@@ -39,6 +39,43 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - `--profile <folder>` runs the app with its settings, key and default data folder in that folder; screenshot runs
   always use a throwaway folder with the demo data (a SQLite "Demo shop" and an "Orders CSV"), `niu-shot-<pid>`
   in the temporary folder, removed by the run itself when it exits (after the history and saved queries are flushed).
+- Change History (`ChangeHistoryStore`, Core/ChangeHistory.swift): each save of Review Changes that the server kept
+  becomes entries, one per table and operation (insert, update, delete), with the connection's id and name, tag, kind,
+  database, date and rows. A row keeps its key (primary key, else every column, as loaded), the changed columns before
+  and after (a deleted row whole; an inserted row's set columns, and its key only when every key column was set by
+  hand), and for MongoDB the `_id` and the whole document before and after as canonical Extended JSON. Only grid and
+  document-editor changes carry a draft (`PendingChange.history`); query tabs, imports and structure changes do not.
+  Each entry is one file `ChangeHistory/<ms>-<uuid>.enc` in the app's folder, AES-GCM sealed with the secrets key
+  (random nonce), written owner-only on a serial queue; with no key in use nothing is recorded or read, and files the
+  key does not open are counted and left alone. Settings: `changeHistoryEnabled` (true), `changeHistoryDays` (90; 0 =
+  for ever, pruned at load and on change), `changeHistoryOff` (connection ids not recorded).
+  The tab (one per database: the row `changes` first in each database of the sidebar, or a table's Show Change
+  History, which filters on it; its Database filter can widen it to the connection) restores only entries
+  of its own connection: it first reads each row by its key after the change (SQL `SELECT … LIMIT 2`/`TOP 2`, MongoDB
+  find by `_id`) and lists what differs from what the change left (DEFAULT values are not compared); then stages one
+  change per row in the database's `StagedChanges` (SQL: UPDATE of the old values, INSERT of a deleted row, DELETE of
+  an inserted one; MongoDB: replaceOne of the old document, upserted for a deleted one, `$set`/`$unset` for some
+  fields, deleteOne for an insert) and opens Review Changes. A restore is recorded as an entry of its own that names
+  the one it restores (`restores`): the list marks the original "restored" and the restore "restore", and the link
+  button of either filters the list to that group (every entry reachable through `restores`, both ways). The detail
+  is a trailing pane (`SidePaneSplit`, its width kept while the app runs) and shows each field with the inline
+  `ValueDiffView` of Review Changes (old value struck through in red, new one in green); the buttons are icons: tick
+  or untick every row and field, restore the ticked ones (hidden when nothing is ticked), copy their revert
+  statements. A field (or a row, in the row list) that a later restore put back says "Restored" (`restoredFields`:
+  the restore's row with the same key or `_id`; a restored insert or delete counts every field), its diff dimmed, so
+  what is still to restore stands out. When Apply saves a restore, the open tabs of that table or collection with no changes of their own
+  load their rows again (`WorkspaceModel.refresh`).
+- Undo in a table tab (`TableTabModel.undo`, ⌘Z / Edit › Undo while the grid has the focus and no cell is being typed
+  in): before each pending change (edit, DEFAULT, add row, delete row, revert) the tab keeps the rows and their pending
+  state (`checkpoint`, once per event, so a paste over many cells is one step; at most 200); Undo puts the latest back,
+  so changes are taken back in the reverse of the order they were made. Loading rows, a save the server kept and
+  Discard empty it. The grid answers `undo:` only when given `onUndo`, so other grids leave it to the window.
+- Saving (`SaveFlow`, Core/PendingChanges.swift; `WorkspaceModel.save()`): ⌘S, a table's Save and Save Changes of a
+  MongoDB tab open Review Changes instead of saving when `reviewBeforeSave` is on (off by default) or the person has
+  never saved (`saveTourReviewed` false): that first sheet carries a note and an "every time" checkbox; a save that the
+  server kept marks it done. The first kept save of a connection that records Change History (`saveTourHistoryShown`)
+  then shows an alert pointing at the sidebar's Change History, with a button that opens it. Screenshot and probe runs
+  (and `--selftest`, which never applies settings) skip both steps. Apply in Review Changes always saves at once.
 - `history.json` (the query history), `saved-queries.json` (saved queries) and `global-queries.json` (saved Global SQL
   queries) live in the app's folder (so they follow `--profile`), never in the data folder. All three are written owner-only (0600), atomically (a temporary file renamed
   over the old one) on a serial background queue, never on the main thread; quitting waits for the last write. A file
@@ -444,10 +481,12 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   environment with the red dot and a "Could not connect" line under it, and selecting it shows the failed screen.
   Every connection has a tag (new ones start as Local), so there is no "untagged" section.
   Move to Group and Rename Group… still set `group`; the sidebar no longer has one section per group.
-- A connection with more than one database (dataset for BigQuery, `dbN` for Redis) lists each OPEN database as a
-  section of its own (a cylinder, its name, `· schema` when it has several, a spinner while it connects), with its
-  items under it, then a closed "Databases" ("Datasets") folder with the databases not open: choosing one opens it
-  beside the others. The server's rows (Roles or Users, Replication Slots, Saved Queries) come after, once. This
+- A connection's rows that are not objects come first, so they are seen before the long lists: Saved Queries, then
+  the server's rows (Roles or Users, Replication Slots), once. A connection with more than one database (dataset for
+  BigQuery, `dbN` for Redis) then has a closed "Databases" ("Datasets") folder with the databases not open (choosing
+  one opens it beside the others) and each OPEN database as a section of its own (a cylinder, its name, `· schema`
+  when it has several, a spinner while it connects), with its items under it. Inside a database the same holds:
+  Change History, the schema switcher, Sequences and Enum Types, then the Tables, Views, Functions folders. This
   holds with a single database open too (its section names it); a connection with one database only (SQLite, CSV, a
   server that lists one) shows its items directly, as before. A database's context menu: New Query Tab, Reload, Back Up…,
   Restore…, and Close Database (Close Dataset) when more than one is open. The footer picker lists every database (the

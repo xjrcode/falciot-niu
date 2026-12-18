@@ -38,7 +38,7 @@ struct WorkspaceView: View {
                     content
                 }
             } else {
-                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight).chromeSurface()
+                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight).glassClip().chromeSurface()
                 Divider().bandDivider()
                 content
             }
@@ -58,6 +58,12 @@ struct WorkspaceView: View {
         }
         .appSheet(isPresented: $model.reviewing) {
             PendingChangesSheet(model: model).environment(\.locale, Localization.locale)
+        }
+        .alert(L("Your changes are in Change History"), isPresented: $model.historyTip) {
+            Button(L("Show Change History")) { model.openChangeHistory() }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Every save from the grids and document editors is kept in Change History, at the end of the sidebar: what each row was and what it became, to restore all of it or some fields.")
         }
         .onChange(of: model.selectedTab, initial: true) { _, _ in main.mirror(model) }
         .onChange(of: model.message) { _, m in
@@ -133,6 +139,7 @@ struct WorkspaceView: View {
         case .sequences(let m): SequencesTabView(model: m)
         case .enumTypes(let m): EnumTypesTabView(model: m)
         case .globalSQL(let m): GlobalSQLTabView(model: m, title: tab.title)
+        case .changes(let m): ChangeHistoryTabView(model: m)
         }
     }
 }

@@ -119,12 +119,15 @@ extension View {
     /// A band that is plain content without Liquid Glass (the state bars of the queue board and of a queue) and a
     /// glass panel like the others with it. Unlike `chromeSurface()`, it changes nothing while glass is off.
     func glassBand() -> some View { modifier(GlassBandModifier()) }
+
+    /// With Liquid Glass on, the view cut at the glass panel `chromeSurface()` draws behind it (for what scrolls).
+    func glassClip() -> some View { modifier(GlassClipModifier()) }
 }
 
 private struct GlassBandModifier: ViewModifier {
     @Environment(\.liquidGlass) private var glass
     func body(content: Content) -> some View {
-        if glass { content.chromeSurface() } else { content }
+        if glass { content.glassClip().chromeSurface() } else { content }
     }
 }
 
@@ -141,6 +144,19 @@ private struct ChromeSurfaceModifier: ViewModifier {
                 }
         } else {
             content.background(Theme.chromeSurface, ignoresSafeAreaEdges: []).environment(\.onChromeSurface, true)
+        }
+    }
+}
+
+/// `glassClip()`: with Liquid Glass on, what scrolls in a band is cut at the band's glass panel, which stands a few
+/// points inside the band's frame (`chromeSurface()`), so tabs scrolled to an end do not run past the panel's edges.
+private struct GlassClipModifier: ViewModifier {
+    @Environment(\.liquidGlass) private var glass
+    func body(content: Content) -> some View {
+        if glass {
+            content.mask { RoundedRectangle(cornerRadius: 12, style: .continuous).padding(.horizontal, 6).padding(.vertical, 3) }
+        } else {
+            content
         }
     }
 }

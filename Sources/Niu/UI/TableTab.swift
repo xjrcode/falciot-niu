@@ -506,6 +506,7 @@ final class TableTabModel: PendingSource {
 
     /// Puts `rs` in the grid as the rows loaded from the server (no pending change left).
     func show(_ rs: ResultSet) {
+        forgetUndo()
         originals = rs.rows
         rowIDs = rs.rows.map { _ in UUID() }
         seqs = [:]
@@ -1205,6 +1206,57 @@ final class TableTabModel: PendingSource {
 
     private func noteChange(_ k: String) { if seqs[k] == nil { seqs[k] = PendingSeq.next() } }
 
+    // MARK: Undo
+
+    /// The rows and their pending changes as they were before one change (see `checkpoint`).
+    private struct EditState {
+        var grid: GridData
+        var originals: [[Cell]]
+        var edits: [Int: [Int: Cell]]
+        var rowIDs: [UUID]
+        var seqs: [String: Int]
+        var selection: IndexSet
+    }
+
+    /// ⌘Z: the state before each pending change, the latest last. A reload, a save or Discard empties it (what it
+    /// holds would bring back changes that are gone).
+    @ObservationIgnored private var undoStack: [EditState] = []
+    /// The event of the last checkpoint: the changes one event makes (a paste over many cells) are undone together.
+    @ObservationIgnored private var undoStamp: TimeInterval?
+    static let undoLimit = 200
+
+    var canUndo: Bool { !isView && !undoStack.isEmpty }
+
+    /// Keeps the state before a change, once per event.
+    private func checkpoint() {
+        let stamp = NSApp?.currentEvent?.timestamp
+        if let stamp, stamp == undoStamp { return }
+        undoStamp = stamp
+        undoStack.append(EditState(grid: grid, originals: originals, edits: edits, rowIDs: rowIDs, seqs: seqs, selection: selection))
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst(undoStack.count - Self.undoLimit) }
+    }
+
+    private func forgetUndo() {
+        undoStack = []
+        undoStamp = nil
+    }
+
+    /// Takes back the latest pending change: an edited cell gets its value back, a deleted row is no longer deleted, an
+    /// added row goes.
+    func undo() {
+        guard !isView, let s = undoStack.popLast() else { return }
+        let version = grid.version, rowSet = grid.rowSet, moved = s.rowIDs != rowIDs
+        grid = s.grid
+        grid.version = version + 1
+        grid.rowSet = moved ? rowSet + 1 : rowSet
+        originals = s.originals
+        edits = s.edits
+        rowIDs = s.rowIDs
+        seqs = s.seqs
+        selection = IndexSet(s.selection.filter { $0 < grid.rows.count })
+        undoStamp = nil
+    }
+
     /// The definition of grid column `col` (nil while the columns are not read, or for a column the table has not).
     func columnDef(_ col: Int) -> ColumnDef? {
         guard let name = tableColumn(col) else { return nil }
@@ -1255,6 +1307,7 @@ final class TableTabModel: PendingSource {
 
     func edit(row: Int, col: Int, value: Cell) {
         guard canEdit(col), row < grid.rows.count, col < grid.columns.count else { return }
+        if grid.rows[row][col] != value || grid.defaulted[row]?.contains(col) == true { checkpoint() }
         grid.rows[row][col] = value
         grid.defaulted[row]?.remove(col)
         if grid.defaulted[row]?.isEmpty == true { grid.defaulted[row] = nil }
@@ -1278,6 +1331,7 @@ final class TableTabModel: PendingSource {
     /// The cell becomes DEFAULT: the statement says `DEFAULT` for it (see `canSetDefault`).
     func setDefault(row: Int, col: Int) {
         guard canEdit(col), row < grid.rows.count, col < grid.columns.count, canSetDefault(row: row, col: col) else { return }
+        if grid.defaulted[row]?.contains(col) != true { checkpoint() }
         grid.rows[row][col] = nil
         grid.defaulted[row, default: []].insert(col)
         grid.edited[row, default: []].insert(col)
@@ -1292,6 +1346,7 @@ final class TableTabModel: PendingSource {
     func revertCell(row: Int, col: Int) {
         guard row < grid.rows.count, col < grid.columns.count else { return }
         if grid.inserted.contains(row) {
+            checkpoint()
             grid.rows[row][col] = nil
             grid.edited[row]?.remove(col)
             if grid.edited[row]?.isEmpty == true { grid.edited[row] = nil }
@@ -1306,6 +1361,7 @@ final class TableTabModel: PendingSource {
         guard canAddRows else { return }
         // A new row's cells start as DEFAULT: left out of the INSERT, so defaults and auto-numbering are the database's.
         let row = [Cell](repeating: nil, count: grid.columns.count)
+        checkpoint()
         grid.rows.append(row)
         rowIDs.append(UUID())
         let r = grid.rows.count - 1
@@ -1317,6 +1373,8 @@ final class TableTabModel: PendingSource {
 
     func deleteRows(_ rows: IndexSet) {
         guard canDeleteRows else { return }
+        guard rows.contains(where: { $0 < grid.rows.count }) else { return }
+        checkpoint()
         for r in rows where r < grid.rows.count && !grid.inserted.contains(r) {
             if grid.deleted.contains(r) { grid.deleted.remove(r); seqs[key("d", r)] = nil }
             else { grid.deleted.insert(r); noteChange(key("d", r)) }
@@ -1355,6 +1413,7 @@ final class TableTabModel: PendingSource {
     }
 
     func discard() {
+        forgetUndo()
         grid.rows = originals
         rowIDs = Array(rowIDs.prefix(originals.count))
         grid.edited = [:]
@@ -1376,6 +1435,7 @@ final class TableTabModel: PendingSource {
     /// Takes one change back: the cells show their loaded values, the row is no longer deleted, the new row goes.
     func revert(_ k: String) {
         guard let r = row(of: k) else { return }
+        checkpoint()
         switch k.first {
         case "u":
             for (c, _) in edits[r] ?? [:] where r < originals.count { grid.rows[r][c] = originals[r][c] }
@@ -1398,6 +1458,7 @@ final class TableTabModel: PendingSource {
         if primaryKey.isEmpty, k.first != "i", let n = affected, n > 1 {
             saveWarning = String(format: L("A change affected %d rows, not one: the table has no primary key and other rows had the same values."), n)
         }
+        forgetUndo()
         guard let r = row(of: k) else { return }
         switch k.first {
         case "u":
@@ -1436,6 +1497,22 @@ final class TableTabModel: PendingSource {
 
     private var singleRowSuffix: String { primaryKey.isEmpty && dialect == .mysql ? " LIMIT 1" : "" }
 
+    /// The columns that find row `r` (its primary key, else every column) as loaded: what the change history keeps.
+    /// The table's name for grid column `c` (a query result's column may be an alias), for the history.
+    private func historyName(_ c: Int) -> String { tableColumn(c) ?? grid.columns[c].name }
+
+    private func keyValues(row r: Int) -> [ChangeValue] {
+        let cols = grid.columns.indices.map(historyName)
+        return (primaryKey.isEmpty ? cols : primaryKey).compactMap { name in
+            guard let i = cols.firstIndex(of: name), r < originals.count, i < originals[r].count else { return nil }
+            return ChangeValue(name: name, value: originals[r][i])
+        }
+    }
+
+    private func draft(_ op: ChangeOp, _ rows: [ChangeRow]) -> ChangeDraft {
+        ChangeDraft(op: op, schema: table.schema, table: table.name, rows: rows)
+    }
+
     /// Shown beside each statement in Review Changes.
     var label: String { table.schema.map { "\($0).\(table.name)" } ?? table.name }
 
@@ -1453,14 +1530,20 @@ final class TableTabModel: PendingSource {
     var gridChanges: [PendingChange] {
         let t = dialect.qualified(table)
         var out: [PendingChange] = []
-        func add(_ k: String, _ sql: String) {
+        func add(_ k: String, _ sql: String, _ history: ChangeDraft? = nil) {
             let full = uid.uuidString + "/" + k
-            out.append(PendingChange(id: full, seq: seqs[k] ?? Int.max, statement: sql, label: label,
-                                     revert: { [weak self] in self?.revert(k) },
-                                     saved: { [weak self] n in self?.markSaved(k, affected: n) }))
+            var p = PendingChange(id: full, seq: seqs[k] ?? Int.max, statement: sql, label: label,
+                                  revert: { [weak self] in self?.revert(k) },
+                                  saved: { [weak self] n in self?.markSaved(k, affected: n) })
+            p.history = history
+            out.append(p)
         }
         for r in grid.deleted.sorted() where !grid.inserted.contains(r) && r < rowIDs.count {
-            add(key("d", r), "DELETE FROM \(t) WHERE \(whereFor(row: r))\(singleRowSuffix)")
+            // The whole row as it was: the table's columns only (not a query result's computed ones).
+            let whole = r < originals.count
+                ? originals[r].indices.compactMap { c in tableColumn(c).map { ChangeValue(name: $0, value: originals[r][c]) } } : []
+            add(key("d", r), "DELETE FROM \(t) WHERE \(whereFor(row: r))\(singleRowSuffix)",
+                draft(.delete, [ChangeRow(key: keyValues(row: r), before: whole)]))
         }
         // Updates: the SET names only the cells that differ from what was loaded. Rows given the same SET in a table
         // with a one-column primary key share one statement (`WHERE key IN (…)`, 500 keys at most), whose row count
@@ -1471,6 +1554,7 @@ final class TableTabModel: PendingSource {
         // A single row's update also lists its cells as they were and as they will be (Review Changes shows the
         // characters that change).
         var fieldsOf: [String: [PendingField]] = [:]
+        var historyOf: [String: ChangeRow] = [:]
         let byRow = edits.filter { !grid.deleted.contains($0.key) && $0.key < rowIDs.count }
             .sorted { (seqs[key("u", $0.key)] ?? Int.max, $0.key) < (seqs[key("u", $1.key)] ?? Int.max, $1.key) }
         for (r, cols) in byRow {
@@ -1483,31 +1567,47 @@ final class TableTabModel: PendingSource {
                 let before = r < originals.count && c < originals[r].count ? originals[r][c] : nil
                 return PendingField(name: names[c] ?? grid.columns[c].name, before: before ?? "NULL", after: isDefault(row: r, col: c) ? "DEFAULT" : (v ?? "NULL"))
             }
+            let sorted = cols.sorted { $0.key < $1.key }
+            historyOf[key("u", r)] = ChangeRow(
+                key: keyValues(row: r),
+                before: sorted.map { c, _ in ChangeValue(name: historyName(c), value: r < originals.count && c < originals[r].count ? originals[r][c] : nil) },
+                after: sorted.map { c, v in
+                    isDefault(row: r, col: c) ? ChangeValue(name: historyName(c), value: nil, isDefault: true) : ChangeValue(name: historyName(c), value: v)
+                })
         }
         let keyName = pkCol.map { dialect.quoteIdent(names[$0] ?? grid.columns[$0].name) }
         for st in UpdateGrouping.statements(table: t, keyColumn: keyName, rows: rows, suffix: singleRowSuffix) {
             if st.keys.count == 1 {
-                add(st.keys[0], st.sql)
+                add(st.keys[0], st.sql, historyOf[st.keys[0]].map { draft(.update, [$0]) })
                 out[out.count - 1].fields = fieldsOf[st.keys[0]] ?? []
                 continue
             }
             let keys = st.keys, n = keys.count
             // Named after its first row: the custom order keeps it while that row stays in it.
             let full = uid.uuidString + "/ug:" + (keys.first ?? "")
-            out.append(PendingChange(id: full, seq: keys.compactMap { seqs[$0] }.min() ?? Int.max, statement: st.sql,
-                                     label: String(format: L("%@ · %d rows"), label, n),
-                                     revert: { [weak self] in for k in keys { self?.revert(k) } },
-                                     saved: { [weak self] a in self?.markSaved(group: keys, affected: a) }))
+            var p = PendingChange(id: full, seq: keys.compactMap { seqs[$0] }.min() ?? Int.max, statement: st.sql,
+                                  label: String(format: L("%@ · %d rows"), label, n),
+                                  revert: { [weak self] in for k in keys { self?.revert(k) } },
+                                  saved: { [weak self] a in self?.markSaved(group: keys, affected: a) })
+            p.history = draft(.update, keys.compactMap { historyOf[$0] })
+            out.append(p)
         }
         for r in grid.inserted.sorted() where r < grid.rows.count && r < rowIDs.count {
             // Cells set by hand: their value, or DEFAULT when set back to it (SQLite has no DEFAULT in VALUES: left out).
             let idx = (grid.edited[r] ?? []).sorted().filter { !(isDefault(row: r, col: $0) && dialect == .sqlite) }
+            // The history finds the row again by its primary key when every key column was set by hand.
+            let set = idx.map { c in
+                isDefault(row: r, col: c) ? ChangeValue(name: historyName(c), value: nil, isDefault: true)
+                    : ChangeValue(name: historyName(c), value: grid.rows[r][c])
+            }
+            let pk = primaryKey.compactMap { n in set.first { $0.name == n && $0.isDefault != true } }
+            let history = draft(.insert, [ChangeRow(key: !primaryKey.isEmpty && pk.count == primaryKey.count ? pk : [], after: set)])
             if idx.isEmpty {
-                add(key("i", r), dialect == .mysql ? "INSERT INTO \(t) () VALUES ()" : "INSERT INTO \(t) DEFAULT VALUES")
+                add(key("i", r), dialect == .mysql ? "INSERT INTO \(t) () VALUES ()" : "INSERT INTO \(t) DEFAULT VALUES", history)
             } else {
                 let names = idx.map { dialect.quoteIdent(grid.columns[$0].name) }.joined(separator: ", ")
                 let vals = idx.map { isDefault(row: r, col: $0) ? "DEFAULT" : dialect.literal(grid.rows[r][$0]) }.joined(separator: ", ")
-                add(key("i", r), "INSERT INTO \(t) (\(names)) VALUES (\(vals))")
+                add(key("i", r), "INSERT INTO \(t) (\(names)) VALUES (\(vals))", history)
             }
         }
         return out.sorted { $0.seq < $1.seq }
@@ -1605,7 +1705,9 @@ struct TableTabView: View {
                         valueChoices: { r, c in model.valueChoices(row: r, col: c) },
                         onChoose: { r, c, ch in model.choose(row: r, col: c, ch) },
                         filterMenu: { rows, c in model.filterMenuItems(rows: rows, col: c) },
-                        onColumnsMoved: { model.columnsMoved($0) }), actions: model.gridActions)
+                        onColumnsMoved: { model.columnsMoved($0) },
+                        onUndo: { model.undo() },
+                        canUndo: { model.canUndo }), actions: model.gridActions)
                     .widths(model.widthKey)
                     .remembers("data")
                     .arranged(model.columnOrder)

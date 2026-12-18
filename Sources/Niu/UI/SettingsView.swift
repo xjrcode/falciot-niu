@@ -204,6 +204,14 @@ struct GeneralSettings: View {
                         .toggleStyle(.switch)
                 }
             }
+            SettingCard(title: L("Saving")) {
+                SettingRow(title: L("Review changes before saving"),
+                           detail: L("⌘S and Save Changes open Review Changes, with the statements that will run, and Apply there saves them. Off: ⌘S saves at once, and Review Changes stays in ⇧⌘S.")) {
+                    Toggle("", isOn: Binding(get: { store.settings.reviewBeforeSave }, set: { store.settings.reviewBeforeSave = $0; store.settings.save() }))
+                        .toggleStyle(.switch)
+                }
+            }
+            ChangeHistorySettingsCard()
             SettingCard(title: L("Data")) {
                 SettingRow(title: L("Keep passwords out of the files"),
                            detail: L("On (team work): passwords are kept encrypted in the .secrets folder of the data folder, which git ignores, and the connection files carry none. Off (personal use): each file carries its passwords, encrypted with your key.")) {
@@ -232,6 +240,41 @@ struct GeneralSettings: View {
             UpdateSettingsCard()
             Text("No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Settings › General › Change History: keep it or not, for how long, and clear it.
+struct ChangeHistorySettingsCard: View {
+    @Environment(ConnectionStore.self) var store
+    @State private var confirmClear = false
+    private var history: ChangeHistoryStore { ChangeHistoryStore.shared }
+
+    var body: some View {
+        SettingCard(title: L("Change History")) {
+            SettingRow(title: L("Keep a change history"),
+                       detail: L("The rows and documents you change from the grids and document editors are kept, as they were and as they became, encrypted with your key, so Change History can show and restore them. It can be turned off for one connection there.")) {
+                Toggle("", isOn: Binding(get: { store.settings.changeHistoryEnabled },
+                                         set: { store.settings.changeHistoryEnabled = $0; store.settings.save() }))
+                    .toggleStyle(.switch)
+            }
+            SettingRow(title: L("Days kept"), detail: L("Older changes are deleted. 0 keeps them for ever.")) {
+                TextField("", value: Binding(get: { store.settings.changeHistoryDays },
+                                             set: { store.settings.changeHistoryDays = max(0, $0); store.settings.save() }),
+                          format: .number.grouping(.never))
+                    .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 60)
+            }
+            SettingRow(title: L("Recorded changes"),
+                       detail: history.loaded ? String(format: L("%d changes kept in ChangeHistory of the app's folder."), history.entries.count) : L("Reading…")) {
+                Button(L("Clear Change History…"), role: .destructive) { confirmClear = true }
+                    .disabled(history.loaded && history.entries.isEmpty && history.unreadable == 0)
+            }
+        }
+        .task { await history.load() }
+        .confirmationDialog(L("Clear the change history?"), isPresented: $confirmClear) {
+            Button(L("Clear Change History"), role: .destructive) { history.removeAll() }
+        } message: {
+            Text("Every recorded change of every connection is deleted. This cannot be undone.")
         }
     }
 }
