@@ -12,7 +12,20 @@ enum SelfTestGlobalSQL {
         mongoRows(check)
         store(check)
         columns(check)
+        thanks(check)
         endToEnd(check)
+    }
+
+    /// The thank-you note's cadence, and the settings it reads.
+    private static func thanks(_ check: (Bool, String) -> Void) {
+        let shown = (1...35).filter { GlobalSQLThanks.due(runs: $0, donateClicked: false) }
+        check(shown == [10, 20, 30], "globalsql thanks: every 10th run until Make a Donation (\(shown))")
+        check(!(0...40).contains { GlobalSQLThanks.due(runs: $0, donateClicked: true) }, "globalsql thanks: never after Make a Donation")
+        let old = try? JSONDecoder().decode(GlobalSQLSettings.self, from: Data(#"{"runs": 4, "thanksShown": true}"#.utf8))
+        check(old?.runs == 4 && old?.donateClicked == false, "globalsql thanks: an earlier version's note seen once is not a click")
+        var g = GlobalSQLSettings(); g.donateClicked = true
+        let back = (try? JSONEncoder().encode(g)).flatMap { try? JSONDecoder().decode(GlobalSQLSettings.self, from: $0) }
+        check(back?.donateClicked == true, "globalsql thanks: the click is kept in the settings")
     }
 
     private static func columns(_ check: (Bool, String) -> Void) {

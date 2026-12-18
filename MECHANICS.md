@@ -2054,9 +2054,11 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - **Guide.** A new tab starts with a short explanation and the open databases' aliases, and a query made from the
   first three open databases (a table and up to four columns each). Closing the explanation hides it in every later
   tab (`globalSQL.guideHidden` in the settings).
-- **Thank-you note.** The third run that read at least one database and succeeded shows, once, a note ("An advanced
-  feature of great value") with Make a Donation (opens the project's donation page in the browser) and Not Now. It
-  never shows again (`globalSQL.runs` and `globalSQL.thanksShown` in the settings), and never in the self-test,
+- **Thank-you note.** Every 10th run that read at least one database and succeeded (the 10th, 20th, 30th…) shows a
+  note ("An advanced feature of great value") with Make a Donation (opens the project's donation page in the
+  browser) and Not Now. Clicking Make a Donation stops it for good, whether or not a donation follows; Not Now, Esc or
+  closing it another way does not (`GlobalSQLThanks.due`; `globalSQL.runs` and `globalSQL.donateClicked` in the
+  settings; the `thanksShown` of earlier versions, the note seen once, is not read). Never in the self-test,
   screenshot runs or the read-only performance probe.
 
 ## MongoDB
