@@ -34,6 +34,7 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
     case folder = "folder"
     case people = "person.2"
     case slots = "point.3.connected.trianglepath.dotted"
+    case history = "clock.arrow.circlepath"
     case code = "chevron.left.forwardslash.chevron.right"
     case terminal = "terminal"
     case warning = "exclamationmark.triangle"
@@ -66,6 +67,7 @@ enum SidebarSymbol: String, CaseIterable, Sendable {
         case .folder: return Ink(width: 1.1075, height: 0.8925, trailing: 0.1275)
         case .people: return Ink(width: 1.36, height: 0.905, trailing: 0.125)
         case .slots: return Ink(width: 1.0425, height: 0.85, trailing: 0.1275)
+        case .history: return Ink(width: 1.0825, height: 0.995, trailing: 0.0875)
         case .code: return Ink(width: 1.3675, height: 0.9225, trailing: 0.1275)
         case .warning: return Ink(width: 1.0225, height: 0.9275, trailing: 0.1025)
         case .schemas: return Ink(width: 0.9975, height: 1.08, trailing: 0.125)

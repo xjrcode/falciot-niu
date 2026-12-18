@@ -66,6 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showMain()
         // The history and saved queries are read now: a file that does not read is moved aside and said once.
         QueryHistoryStore.shared.enabled = store.settings.historyEnabled
+        ChangeHistoryStore.shared.apply(store.settings)
+        SaveFlow.tours = options.screenshotPath == nil && !ReadOnlyRun.active
+        SaveFlow.apply(store.settings)
+        SaveFlow.update = { [weak store] change in
+            guard let store else { return }
+            change(&store.settings)
+            store.settings.save()
+        }
         for notice in [QueryHistoryStore.shared.notice, SavedQueryStore.shared.notice].compactMap({ $0 }) { store.errors.append(notice) }
         QueryHistoryStore.shared.notice = nil
         SavedQueryStore.shared.notice = nil
@@ -90,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AppTheme.apply(s.theme)
         CodeFont.apply(table: s.tableFont, code: s.codeFont)
         QueryHistoryStore.shared.enabled = s.historyEnabled
+        ChangeHistoryStore.shared.apply(s)
+        SaveFlow.apply(s)
         if s.language != lastLanguage {
             lastLanguage = s.language
             Localization.use(s.language)
@@ -119,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         QueryHistoryStore.shared.flush()
         SavedQueryStore.shared.flush()
+        ChangeHistoryStore.shared.flush()
         ColumnWidths.save()
         TableFilterMemory.save()
         let deadline = DispatchTime.now() + .seconds(1)

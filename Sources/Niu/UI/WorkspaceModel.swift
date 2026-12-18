@@ -15,6 +15,7 @@ enum TabContent {
     case slots(SlotsTabModel)
     case sequences(SequencesTabModel)
     case enumTypes(EnumTypesTabModel)
+    case changes(ChangeHistoryTabModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -124,6 +125,10 @@ final class WorkspaceModel {
     /// The order the person gave the pending changes in Review Changes (ids; newer changes go after them).
     var pendingOrder: [String] = []
     var reviewing = false
+    /// Review Changes opened by the very first save: it says how saving works.
+    var reviewTour = false
+    /// The first save was kept: the window points at Change History in the sidebar.
+    var historyTip = false
     var applying = false
     /// Why the last save failed, and which change.
     var applyFailure: (changeID: String?, message: String)?
@@ -509,6 +514,7 @@ final class WorkspaceModel {
         if local.hasPrefix("opendb:") { return openDatabase(String(local.dropFirst(7))) != nil }
         guard let s = space(sid), s.isOpen else { return false }
         if local == "space" { focus(s); s.loadItemsIfNeeded(); return true }
+        if local == Self.changesKey { openChangeHistory(in: s); return true }
         switch local {
         case "redis:keys": openRedisKeys(in: s)
         case "redis:console": openRedisConsole(in: s)
@@ -532,6 +538,7 @@ final class WorkspaceModel {
         if local == "server:roles" { return features.roles }
         if local == "server:slots" { return features.replicationSlots }
         guard let s = space(sid), s.isOpen else { return false }
+        if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil }
         if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" { return true }
         if local == "schema:sequences" || local == "schema:enums" { return features.schemaObjects }
         if local.hasPrefix("table:") { return s.items.contains { "table:\($0.id)" == local } }
@@ -563,7 +570,7 @@ final class WorkspaceModel {
         open("table:\(t.id)", in: s, title: t.name, icon: SidebarObjectKind.of(t).symbol) {
             let m = TableTabModel(session: s.session, driver: d, table: t, link: link)
             m.ask = { [weak self] c in self?.confirm(c) }
-            m.saveAll = { [weak self] in self?.applyPending() }
+            m.saveAll = { [weak self] in self?.save() }
             m.review = { [weak self] in self?.reviewing = true }
             m.follow = { [weak self, weak s] f in self?.follow(f, in: s) }
             m.manageEnum = { [weak self, weak s] type in self?.openEnumTypes(in: s, select: type) }
@@ -658,6 +665,26 @@ final class WorkspaceModel {
         }
     }
 
+    static let changesKey = "changes"
+
+    /// Change History: the changes saved from this connection's grids and document editors (`table`: only that
+    /// table's, as from its context menu).
+    /// The Change History of one database (`space`, else the focused one): a tab per database, filtered on it (and
+    /// on `table` when given).
+    func openChangeHistory(table: String? = nil, in space: DatabaseSpace? = nil) {
+        let s = target(space)
+        let key = WorkspaceTab.key(Self.changesKey, space: s.id)
+        if let t = tabs.first(where: { $0.key == key }), case .changes(let m) = t.content {
+            if let table { m.tableFilter = table; m.connection = m.connectionID; m.database = s.name; m.related = nil }
+            selectedTab = t.id
+            return
+        }
+        let title = hasSeveralDatabases ? L("Change History") + " · " + s.name : L("Change History")
+        open(Self.changesKey, in: s, title: title, icon: "clock.arrow.circlepath") {
+            .changes(ChangeHistoryTabModel(workspace: self, database: s.name, table: table))
+        }
+    }
+
     func openSlots() {
         guard let d = session.sql, features.replicationSlots else { return }
         open("server:slots", in: nil, title: L("Replication Slots"), icon: "point.3.connected.trianglepath.dotted") {
@@ -710,7 +737,7 @@ final class WorkspaceModel {
         open("coll:\(name)", in: s, title: name, icon: "doc.text") {
             let m = MongoCollectionModel(session: s.session, driver: d, db: db, collection: name)
             m.ask = { [weak self] c in self?.confirm(c) }
-            m.saveAll = { [weak self] in self?.applyPending() }
+            m.saveAll = { [weak self] in self?.save() }
             m.review = { [weak self] in self?.reviewing = true }
             m.pinKey = MongoPrefs.collectionKey(connection: connection, db: db, collection: name)
             return .mongoCollection(m)
@@ -830,8 +857,28 @@ final class WorkspaceModel {
     var activeTab: WorkspaceTab? { tabs.first { $0.id == selectedTab } }
 
     /// ⌘S: saves every pending change of the connection, in the order shown in Review Changes.
-    func commitActive() {
-        if !pendingChanges.isEmpty { applyPending() }
+    func commitActive() { save() }
+
+    /// ⌘S and Save Changes: Review Changes first when the settings ask for it, or the first time ever (it then says
+    /// how saving works: `reviewTour`); otherwise every pending change is saved at once.
+    func save() {
+        guard !pendingChanges.isEmpty, !applying else { return }
+        if SaveFlow.reviewsFirst {
+            reviewTour = !SaveFlow.reviewed
+            reviewing = true
+        } else {
+            applyPending()
+        }
+    }
+
+    /// After the first save the server kept: the window says where Change History is (once, when it is recording).
+    private func afterSave() {
+        // Saved from Review Changes (the first-time sheet, or ⇧⌘S): the person has seen it, so ⌘S stops opening it.
+        if reviewTour || reviewing { reviewTour = false; SaveFlow.markReviewed() }
+        guard !SaveFlow.historyShown, ChangeHistoryStore.shared.records(session.config) else { return }
+        SaveFlow.markHistoryShown()
+        // After Review Changes has gone, so the two do not show at once.
+        Task { try? await Task.sleep(for: .milliseconds(450)); historyTip = true }
     }
 
     private func confirm(_ c: Confirmation) { ask?(c) }
@@ -916,6 +963,7 @@ final class WorkspaceModel {
             var savedDatabases: [String] = []
             var failure: (changeID: String?, message: String)?
             var csvConflict: (table: String, space: DatabaseSpace, driver: CSVDriver)?
+            var restored: [RestoredTable] = []
             for key in order {
                 let group = groups[key] ?? []
                 // MongoDB: one write per document, no transaction; what was written before a failure stays saved.
@@ -925,6 +973,8 @@ final class WorkspaceModel {
                         break
                     }
                     let out = await MongoSave.run(group, session: s.session, driver: d)
+                    ChangeHistoryStore.shared.record(Array(group.prefix(out.affected.count)), config: s.session.config, database: s.name)
+                    restored += Self.restoredTables(group.prefix(out.affected.count), space: key)
                     if !out.affected.isEmpty { anySaved = true }
                     if out.ok { savedDatabases.append(s.name); continue }
                     var text = MongoApply.failureText(out, labels: group.map(\.label))
@@ -952,6 +1002,8 @@ final class WorkspaceModel {
                 // A server message may quote the statement, password included.
                 out.error = out.error.map { SecretMask.scrub($0, secrets: secrets) }
                 for (c, n) in zip(group, out.affected) { c.saved(n) }
+                ChangeHistoryStore.shared.record(Array(group.prefix(out.affected.count)), config: s.session.config, database: s.name)
+                restored += Self.restoredTables(group.prefix(out.affected.count), space: key)
                 if !out.affected.isEmpty { anySaved = true }
                 if out.ok { savedDatabases.append(s.name); continue }
                 var text = Self.failureText(out, group: group, first: first, kind: kind)
@@ -969,6 +1021,7 @@ final class WorkspaceModel {
                 break
             }
             if anySaved { for o in owners { o.pendingSaveFinished() } }
+            refresh(restored)
             applying = false
             if let failure {
                 applyFailure = failure
@@ -978,7 +1031,40 @@ final class WorkspaceModel {
                 return
             }
             pendingOrder = []
+            if anySaved { afterSave() }
             done?(true)
+        }
+    }
+
+    /// A table or collection a saved restore from Change History wrote to.
+    struct RestoredTable: Hashable {
+        var space: UUID
+        var schema: String
+        var table: String
+    }
+
+    static func restoredTables(_ saved: ArraySlice<PendingChange>, space: UUID) -> [RestoredTable] {
+        saved.compactMap { c in
+            guard let h = c.history, h.restores != nil else { return nil }
+            return RestoredTable(space: space, schema: h.schema ?? "", table: h.table)
+        }
+    }
+
+    /// The open tabs of the tables a restore wrote to load their rows again, so they show what the server holds now
+    /// (a restore is staged apart from the tab, which still shows the rows as they were). A tab with changes of its
+    /// own waiting is left alone.
+    private func refresh(_ restored: [RestoredTable]) {
+        for r in Set(restored) {
+            guard let s = space(r.space) else { continue }
+            for tab in tabs(of: s) {
+                switch tab.content {
+                case .table(let m) where m.table.name == r.table && (m.table.schema ?? "") == r.schema && m.pendingChanges.isEmpty:
+                    m.reload()
+                case .mongoCollection(let m) where m.collection == r.table && m.pendingChanges.isEmpty:
+                    m.run()
+                default: break
+                }
+            }
         }
     }
 

@@ -207,6 +207,10 @@ struct GridCallbacks {
     /// The person dragged a column title elsewhere: the data columns' names in the order they stand now. Given, the
     /// owner keeps the order and gives it back (`DataGrid.columnOrder`); `GridMemory` does not keep it.
     var onColumnsMoved: (([String]) -> Void)? = nil
+    /// ⌘Z and Edit › Undo while the grid has the focus (and no cell is being typed in): takes back the latest pending
+    /// change. Nil: the grid leaves Undo to the window.
+    var onUndo: (() -> Void)? = nil
+    var canUndo: (() -> Bool)? = nil
 }
 
 /// A fast spreadsheet-like grid built on NSTableView (cells are reused, so large results
@@ -444,6 +448,7 @@ struct DataGrid: NSViewRepresentable {
             guard let table else { return }
             for col in table.tableColumns { table.removeTableColumn(col) }
             sizedMarks = [:]
+            sizedEmpty = []
             if showRowNumbers {
                 let rn = NSTableColumn(identifier: .init("#"))
                 rn.title = ""
@@ -465,6 +470,7 @@ struct DataGrid: NSViewRepresentable {
                 col.headerToolTip = info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)"
                 col.minWidth = 36
                 sizedMarks[i] = markRoom(i, parent.data)
+                if parent.data.rows.isEmpty { sizedEmpty.insert(i) }
                 col.width = parent.widthKey.flatMap { ColumnWidths.width($0, info.name) } ?? automaticWidth(i, parent.data)
                 col.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true)
                 table.addTableColumn(col)
@@ -493,9 +499,13 @@ struct DataGrid: NSViewRepresentable {
 
         /// The mark room each column's width was worked out with, by data column.
         var sizedMarks: [Int: CGFloat] = [:]
+        /// The data columns sized while the grid had no rows (an empty page, a filter that found nothing): only as wide
+        /// as their titles, so they are sized again when rows come with the same columns.
+        var sizedEmpty: Set<Int> = []
 
-        /// The marks came after the columns were sized (a table's foreign keys are read after its first page): a
-        /// column whose marks changed takes its starting width again, with their room, unless the person set its width.
+        /// The marks came after the columns were sized (a table's foreign keys are read after its first page), or the
+        /// rows did: a column whose marks changed, or that was sized with no rows, takes its starting width again, with
+        /// its values and its marks' room, unless the person set its width.
         func resizeForMarks() {
             guard let table else { return }
             sizingColumns = true
@@ -503,8 +513,10 @@ struct DataGrid: NSViewRepresentable {
             for col in table.tableColumns where col.identifier.rawValue != "#" {
                 guard let i = Int(col.identifier.rawValue.dropFirst()), i < data.columns.count else { continue }
                 let room = markRoom(i, data)
-                guard room != sizedMarks[i] else { continue }
+                let firstRows = !data.rows.isEmpty && sizedEmpty.contains(i)
+                guard room != sizedMarks[i] || firstRows else { continue }
                 sizedMarks[i] = room
+                if !data.rows.isEmpty { sizedEmpty.remove(i) }
                 if let key = parent?.widthKey, ColumnWidths.width(key, data.columns[i].name) != nil { continue }
                 col.width = automaticWidth(i, data)
             }
@@ -1539,7 +1551,16 @@ final class GridTableView: NSTableView {
         editColumn(c, row: r, with: event, select: false)
     }
 
+    @objc func undo(_ sender: Any?) { coordinator?.parent.callbacks.onUndo?() }
+
+    /// Without `onUndo` the grid is skipped for Undo, which goes on along the responder chain.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(undo(_:)) { return coordinator?.parent.callbacks.onUndo != nil }
+        return super.responds(to: selector)
+    }
+
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(undo(_:)) { return coordinator?.parent.callbacks.canUndo?() ?? false }
         if item.action == #selector(paste(_:)) { return coordinator?.parent.callbacks.onPaste != nil }
         return super.validateUserInterfaceItem(item)
     }

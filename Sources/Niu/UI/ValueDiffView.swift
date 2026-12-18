@@ -16,6 +16,8 @@ struct ValueDiffView: View {
     /// Shown instead of the new value of a document to be deleted.
     var afterLabel: String? = nil
     var font = Font.system(size: 12, design: .monospaced)
+    /// Lines a value may take before it is cut.
+    var lines = 2
 
     static let removedBackground = Color(nsColor: .systemRed).opacity(0.42)
     static let addedBackground = Color(nsColor: .systemGreen).opacity(0.42)
@@ -30,7 +32,7 @@ struct ValueDiffView: View {
     var body: some View {
         let d = TextDiff.diff(TextDiff.oneLine(before ?? ""), TextDiff.oneLine(after ?? ""))
         if inline {
-            Text(inlineText(d)).font(font).lineLimit(2).truncationMode(.tail).textSelection(.enabled)
+            Text(inlineText(d)).font(font).lineLimit(lines).truncationMode(.tail).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -39,7 +41,7 @@ struct ValueDiffView: View {
                 Text(afterSide(d))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(font).lineLimit(2).truncationMode(.tail).textSelection(.enabled)
+            .font(font).lineLimit(lines).truncationMode(.tail).textSelection(.enabled)
         }
     }
 
@@ -82,13 +84,19 @@ struct ValueDiffView: View {
         return out
     }
 
+    /// An empty `missing` leaves the missing side out (an inserted row has only its new values).
     private func inlineText(_ d: TextDiff.Result) -> AttributedString {
+        var parts: [AttributedString] = []
+        if before != nil { parts.append(side(d.before, present: true, removed: true, struck: true)) }
+        else if !missing.isEmpty { parts.append(label(missing)) }
+        if let afterLabel { parts.append(label(afterLabel)) }
+        else if after != nil { parts.append(side(d.after, present: true, removed: false, struck: false).recoloured(Self.addedText)) }
+        else if !missing.isEmpty { parts.append(label(missing)) }
         var out = AttributedString()
-        if before != nil { out += side(d.before, present: true, removed: true, struck: true) } else { out += label(missing) }
-        out += AttributedString("  ")
-        if let afterLabel { out += label(afterLabel) }
-        else if after != nil { out += side(d.after, present: true, removed: false, struck: false).recoloured(Self.addedText) }
-        else { out += label(missing) }
+        for (i, p) in parts.enumerated() {
+            if i > 0 { out += AttributedString("  ") }
+            out += p
+        }
         return out
     }
 }

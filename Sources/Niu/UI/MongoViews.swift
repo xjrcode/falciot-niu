@@ -576,6 +576,13 @@ final class MongoCollectionModel: PendingSource {
             p.fields = e.deleted ? [] : e.changes.map {
                 PendingField(name: $0.dotted, before: $0.before.map(MongoStaging.valueText), after: $0.after.map(MongoStaging.valueText))
             }
+            let row = ChangeRow(
+                before: e.deleted ? e.original.elements.map { ChangeValue(name: $0.key, value: MongoStaging.valueText($0.value)) }
+                    : e.changes.map { ChangeValue(name: $0.dotted, value: $0.before.map(MongoStaging.valueText)) },
+                after: e.deleted ? [] : e.changes.map { ChangeValue(name: $0.dotted, value: $0.after.map(MongoStaging.valueText)) },
+                docID: MongoEJSON.compact(e.id), docBefore: MongoEJSON.compact(e.original),
+                docAfter: e.deleted ? nil : MongoEJSON.compact(e.current))
+            p.history = ChangeDraft(op: e.deleted ? .delete : .update, schema: nil, table: c, rows: [row])
             return p
         }
     }

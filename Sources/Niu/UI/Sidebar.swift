@@ -527,9 +527,9 @@ private struct StatusDot: View {
     }
 }
 
-/// What one connected connection holds: with several databases, a section per open database (its tables, views,
-/// functions, schema objects, collections, keys, queues), the databases not open in a closed "Databases" folder (one
-/// click opens one beside the others), then the server's rows (Roles or Users, Replication Slots, Saved Queries).
+/// What one connected connection holds: first Saved Queries and the server's rows (Roles or Users, Replication Slots);
+/// then, with several databases, the databases not open in a closed "Databases" folder (one click opens one beside the
+/// others) and a section per open database (its tables, views, functions, schema objects, collections, keys, queues).
 /// With one database, its items directly, as before.
 private struct WorkspaceItems: View {
     @Environment(MainModel.self) var main
@@ -552,13 +552,15 @@ private struct WorkspaceItems: View {
         case .ready where model.opening && model.openSpaces.isEmpty:
             Label { Text("Loading…").foregroundStyle(.secondary) } icon: { ProgressView().controlSize(.mini) }.sidebarLeveled()
         case .ready:
+            // What the connection offers besides its objects comes first, so it is seen before the long lists.
+            savedQueriesRow
+            serverRows
             if model.hasSeveralDatabases {
-                ForEach(model.openSpaces) { s in SpaceSection(model: model, space: s, connectionID: connectionID, query: query) }
                 closedDatabases
+                ForEach(model.openSpaces) { s in SpaceSection(model: model, space: s, connectionID: connectionID, query: query) }
             } else {
                 SpaceItems(model: model, space: model.space, connectionID: connectionID, query: query)
             }
-            serverRows
         }
     }
 
@@ -598,11 +600,21 @@ private struct WorkspaceItems: View {
         return db
     }
 
-    /// Roles or Users, Replication Slots and Saved Queries: the connection's, whatever database is open.
+    /// Saved Queries, first under the connection: they belong to it, whatever database is open.
+    @ViewBuilder private var savedQueriesRow: some View {
+        let savedTitle = L("Saved Queries")
+        if case .sql = model.session.backend, query.isEmpty || savedTitle.lowercased().contains(query) {
+            Label { Text(verbatim: savedTitle) } icon: { Image.object(.savedQueries) }
+                .help("The saved queries and the query history, beside a query tab (⌥⌘Y, ⌘Y)")
+                .sidebarRow(SidebarSelection.item(connectionID, "action:saved"))
+        }
+    }
+
+    /// Roles or Users and Replication Slots: the server's, whatever database is open.
     @ViewBuilder private var serverRows: some View {
         if case .sql = model.session.backend {
             let rolesTitle = model.kind == .postgres ? L("Roles") : L("Users")
-            let slotsTitle = L("Replication Slots"), savedTitle = L("Saved Queries")
+            let slotsTitle = L("Replication Slots")
             if model.features.roles && (query.isEmpty || rolesTitle.lowercased().contains(query)) {
                 Label { Text(verbatim: rolesTitle) } icon: { SidebarSymbolIcon(.people).foregroundStyle(Color.paletteIcon) }
                     .sidebarRow(SidebarSelection.item(connectionID, "server:roles"))
@@ -612,11 +624,6 @@ private struct WorkspaceItems: View {
                     SidebarSymbolIcon(.slots).foregroundStyle(Color.paletteIcon)
                 }
                 .sidebarRow(SidebarSelection.item(connectionID, "server:slots"))
-            }
-            if query.isEmpty || savedTitle.lowercased().contains(query) {
-                Label { Text(verbatim: savedTitle) } icon: { Image.object(.savedQueries) }
-                    .help("The saved queries and the query history, beside a query tab (⌥⌘Y, ⌘Y)")
-                    .sidebarRow(SidebarSelection.item(connectionID, "action:saved"))
             }
         }
     }
@@ -722,11 +729,22 @@ private struct SpaceItems: View {
             }
             .sidebarLeveled()
         case .ready:
+            changesRow
             switch space.session.backend {
             case .sql: sql
             case .mongo: mongo
             case .redis: redis
             }
+        }
+    }
+
+    /// Change History, first in the database: the changes saved to it.
+    @ViewBuilder private var changesRow: some View {
+        let title = L("Change History")
+        if space.session.sql != nil || space.session.mongo != nil, query.isEmpty || title.lowercased().contains(query) {
+            Label { Text(verbatim: title) } icon: { SidebarSymbolIcon(.history).foregroundStyle(Color.paletteIcon) }
+                .help("The rows and documents changed from the grids of this database, as they were and as they became, to restore them")
+                .sidebarRow(tag(WorkspaceModel.changesKey))
         }
     }
 
@@ -739,6 +757,15 @@ private struct SpaceItems: View {
         let showSeq = model.features.schemaObjects && (query.isEmpty || seqTitle.lowercased().contains(query))
         let showEnums = model.features.schemaObjects && (query.isEmpty || enumTitle.lowercased().contains(query))
         if space.schemas.count > 1 && space.kind != .bigquery { SchemaSwitcherRow(space: space).sidebarLeveled() }
+        // The schema's other objects before its tables, so they are seen before the long lists.
+        if showSeq {
+            Label { Text(verbatim: seqTitle) } icon: { Image.object(.sequences) }
+                .sidebarRow(tag("schema:sequences"))
+        }
+        if showEnums {
+            Label { Text(verbatim: enumTitle) } icon: { Image.object(.enumTypes) }
+                .sidebarRow(tag("schema:enums"))
+        }
         if space.itemsError != nil || (space.items.isEmpty && space.routines.isEmpty) {
             listState(empty: L("No tables"))
         }
@@ -773,14 +800,6 @@ private struct SpaceItems: View {
                 folder("routines", L("Functions"), routines.count, tag: "folder:routines") { ForEach(routines) { routineRow($0) } }
             }
             if !system.isEmpty { folder("system", L("System"), system.count) { ForEach(system) { tableRow($0) } } }
-        }
-        if showSeq {
-            Label { Text(verbatim: seqTitle) } icon: { Image.object(.sequences) }
-                .sidebarRow(tag("schema:sequences"))
-        }
-        if showEnums {
-            Label { Text(verbatim: enumTitle) } icon: { Image.object(.enumTypes) }
-                .sidebarRow(tag("schema:enums"))
         }
     }
 
@@ -1006,6 +1025,7 @@ private struct ItemMenu: View {
         } else if local.hasPrefix("table:"), let t = space.items.first(where: { "table:\($0.id)" == local }) {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Copy Name") { copyToPasteboard(t.name) }
+            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
             if let d = space.session.sql {
                 Button("New Query: SELECT") {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)
@@ -1028,6 +1048,7 @@ private struct ItemMenu: View {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Open in Shell") { model.openMongoShell("db.getCollection('\(t.name)').find({})", in: space) }
             Button("Copy Name") { copyToPasteboard(t.name) }
+            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
             Divider()
             // Views and system collections have nothing of their own to copy: the items say why instead.
             if let why = Self.copyRefusal(t) {

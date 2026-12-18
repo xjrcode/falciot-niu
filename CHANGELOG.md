@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.9
+
+- **Change History.** Every row and document changed from the grids and document editors (inserted, edited, deleted) is kept, as it was and as it became, encrypted with your key. A new row first in each database of the sidebar (Saved Queries now comes first under the connection), and Show Change History on a table or collection, list the saves by date, connection, table and operation; choosing one shows each field before and after, with the old value struck through in red and the new one in green, as in Review Changes. The rows and fields ticked can be restored (deleted rows recovered) or their revert statement copied, and one button ticks or unticks them all; a restored change is marked as such and links to the changes that restore it: a restore checks first that nothing changed the rows since, goes to Review Changes like any other change, and once applied the open tab of that table shows the rows as they are now. Settings › General keeps it 90 days by default (0: for ever) and clears it; it can be turned off for one connection. Statements run from query tabs are not recorded.
+- **Undo in tables.** ⌘Z in a table's grid takes back the pending changes one by one, the latest first: an edited cell, an added row, a deleted row. Changes already saved are not undone (Change History restores those).
+- **Review changes before saving** (Settings › General, off by default): ⌘S and Save Changes open Review Changes with the statements that will run, and Apply saves them. The very first save opens it anyway, with a note on how it works, and the first save the server keeps points at Change History in the sidebar.
+- Fixed columns left as narrow as their titles when the grid first had no rows (an empty page, a filter that found nothing) and the rows came later.
+- Liquid Glass: tabs scrolled to an end no longer run past the edges of the tab strip's panel.
+
 ## 0.3.8
 
 - **MongoDB filters complete by type.** After a date field the list offers today, yesterday, tomorrow and now and writes the date; after a boolean, true and false. Operators show their own sign (`=` `≠` `>` `≥` `<` `≤` `∈`), are found by plain words (`equal`, `igual`, `mayor`) and are written whole, with the cursor inside.
