@@ -79,6 +79,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   server kept marks it done. The first kept save of a connection that records Change History (`saveTourHistoryShown`)
   then shows an alert pointing at the sidebar's Change History, with a button that opens it. Screenshot and probe runs
   (and `--selftest`, which never applies settings) skip both steps. Apply in Review Changes always saves at once.
+  Settings › Tips › Reset Tips (`AppSettings.resetTips`) brings both steps back, with Global SQL's explanation and
+  its glowing button; the choices made (Review changes before saving, the donation note) stay. Off until a step was seen.
 - `history.json` (the query history), `saved-queries.json` (saved queries) and `global-queries.json` (saved Global SQL
   queries) live in the app's folder (so they follow `--profile`), never in the data folder. All three are written owner-only (0600), atomically (a temporary file renamed
   over the old one) on a serial background queue, never on the main thread; quitting waits for the last write. A file

@@ -6,6 +6,14 @@ import AppKit
 enum SelfTestChangeHistory {
     @MainActor
     static func run(_ root: URL, _ check: (Bool, String) -> Void) {
+        // Settings › Reset Tips.
+        var tips = AppSettings()
+        tips.saveTourReviewed = true; tips.saveTourHistoryShown = true; tips.globalSQL.guideHidden = true
+        tips.globalSQL.buttonUsed = true; tips.globalSQL.donateClicked = true; tips.globalSQL.runs = 7; tips.reviewBeforeSave = true
+        check(tips.tipsSeen && !AppSettings().tipsSeen, "settings: tips seen once a first-time step was")
+        tips.resetTips()
+        check(!tips.tipsSeen && tips.globalSQL.donateClicked && tips.globalSQL.runs == 7 && tips.reviewBeforeSave,
+              "settings: Reset Tips brings the first-time steps back and keeps the choices")
         revert(check)
         store(root, check)
         undo(root, check)

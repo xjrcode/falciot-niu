@@ -212,6 +212,13 @@ struct GeneralSettings: View {
                 }
             }
             ChangeHistorySettingsCard()
+            SettingCard(title: L("Tips")) {
+                SettingRow(title: L("Show the tips again"),
+                           detail: L("The first save goes through Review Changes again, the first save kept points at Change History, and Global SQL's button glows and its explanation shows, as the first time.")) {
+                    Button("Reset Tips") { store.settings.resetTips(); store.settings.save() }
+                        .disabled(!store.settings.tipsSeen)
+                }
+            }
             SettingCard(title: L("Data")) {
                 SettingRow(title: L("Keep passwords out of the files"),
                            detail: L("On (team work): passwords are kept encrypted in the .secrets folder of the data folder, which git ignores, and the connection files carry none. Off (personal use): each file carries its passwords, encrypted with your key.")) {

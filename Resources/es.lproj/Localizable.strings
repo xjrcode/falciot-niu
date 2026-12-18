@@ -2424,3 +2424,7 @@
 "Restored on %@" = "Restaurado el %@";
 "All databases" = "Todas las bases de datos";
 "The rows and documents changed from the grids of this database, as they were and as they became, to restore them" = "Las filas y documentos cambiados desde las tablas de esta base de datos, como eran y como quedaron, para restaurarlos";
+"Tips" = "Consejos";
+"Show the tips again" = "Volver a mostrar los consejos";
+"Reset Tips" = "Restablecer los consejos";
+"The first save goes through Review Changes again, the first save kept points at Change History, and Global SQL's button glows and its explanation shows, as the first time." = "El primer guardado vuelve a pasar por Revisar los cambios, el primer guardado conservado señala el Historial de cambios, y el botón de Global SQL vuelve a brillar y a mostrar su explicación, como la primera vez.";
