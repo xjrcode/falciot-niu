@@ -16,6 +16,7 @@ What changed in each version of Niu. The section of the version being built is p
 - **MongoDB shell results are no longer cut at 50 without a word.** A find or an aggregate without `.limit()` brings the first 50 (Settings › MongoDB documents, or the menu under the results) and, when there may be more, a bar offers Load More and Show All.
 - MongoDB shell: a click on a column title of the Table view sorts its documents, and an ObjectId's cell shows the date it was made when the pointer rests on it, in the shell and in a collection's Table view.
 - MongoDB's Filter by This Value adds its condition to the filter already there instead of replacing it.
+- **Reset Tips** in Settings: the first-time steps (the first save through Review Changes, the pointer to Change History, Global SQL's explanation and glowing button) show again.
 - Connecting clears the sidebar's search, so a search left in the field no longer hides some of the connection's databases.
 - Fixed columns left as narrow as their titles when the grid first had no rows (an empty page, a filter that found nothing) and the rows came later.
 - Liquid Glass: tabs scrolled to an end no longer run past the edges of the tab strip's panel.

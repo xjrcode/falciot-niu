@@ -2481,3 +2481,7 @@
 "the supported commands" = "les ordres admeses";
 "the collections of this database" = "les col·leccions d'aquesta base de dades";
 "the databases" = "les bases de dades";
+"Tips" = "Consells";
+"Show the tips again" = "Torna a mostrar els consells";
+"Reset Tips" = "Restableix els consells";
+"The first save goes through Review Changes again, the first save kept points at Change History, and Global SQL's button glows and its explanation shows, as the first time." = "El primer desament torna a passar per Revisa els canvis, el primer desament conservat porta a l'Historial de canvis, i el botó de Global SQL torna a brillar i en mostra l'explicació, com la primera vegada.";

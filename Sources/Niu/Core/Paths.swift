@@ -96,6 +96,19 @@ struct AppSettings: Codable, Equatable {
     var reviewBeforeSave = false
     var saveTourReviewed = false
     var saveTourHistoryShown = false
+
+    /// Settings › Reset Tips: the first-time steps come back as on a new Mac — the first save through Review Changes,
+    /// the first save kept pointing at Change History, Global SQL's explanation and its glowing button. What was
+    /// chosen (Review changes before saving, the donation note's state) stays.
+    mutating func resetTips() {
+        saveTourReviewed = false
+        saveTourHistoryShown = false
+        globalSQL.guideHidden = false
+        globalSQL.buttonUsed = false
+    }
+
+    /// Whether any first-time step was already seen (Reset Tips has something to do).
+    var tipsSeen: Bool { saveTourReviewed || saveTourHistoryShown || globalSQL.guideHidden || globalSQL.buttonUsed }
     /// The Code font (code editors, the MongoDB JSON view and find fields, completion lists, the Redis console): a
     /// family name ("" the system's monospaced font), a face (`FontSetting.face`, "" regular) and a size. Settings
     /// files from before them lack the keys: the defaults apply.
