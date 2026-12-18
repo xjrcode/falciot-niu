@@ -313,7 +313,11 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
         return try r.take(Int(n))
     }
 
-    private struct Field { var name: String; var type: UInt8; var flags: UInt16; var charset: UInt16 }
+    private struct Field {
+        var name: String; var type: UInt8; var flags: UInt16; var charset: UInt16
+        /// Where the column comes from (read by `send` only).
+        var source: ColumnSource? = nil
+    }
 
     func send(_ sql: String) throws -> [ResultSet] {
         if socket?.canSend != true {
@@ -353,19 +357,26 @@ final class MySQLDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confi
             var fields: [Field] = []
             for _ in 0..<count {
                 var c = ByteReader(try response())
-                for _ in 0..<4 { _ = try lenencString(&c) }
-                let name = String(decoding: try lenencString(&c) ?? [], as: UTF8.self)
+                // catalog, schema, table (as aliased), org_table (the table itself), name, org_name (the column itself)
+                func text(_ b: [UInt8]?) -> String { String(decoding: b ?? [], as: UTF8.self) }
                 _ = try lenencString(&c)
+                let schema = text(try lenencString(&c))
+                _ = try lenencString(&c)
+                let orgTable = text(try lenencString(&c))
+                let name = text(try lenencString(&c))
+                let orgName = text(try lenencString(&c))
                 _ = try readLenenc(&c)
                 let charset = try c.u16le()
                 try c.skip(4)
                 let type = try c.u8()
                 let flags = try c.u16le()
-                fields.append(Field(name: name, type: type, flags: flags, charset: charset))
+                fields.append(Field(name: name, type: type, flags: flags, charset: charset,
+                                    source: orgTable.isEmpty || orgName.isEmpty ? .computed
+                                        : .table(schema: schema.isEmpty ? nil : schema, table: orgTable, column: orgName)))
             }
             var status: UInt16 = 0
             _ = try response() // EOF after field definitions
-            var rs = ResultSet(columns: fields.map { ColumnInfo(name: $0.name, typeName: Self.typeName($0)) })
+            var rs = ResultSet(columns: fields.map { ColumnInfo(name: $0.name, typeName: Self.typeName($0), source: $0.source) })
             while true {
                 let row = try response()
                 if row.first == 0xfe && row.count < 9 {

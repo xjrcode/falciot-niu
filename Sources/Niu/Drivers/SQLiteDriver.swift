@@ -63,6 +63,14 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
         }
     }
 
+    /// The table column result column `i` comes from (SQLite's column metadata, in the system library): nil names
+    /// mean an expression. "main" is the database a table tab's table is in: no schema then.
+    static func source(_ s: OpaquePointer, _ i: Int32) -> ColumnSource {
+        guard let t = sqlite3_column_table_name(s, i), let c = sqlite3_column_origin_name(s, i) else { return .computed }
+        let db = sqlite3_column_database_name(s, i).map { String(cString: $0) }
+        return .table(schema: db == "main" ? nil : db, table: String(cString: t), column: String(cString: c))
+    }
+
     func columns(of table: TableRef) throws -> [ColumnDef] {
         let rs = try query("PRAGMA table_xinfo(\(dialect.quoteIdent(table.name)))")
         // cid, name, type, notnull, dflt_value, pk, hidden
@@ -118,7 +126,7 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
             for i in 0..<n {
                 let name = String(cString: sqlite3_column_name(s, i))
                 let type = sqlite3_column_decltype(s, i).map { String(cString: $0) } ?? ""
-                rs.columns.append(ColumnInfo(name: name, typeName: type))
+                rs.columns.append(ColumnInfo(name: name, typeName: type, source: Self.source(s, i)))
             }
             let changesBefore = sqlite3_total_changes(db)
             func steps() throws {

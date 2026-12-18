@@ -151,6 +151,19 @@ struct TableRef: Hashable, Identifiable {
 struct ColumnInfo: Hashable {
     var name: String
     var typeName: String = ""
+    /// Where the column's values come from, as the driver read it with the rows (a query tab decides from it whether
+    /// its rows can be edited, `QueryResultSource`). Nil: the driver does not say (SQL Server, BigQuery).
+    var source: ColumnSource? = nil
+}
+
+/// The table column a result column comes from, as the server describes the result.
+enum ColumnSource: Hashable {
+    /// PostgreSQL's row description: the table's OID and the column's number (both 0 for an expression).
+    case postgres(table: UInt32, column: Int16)
+    /// MySQL / MariaDB (`schema`, `org_table`, `org_name` of the column definition) and SQLite (column metadata).
+    case table(schema: String?, table: String, column: String)
+    /// The server says it is not a table column (an expression, a literal, an aggregate).
+    case computed
 }
 
 /// One cell: nil is SQL NULL, everything else is shown as text.

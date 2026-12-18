@@ -1492,6 +1492,37 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   ignored; a cheap keyword check, so a false positive only costs a reload), the sidebar, the database list, the
   completion catalog and the open Roles/Users and slots tabs are read again. Tabs stay open and focus stays in the
   editor.
+- Row panel and edits (`QueryResultSource`, `TableTabModel` in query-result mode): each result with rows has the Row
+  panel beside its grid, as a table tab has (the bottom bar's sidebar button shows or hides it; shown by default). Its
+  fields are editable when the rows are those of one table and the result holds every column of its primary key;
+  otherwise they are read-only and the panel's header says why (several tables, no primary key, the key not in the
+  result, a row repeated, the table not clear). A column that is not a plain column of that table (an expression, an
+  aggregate, the second copy of a column) stays read-only within an editable result, and the header lists it. Where the
+  rows come from is what the driver read with them: PostgreSQL's row description (table OID and column number, named
+  through `pg_class` / `pg_attribute`), MySQL / MariaDB's column definitions (`schema`, `org_table`, `org_name`, so an
+  alias still edits its column) and SQLite's column metadata (the main database only). SQL Server and BigQuery say
+  nothing, so the statement is read instead, conservatively (`SelectParse`): one SELECT from one table (SQL Server:
+  its schema as the server resolves the name; BigQuery: the tab's dataset), without JOIN, GROUP BY, DISTINCT, UNION,
+  WITH, INTO or aggregates, whose `*` and plain columns match the result's columns one for one. The check runs on
+  the connection right after the run (the panel says "Checking…" meanwhile). The grid of an editable result is edited
+  in place as a table tab's (typing, value lists, Set to NULL / DEFAULT, ⌫ to delete rows; no new rows), its other
+  columns staying read-only. An edit is staged as a table tab's: an UPDATE (or DELETE) … WHERE primary key = the value
+  read, shown in Review Changes and saved
+  with ⌘S or the header's Save Changes with every other change of the window; the header has Discard and Review… too.
+  After the save the result keeps its rows with the saved values in place: the query is not run again by itself (it
+  may not be a plain SELECT). Running the query again, or moving the tab to another database, with unsaved edits asks
+  first; after a move the rows shown are read-only until the query runs again there. Closing the tab asks as a table
+  tab does. MongoDB shells are not concerned.
+- The statement follows the grid (`QueryRewrite`): a click on a column title writes that column into the statement's
+  top-level ORDER BY in the editor (replacing the one there, or added before LIMIT / OFFSET / FETCH / FOR / OPTION or at
+  the end; the column by its result name, quoted when needed, or by its position when it has no usable name) and runs
+  the query again, asking first about unsaved edits; a run that also holds statements that write is not run again, and
+  the sort is refused. A column title dragged elsewhere moves the item in the select list (each item's text as written;
+  a lone `*` or `t.*` is written out as the result's column names); the rows are not read again, and the grid keeps
+  that order. Only the clause or list changed is rewritten, as one change Undo takes back ("Change Query"); the rest of
+  the text stays as written. When the statement can't be found in the editor as it ran (edited since), is not a single
+  SELECT, mixes `*` with other items, or uses UNION / INTERSECT / EXCEPT (for a move), nothing is rewritten and the
+  tab's note says why; a sort refused this way leaves the rows as they are.
 
 ## Query history and saved queries
 

@@ -2258,3 +2258,26 @@
 "an element matches" = "un elemento cumple";
 "has all of a list" = "tiene todos los de una lista";
 "array of that length" = "lista de esa longitud";
+
+/* Query tab: editing a result's rows from the Row panel (QueryResultSource) */
+"Checking whether these rows can be edited…" = "Comprobando si estas filas se pueden editar…";
+"Read-only: it is not clear which table these rows come from. A SELECT from one table, without JOIN, GROUP BY, DISTINCT, UNION or aggregates, can be edited." = "Solo lectura: no está claro de qué tabla vienen estas filas. Se puede editar un SELECT de una sola tabla, sin JOIN, GROUP BY, DISTINCT, UNION ni agregados.";
+"Read-only: the columns of %@ could not be read." = "Solo lectura: no se han podido leer las columnas de %@.";
+"Read-only: %@ has no primary key." = "Solo lectura: %@ no tiene clave primaria.";
+"Read-only: the result does not include the primary key of %@ (%@)." = "Solo lectura: el resultado no incluye la clave primaria de %@ (%@).";
+"Read-only: the same row of %@ appears more than once in the result." = "Solo lectura: una misma fila de %@ aparece más de una vez en el resultado.";
+"Only the columns of %@ can be edited; these are not: %@." = "Solo se pueden editar las columnas de %@; estas no: %@.";
+"Read-only: the rows come from more than one table." = "Solo lectura: las filas vienen de más de una tabla.";
+"Read-only: %@ is in an attached database." = "Solo lectura: %@ está en una base de datos adjunta.";
+"Read-only: no column of the result comes straight from a table." = "Solo lectura: ninguna columna del resultado viene directamente de una tabla.";
+"Read-only: run the query again to edit its rows in this database." = "Solo lectura: vuelve a ejecutar la consulta para editar sus filas en esta base de datos.";
+"The changes made to this query's rows that are not saved yet are lost." = "Se pierden los cambios hechos en las filas de esta consulta que aún no se han guardado.";
+"Change Query" = "Cambio de la consulta";
+"The query was not changed: it is not a single SELECT." = "No se ha cambiado la consulta: no es un solo SELECT.";
+"The query was not changed: its column list does not match the result's columns." = "No se ha cambiado la consulta: su lista de columnas no se corresponde con las columnas del resultado.";
+"The query was not changed: give this column a name (AS) to sort by it." = "No se ha cambiado la consulta: pon un nombre a esta columna (AS) para ordenar por ella.";
+"The query was not changed: the columns of a query with UNION, INTERSECT or EXCEPT are not moved." = "No se ha cambiado la consulta: las columnas de una consulta con UNION, INTERSECT o EXCEPT no se mueven.";
+"The query was not changed: its column list has * among other columns." = "No se ha cambiado la consulta: su lista de columnas tiene * entre otras columnas.";
+"The query was not changed: the statement that gave this result is not known." = "No se ha cambiado la consulta: no se sabe qué sentencia ha dado este resultado.";
+"The query was not changed: sorting runs it again, and not every statement of the run only reads." = "No se ha cambiado la consulta: ordenar la vuelve a ejecutar, y no todas las sentencias de la ejecución solo leen.";
+"The query was not changed: the editor no longer holds the statement as it ran. Run it again first." = "No se ha cambiado la consulta: el editor ya no contiene la sentencia tal como se ejecutó. Vuelve a ejecutarla primero.";

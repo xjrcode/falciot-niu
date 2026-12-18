@@ -45,6 +45,10 @@ struct GridData {
     var rowNumberOffset = 0
     /// Applied once: a cell to select and scroll to (column nil: the row).
     var reveal: GridReveal?
+    /// Columns never typed into, in a grid that is `editable` (a query result's computed columns).
+    var readOnlyColumns: Set<Int> = []
+    /// Bumped to put `sorted` back on the header (a click on a title the owner did not sort by).
+    var sortToken = 0
 }
 
 extension GridData {
@@ -376,8 +380,9 @@ struct DataGrid: NSViewRepresentable {
                 c.revealed = r.id
                 _ = c.reveal(row: r.row, column: r.column)
             }
-            if data.sorted != c.shownSort || c.sortStale {
+            if data.sorted != c.shownSort || c.sortStale || data.sortToken != c.sortToken {
                 c.sortStale = false
+                c.sortToken = data.sortToken
                 c.shownSort = data.sorted
                 c.applyingSort = true
                 if let s = data.sorted, s.column < data.columns.count {
@@ -415,6 +420,8 @@ struct DataGrid: NSViewRepresentable {
         var modelSelection: IndexSet?
         var applyingSelection = false
         var shownSort: GridSort?
+        /// `GridData.sortToken` last applied.
+        var sortToken = 0
         /// Columns were rebuilt: the header's sort indicator is set again from `data.sorted`.
         var sortStale = false
         var applyingSort = false
@@ -729,12 +736,12 @@ struct DataGrid: NSViewRepresentable {
             if isNumberColumn(ci) { c.alignment = numberAlignment }
             // A value cut for display (over 300 characters) is edited in the Row panel: editing the cut text in place
             // would save it cut.
-            c.editable = parent.editable && !data.deleted.contains(row) && !Self.isCut(value)
+            c.editable = parent.editable && !data.readOnlyColumns.contains(ci) && !data.deleted.contains(row) && !Self.isCut(value)
             c.hasOut = data.outLinks.contains(ci)
             c.hasIn = data.inLinks.contains(ci)
             c.showOut = c.hasOut && value != nil
             c.showIn = c.hasIn && value != nil && !data.inserted.contains(row)
-            let choice = data.choiceColumns.contains(ci) && parent.editable
+            let choice = data.choiceColumns.contains(ci) && parent.editable && !data.readOnlyColumns.contains(ci)
             c.hasChoice = choice
             c.showChoice = choice && !data.deleted.contains(row)
             // A value list replaces typing in place (a double-click or the chevron opens it).

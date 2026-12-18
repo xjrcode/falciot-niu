@@ -188,10 +188,13 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
                 var cols: [ColumnInfo] = []
                 for _ in 0..<n {
                     let name = try r.cstring()
-                    try r.skip(6)
+                    // The table's OID and the column's number: 0 when the column is not a table's.
+                    let table = try r.u32be()
+                    let column = Int16(bitPattern: try r.u16be())
                     let oid = try r.u32be()
                     try r.skip(8)
-                    cols.append(ColumnInfo(name: name, typeName: Self.typeName(oid)))
+                    cols.append(ColumnInfo(name: name, typeName: Self.typeName(oid),
+                                           source: table == 0 || column <= 0 ? .computed : .postgres(table: table, column: column)))
                 }
                 current = ResultSet(columns: cols)
             case "D":

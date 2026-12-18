@@ -155,6 +155,74 @@ final class TableTabModel: PendingSource {
         reload()
     }
 
+    // MARK: query results (a query tab's Row panel)
+
+    /// A query tab's result shown through this model, for its Row panel: the rows as they came, nothing read again.
+    /// `table` nil: read-only, `queryNote` says why. Otherwise the result's rows are that table's: `sources` names the
+    /// table column of each result column (nil: not editable), and edits become UPDATEs by primary key, staged and
+    /// saved like a table tab's (see `QueryResultSource`).
+    init(session: DBSession, driver: SQLDriver, result rs: ResultSet, table: TableRef?, columns: [ColumnDef] = [],
+         sources: [String?]? = nil, note: String? = nil) {
+        self.session = session
+        self.driver = driver
+        self.table = table ?? TableRef(name: "")
+        queryResult = true
+        queryEditable = table != nil
+        queryNote = note
+        sourceColumns = table != nil ? (sources ?? rs.columns.map { _ in nil }) : rs.columns.map { _ in nil }
+        self.columns = table != nil ? columns : []
+        showDetail = false
+        info = Self.infoModel(session: session, driver: driver, table: self.table)
+        show(rs)
+        if table != nil { loadEnumLabels() }
+    }
+
+    /// The model shows a query tab's result (see the init above): no paging, filters, sort or reload of its own.
+    @ObservationIgnored private(set) var queryResult = false
+    /// A query result whose rows can be edited (some columns may still not be: `sourceColumns`).
+    @ObservationIgnored private(set) var queryEditable = false
+    /// What the Row panel says about a query result: why it is read-only, or which columns are not editable.
+    @ObservationIgnored private(set) var queryNote: String?
+    /// A query result: the table column each grid column is (nil: not editable). Nil: a table tab, whose grid
+    /// columns are the table's own.
+    @ObservationIgnored private(set) var sourceColumns: [String?]?
+
+    /// The table column grid column `col` is (a table tab: the grid column itself).
+    func tableColumn(_ col: Int) -> String? {
+        guard col < grid.columns.count else { return nil }
+        guard let s = sourceColumns else { return grid.columns[col].name }
+        return col < s.count ? s[col] : nil
+    }
+
+    /// The table column of result column `i` named `name`: itself without `sources` (a table tab), else what
+    /// `sources` says.
+    nonisolated static func source(_ i: Int, of name: String, in sources: [String?]?) -> String? {
+        guard let sources else { return name }
+        return i < sources.count ? sources[i] : nil
+    }
+
+    /// The grid's columns as table columns (see `tableColumn`).
+    private var tableColumnNames: [String?] { grid.columns.indices.map { tableColumn($0) } }
+
+    /// Whether grid column `col`'s values can be changed: not in a view, nor in a query result's column that is not a
+    /// plain column of its table.
+    func canEdit(_ col: Int) -> Bool {
+        if isView { return false }
+        if queryResult { return queryEditable && tableColumn(col) != nil }
+        return true
+    }
+
+    /// Rows can be added (a table tab's, not a view's nor a query result's).
+    var canAddRows: Bool { !isView && !queryResult }
+    /// Rows can be deleted: a table tab's, and an editable query result's (DELETE … WHERE primary key).
+    var canDeleteRows: Bool { canAddRows || (queryResult && queryEditable) }
+
+    /// A query result: the order its columns were dragged to in the grid (the Row panel's Table order follows it).
+    func showColumnOrder(_ names: [String]?) {
+        guard queryResult else { return }
+        columnOrder = names
+    }
+
     /// The Info mode: row count, sizes and what the catalog says (read when first shown).
     @ObservationIgnored private(set) var info: TableInfoModel!
 
@@ -442,15 +510,18 @@ final class TableTabModel: PendingSource {
         rowIDs = rs.rows.map { _ in UUID() }
         seqs = [:]
         edits = [:]
-        var g = GridData(columns: rs.columns.map { c in
-            let def = columns.first { $0.name == c.name }
+        var g = GridData(columns: rs.columns.enumerated().map { i, c in
+            let source: String? = Self.source(i, of: c.name, in: sourceColumns)
+            let def = source.flatMap { n in columns.first { $0.name == n } }
             return ColumnInfo(name: c.name, typeName: def?.type ?? c.typeName)
         }, rows: rs.rows)
         g.version = grid.version + 1
         g.rowSet = grid.rowSet + 1
         referenceCounts = [:]
         Self.markLinks(&g, foreignKeys)
-        Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind)
+        Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind, sources: sourceColumns)
+        // A query result: its columns that are not plain columns of its table are not typed into, nor offered values.
+        if queryResult { Self.markReadOnly(&g, sources: queryEditable ? sourceColumns : nil) }
         g.numberColumns = GridData.numberColumns(g.columns, dialect: dialect)
         // The header shows the sort the page was read in (a remembered one too).
         if let o = order, let i = g.columns.firstIndex(where: { $0.name == o.column }) { g.sorted = GridSort(column: i, ascending: o.asc) }
@@ -551,18 +622,28 @@ final class TableTabModel: PendingSource {
         Task {
             enumLabels = (try? await session.perform { try StructureCatalog.enumLabels(d, kind: kind, table: t, columns: cols) }) ?? [:]
             let before = (grid.boolColumns, grid.choiceColumns)
-            Self.markChoices(&grid, columns: columns, enumLabels: enumLabels, kind: kind)
+            Self.markChoices(&grid, columns: columns, enumLabels: enumLabels, kind: kind, sources: sourceColumns)
+            if queryResult { Self.markReadOnly(&grid, sources: queryEditable ? sourceColumns : nil) }
             if before != (grid.boolColumns, grid.choiceColumns) { grid.version += 1 }
         }
     }
 
+    /// A query result's columns that are not editable (`sources` nil: all of them).
+    static func markReadOnly(_ g: inout GridData, sources: [String?]?) {
+        g.readOnlyColumns = Set(g.columns.indices.filter { i in sources.map { i >= $0.count || $0[i] == nil } ?? true })
+        g.choiceColumns.subtract(g.readOnlyColumns)
+    }
+
     /// The boolean columns (TRUE / FALSE) and the columns with a value list (enums and booleans) of a grid.
-    static func markChoices(_ g: inout GridData, columns: [ColumnDef], enumLabels: [String: [String]], kind: DBKind) {
+    /// `sources`: a query result's table columns (see `sourceColumns`); nil: the grid's columns are the table's.
+    static func markChoices(_ g: inout GridData, columns: [ColumnDef], enumLabels: [String: [String]], kind: DBKind,
+                            sources: [String?]? = nil) {
         var bools = Set<Int>(), choices = Set<Int>()
         for (i, c) in g.columns.enumerated() {
-            let type = columns.first { $0.name == c.name }?.type ?? c.typeName
+            let name: String? = Self.source(i, of: c.name, in: sources)
+            let type = name.flatMap { n in columns.first { $0.name == n }?.type } ?? c.typeName
             if BoolColumn.isBoolean(type: type, kind: kind) { bools.insert(i); choices.insert(i) }
-            else if let l = enumLabels[c.name], !l.isEmpty { choices.insert(i) }
+            else if let n = name, let l = enumLabels[n], !l.isEmpty { choices.insert(i) }
         }
         g.boolColumns = bools
         g.choiceColumns = choices
@@ -571,13 +652,13 @@ final class TableTabModel: PendingSource {
     /// The value list of a cell: an enum's labels or TRUE / FALSE, then NULL and DEFAULT when valid, and for an enum
     /// "Manage values…" (PostgreSQL: Enum Types; MySQL / MariaDB: the column's Edit ENUM Values…). Nil: none.
     func valueChoices(row: Int, col: Int) -> [ValueChoice]? {
-        guard !isView, row < grid.rows.count, !grid.deleted.contains(row), col < grid.columns.count else { return nil }
+        guard canEdit(col), row < grid.rows.count, !grid.deleted.contains(row), col < grid.columns.count else { return nil }
         let nullable = canSetNull(col), hasDefault = canSetDefault(row: row, col: col)
         if grid.boolColumns.contains(col) { return ValueChoices.forBoolean(kind: session.config.kind, nullable: nullable, hasDefault: hasDefault) }
         guard let l = labels(col) else { return nil }
         let kind = session.config.kind
         return ValueChoices.forEnum(l, nullable: nullable, hasDefault: hasDefault,
-                                    manage: (kind == .postgres && manageEnum != nil) || kind == .mysql || kind == .mariadb)
+                                    manage: !queryResult && ((kind == .postgres && manageEnum != nil) || kind == .mysql || kind == .mariadb))
     }
 
     /// An entry of a cell's value list chosen.
@@ -608,7 +689,7 @@ final class TableTabModel: PendingSource {
 
     /// The labels of the grid's column `col` when it is an enum.
     func labels(_ col: Int) -> [String]? {
-        guard col < grid.columns.count, let l = enumLabels[grid.columns[col].name], !l.isEmpty else { return nil }
+        guard let name = tableColumn(col), let l = enumLabels[name], !l.isEmpty else { return nil }
         return l
     }
 
@@ -1126,8 +1207,7 @@ final class TableTabModel: PendingSource {
 
     /// The definition of grid column `col` (nil while the columns are not read, or for a column the table has not).
     func columnDef(_ col: Int) -> ColumnDef? {
-        guard col < grid.columns.count else { return nil }
-        let name = grid.columns[col].name
+        guard let name = tableColumn(col) else { return nil }
         return columns.first { $0.name == name }
     }
 
@@ -1174,7 +1254,7 @@ final class TableTabModel: PendingSource {
     }
 
     func edit(row: Int, col: Int, value: Cell) {
-        guard !isView, row < grid.rows.count, col < grid.columns.count else { return }
+        guard canEdit(col), row < grid.rows.count, col < grid.columns.count else { return }
         grid.rows[row][col] = value
         grid.defaulted[row]?.remove(col)
         if grid.defaulted[row]?.isEmpty == true { grid.defaulted[row] = nil }
@@ -1197,7 +1277,7 @@ final class TableTabModel: PendingSource {
 
     /// The cell becomes DEFAULT: the statement says `DEFAULT` for it (see `canSetDefault`).
     func setDefault(row: Int, col: Int) {
-        guard !isView, row < grid.rows.count, col < grid.columns.count, canSetDefault(row: row, col: col) else { return }
+        guard canEdit(col), row < grid.rows.count, col < grid.columns.count, canSetDefault(row: row, col: col) else { return }
         grid.rows[row][col] = nil
         grid.defaulted[row, default: []].insert(col)
         grid.edited[row, default: []].insert(col)
@@ -1223,7 +1303,7 @@ final class TableTabModel: PendingSource {
     }
 
     func addRow() {
-        guard !isView else { return }
+        guard canAddRows else { return }
         // A new row's cells start as DEFAULT: left out of the INSERT, so defaults and auto-numbering are the database's.
         let row = [Cell](repeating: nil, count: grid.columns.count)
         grid.rows.append(row)
@@ -1236,7 +1316,7 @@ final class TableTabModel: PendingSource {
     }
 
     func deleteRows(_ rows: IndexSet) {
-        guard !isView else { return }
+        guard canDeleteRows else { return }
         for r in rows where r < grid.rows.count && !grid.inserted.contains(r) {
             if grid.deleted.contains(r) { grid.deleted.remove(r); seqs[key("d", r)] = nil }
             else { grid.deleted.insert(r); noteChange(key("d", r)) }
@@ -1345,8 +1425,8 @@ final class TableTabModel: PendingSource {
     }
 
     private func whereFor(row: Int) -> String {
-        let cols = grid.columns.map(\.name)
-        let keyCols = primaryKey.isEmpty ? cols : primaryKey
+        let cols = tableColumnNames
+        let keyCols = primaryKey.isEmpty ? cols.compactMap { $0 } : primaryKey
         return keyCols.compactMap { name -> String? in
             guard let i = cols.firstIndex(of: name), row < originals.count else { return nil }
             let v = originals[row][i]
@@ -1385,7 +1465,8 @@ final class TableTabModel: PendingSource {
         // Updates: the SET names only the cells that differ from what was loaded. Rows given the same SET in a table
         // with a one-column primary key share one statement (`WHERE key IN (…)`, 500 keys at most), whose row count
         // is checked against the number of keys when it is saved.
-        let pkCol = primaryKey.count == 1 ? grid.columns.firstIndex { $0.name == primaryKey[0] } : nil
+        let names = tableColumnNames
+        let pkCol = primaryKey.count == 1 ? names.firstIndex { $0 == primaryKey[0] } : nil
         var rows: [UpdateGrouping.Row] = []
         // A single row's update also lists its cells as they were and as they will be (Review Changes shows the
         // characters that change).
@@ -1394,16 +1475,16 @@ final class TableTabModel: PendingSource {
             .sorted { (seqs[key("u", $0.key)] ?? Int.max, $0.key) < (seqs[key("u", $1.key)] ?? Int.max, $1.key) }
         for (r, cols) in byRow {
             let sets = cols.sorted { $0.key < $1.key }.map { c, v in
-                "\(dialect.quoteIdent(grid.columns[c].name)) = \(isDefault(row: r, col: c) ? defaultSQL(c) : dialect.literal(v))"
+                "\(dialect.quoteIdent(names[c] ?? grid.columns[c].name)) = \(isDefault(row: r, col: c) ? defaultSQL(c) : dialect.literal(v))"
             }.joined(separator: ", ")
             let keyLit = pkCol.flatMap { i in r < originals.count ? originals[r][i].map { dialect.literal($0) } : nil }
             rows.append(.init(key: key("u", r), sets: sets, keyLiteral: keyLit, whereSQL: whereFor(row: r)))
             fieldsOf[key("u", r)] = cols.sorted { $0.key < $1.key }.map { c, v in
                 let before = r < originals.count && c < originals[r].count ? originals[r][c] : nil
-                return PendingField(name: grid.columns[c].name, before: before ?? "NULL", after: isDefault(row: r, col: c) ? "DEFAULT" : (v ?? "NULL"))
+                return PendingField(name: names[c] ?? grid.columns[c].name, before: before ?? "NULL", after: isDefault(row: r, col: c) ? "DEFAULT" : (v ?? "NULL"))
             }
         }
-        let keyName = pkCol.map { dialect.quoteIdent(grid.columns[$0].name) }
+        let keyName = pkCol.map { dialect.quoteIdent(names[$0] ?? grid.columns[$0].name) }
         for st in UpdateGrouping.statements(table: t, keyColumn: keyName, rows: rows, suffix: singleRowSuffix) {
             if st.keys.count == 1 {
                 add(st.keys[0], st.sql)
@@ -1436,6 +1517,9 @@ final class TableTabModel: PendingSource {
     func pendingStatements() -> [String] { pendingChanges.map(\.statement) }
 
     func pendingSaveFinished() {
+        // A query result keeps its rows: the saved values are in place already (`markSaved`); running the query again
+        // is the person's call (it may not be a plain SELECT).
+        if queryResult { error = saveWarning; saveWarning = nil; return }
         if viewNeedsReload {
             // The view's columns may have changed: read them again, and what shows them.
             viewNeedsReload = false
@@ -1686,7 +1770,7 @@ enum CellValueMenu {
     /// Whether `items` has any (the Row panel's summaries show the menu's mark by it): the same conditions, cheapest
     /// first, without making the items or reading the value as JSON.
     static func hasItems(_ m: TableTabModel, rows: IndexSet, col: Int?) -> Bool {
-        guard let col, col < m.grid.columns.count else { return false }
+        guard let col, col < m.grid.columns.count, m.canEdit(col) else { return false }
         let rows = rows.filter { $0 < m.grid.rows.count && !m.grid.deleted.contains($0) }
         guard !rows.isEmpty else { return false }
         if m.canSetNull(col) || m.labels(col) != nil || m.canSetEmpty(col) { return true }
@@ -1697,7 +1781,7 @@ enum CellValueMenu {
     /// The items act on the rows and column they were made for, found again by identity when chosen (the grid may
     /// have changed while the menu was open): a row that went is left alone.
     static func items(_ m: TableTabModel, rows: IndexSet, col: Int?) -> [GridMenuItem] {
-        guard let col, col < m.grid.columns.count else { return [] }
+        guard let col, col < m.grid.columns.count, m.canEdit(col) else { return [] }
         let rows = IndexSet(rows.filter { $0 < m.grid.rows.count && !m.grid.deleted.contains($0) })
         guard !rows.isEmpty else { return [] }
         let ids = rows.compactMap { m.rowID($0) }, name = m.grid.columns[col].name
@@ -1837,9 +1921,16 @@ struct RowDetail: View {
             Text(verbatim: selection.count > 1 ? String(format: L("%d rows selected"), selection.count) : L("Row"))
                 .font(.headline)
                 .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, selection.count > 1 ? 2 : 6)
-            if selection.count > 1 {
+            if selection.count > 1 && (!model.queryResult || model.queryEditable) {
                 Text("A value typed here is staged for every selected row.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.bottom, 6)
+            }
+            // A query result: why its rows are read-only, or which of its columns are.
+            if let n = model.queryNote {
+                Label { Text(verbatim: n) } icon: { Image(systemName: model.queryEditable ? "info.circle" : "lock") }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14).padding(.bottom, 6)
             }
             HStack(spacing: 6) {
@@ -1904,7 +1995,7 @@ struct RowDetail: View {
                                 if i < model.grid.columns.count, r < model.grid.rows.count, i < model.grid.rows[r].count {
                                 let c = model.grid.columns[i]
                                 let value = model.grid.rows[r][i], isDefault = model.isDefault(row: r, col: i)
-                                let editable = !model.isView && !model.grid.deleted.contains(r)
+                                let editable = model.canEdit(i) && !model.grid.deleted.contains(r)
                                 let links = model.grid.outLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .outgoing) : []
                                 let incoming = model.grid.inLinks.contains(i) ? model.linkItems(row: r, col: i, direction: .incoming) : []
                                 let choices = model.valueChoices(row: r, col: i), isBoolean = model.grid.boolColumns.contains(i)
@@ -1960,7 +2051,7 @@ struct RowDetail: View {
                                    rows.editable.allSatisfy({ $0 < model.grid.rows.count }) {
                                 let c = model.grid.columns[i]
                                 let bv = Self.bulkValue(model, rows: rows.shown, col: i)
-                                let editable = !model.isView && !rows.editable.isEmpty
+                                let editable = model.canEdit(i) && !rows.editable.isEmpty
                                 let choices = rows.editable.first.flatMap { model.valueChoices(row: $0, col: i) }, isBoolean = model.grid.boolColumns.contains(i)
                                 let menu = { [ats = rows.editable.map { Self.target(model, row: $0, col: i) }] in
                                     let ps = ats.compactMap { $0() }
@@ -2011,19 +2102,18 @@ struct RowDetail: View {
     /// The columns shown with a text field, in the panel's order (Tab goes from one to the next).
     private func textFields() -> [Int] {
         if let r = selection.first, selection.count == 1, r < model.grid.rows.count {
-            let editable = !model.isView && !model.grid.deleted.contains(r)
+            let deleted = model.grid.deleted.contains(r)
             return Self.ordered(model, Self.matching(model, row: r, search: model.detailSearch), order).filter { i in
                 i < model.grid.rows[r].count && FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: model.grid.rows[r][i],
-                    isDefault: model.isDefault(row: r, col: i), mixed: false, editable: editable, choices: model.valueChoices(row: r, col: i))
+                    isDefault: model.isDefault(row: r, col: i), mixed: false, editable: model.canEdit(i) && !deleted, choices: model.valueChoices(row: r, col: i))
             }
         }
         guard selection.count > 1 else { return [] }
         let rows = Self.bulkRows(model, selection)
-        let editable = !model.isView && !rows.editable.isEmpty
         return Self.ordered(model, Self.matchingBulk(model, rows: rows.shown, search: model.detailSearch), order).filter { i in
             let bv = Self.bulkValue(model, rows: rows.shown, col: i)
             return FieldEditor.showsTextField(type: model.grid.columns[i].typeName, value: bv.cell, isDefault: bv == .allDefault, mixed: bv == .mixed,
-                                              editable: editable, choices: rows.editable.first.flatMap { model.valueChoices(row: $0, col: i) })
+                                              editable: model.canEdit(i) && !rows.editable.isEmpty, choices: rows.editable.first.flatMap { model.valueChoices(row: $0, col: i) })
         }
     }
 

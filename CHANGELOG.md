@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.3.9
+
+- **Edit the rows of a query from the Row panel.** Query results have the Row panel beside the grid. When the rows come from one table and the result includes its primary key, the fields can be edited: the changes go to Review Changes and are saved with ⌘S, as in a table tab. The grid of such a result is edited in place too, and rows can be deleted. Otherwise the panel says why the rows are read-only.
+- **The query follows its grid.** A click on a column title of a query result writes that column into the query's ORDER BY and runs it again; dragging a column elsewhere moves it in the SELECT list (a `*` is written out as the column names). Undo takes the change back.
+
 ## 0.3.8
 
 - **MongoDB filters complete by type.** After a date field the list offers today, yesterday, tomorrow and now and writes the date; after a boolean, true and false. Operators show their own sign (`=` `≠` `>` `≥` `<` `≤` `∈`), are found by plain words (`equal`, `igual`, `mayor`) and are written whole, with the cursor inside.

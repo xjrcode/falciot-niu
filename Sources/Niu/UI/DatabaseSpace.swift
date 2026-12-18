@@ -262,6 +262,8 @@ final class DatabaseSpace: Identifiable {
             switch t.content {
             case .table(let m): return m
             case .mongoCollection(let m): return m
+            // Edits made in a query result's Row panel.
+            case .query(let m): return m
             default: return nil
             }
         } + [staged]

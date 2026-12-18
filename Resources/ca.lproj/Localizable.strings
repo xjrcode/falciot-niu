@@ -2258,3 +2258,26 @@
 "an element matches" = "un element compleix";
 "has all of a list" = "té tots els d'una llista";
 "array of that length" = "llista d'aquesta longitud";
+
+/* Query tab: editing a result's rows from the Row panel (QueryResultSource) */
+"Checking whether these rows can be edited…" = "S'està comprovant si aquestes files es poden editar…";
+"Read-only: it is not clear which table these rows come from. A SELECT from one table, without JOIN, GROUP BY, DISTINCT, UNION or aggregates, can be edited." = "Només lectura: no queda clar de quina taula vénen aquestes files. Es pot editar un SELECT d'una sola taula, sense JOIN, GROUP BY, DISTINCT, UNION ni agregats.";
+"Read-only: the columns of %@ could not be read." = "Només lectura: no s'han pogut llegir les columnes de %@.";
+"Read-only: %@ has no primary key." = "Només lectura: %@ no té clau primària.";
+"Read-only: the result does not include the primary key of %@ (%@)." = "Només lectura: el resultat no inclou la clau primària de %@ (%@).";
+"Read-only: the same row of %@ appears more than once in the result." = "Només lectura: una mateixa fila de %@ surt més d'una vegada al resultat.";
+"Only the columns of %@ can be edited; these are not: %@." = "Només es poden editar les columnes de %@; aquestes no: %@.";
+"Read-only: the rows come from more than one table." = "Només lectura: les files vénen de més d'una taula.";
+"Read-only: %@ is in an attached database." = "Només lectura: %@ és en una base de dades adjunta.";
+"Read-only: no column of the result comes straight from a table." = "Només lectura: cap columna del resultat no ve directament d'una taula.";
+"Read-only: run the query again to edit its rows in this database." = "Només lectura: torna a executar la consulta per editar-ne les files en aquesta base de dades.";
+"The changes made to this query's rows that are not saved yet are lost." = "Es perden els canvis fets a les files d'aquesta consulta que encara no s'han desat.";
+"Change Query" = "Canvi de la consulta";
+"The query was not changed: it is not a single SELECT." = "No s'ha canviat la consulta: no és un sol SELECT.";
+"The query was not changed: its column list does not match the result's columns." = "No s'ha canviat la consulta: la llista de columnes no es correspon amb les columnes del resultat.";
+"The query was not changed: give this column a name (AS) to sort by it." = "No s'ha canviat la consulta: posa un nom a aquesta columna (AS) per ordenar-hi.";
+"The query was not changed: the columns of a query with UNION, INTERSECT or EXCEPT are not moved." = "No s'ha canviat la consulta: les columnes d'una consulta amb UNION, INTERSECT o EXCEPT no es mouen.";
+"The query was not changed: its column list has * among other columns." = "No s'ha canviat la consulta: la llista de columnes té * entre altres columnes.";
+"The query was not changed: the statement that gave this result is not known." = "No s'ha canviat la consulta: no se sap quina sentència ha donat aquest resultat.";
+"The query was not changed: sorting runs it again, and not every statement of the run only reads." = "No s'ha canviat la consulta: ordenar la torna a executar, i no totes les sentències de l'execució només llegeixen.";
+"The query was not changed: the editor no longer holds the statement as it ran. Run it again first." = "No s'ha canviat la consulta: l'editor ja no conté la sentència tal com es va executar. Torna-la a executar primer.";

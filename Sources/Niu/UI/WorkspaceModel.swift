@@ -70,6 +70,7 @@ struct WorkspaceTab: Identifiable {
         switch content {
         case .table(let m): return m.pendingChanges.count
         case .mongoCollection(let m): return m.staging.count
+        case .query(let m): return m.pendingChanges.count
         default: return 0
         }
     }
@@ -672,6 +673,9 @@ final class WorkspaceModel {
         case .sql:
             let n = tabs.filter { if case .query = $0.content { return true }; return false }.count + 1
             let m = QueryTabModel(session: s.session, driver: s.session.sql!, text: initial)
+            m.ask = { [weak self] c in self?.confirm(c) }
+            m.saveAll = { [weak self] in self?.applyPending() }
+            m.review = { [weak self] in self?.reviewing = true }
             let t = WorkspaceTab(title: String(format: L("SQL Query %d"), n), icon: "terminal", content: .query(m), key: UUID().uuidString,
                                  spaceID: s.id)
             bind(m, tab: t.id, to: s)

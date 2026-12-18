@@ -52,7 +52,7 @@ final class EditorHandle {
     /// Replaces `range` as one edit: one Undo puts the old text back. The cursor is left after the new text, with
     /// nothing selected, so typing goes on from there.
     @discardableResult
-    func replace(_ range: NSRange, with text: String) -> Bool {
+    func replace(_ range: NSRange, with text: String, action: String = L("Format SQL")) -> Bool {
         guard let tv = textView, NSMaxRange(range) <= (tv.string as NSString).length else { return false }
         tv.breakUndoCoalescing()
         guard tv.shouldChangeText(in: range, replacementString: text) else { return false }
@@ -61,7 +61,7 @@ final class EditorHandle {
         tv.textStorage?.replaceCharacters(in: range, with: text)
         tv.didChangeText()
         tv.breakUndoCoalescing()
-        tv.undoManager?.setActionName(L("Format SQL"))
+        tv.undoManager?.setActionName(action)
         tv.setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
         return true
     }
