@@ -38,6 +38,12 @@ final class RolesTabModel {
     @ObservationIgnored private var columnsGeneration = 0
     /// Why default privileges or the objects could not be read.
     var extraError: String?
+    /// PostgreSQL grants on schemas, tables and default privileges only in the database a session is connected to.
+    /// Another database picked above the privileges is opened as a space of its own (its own connection, a section of
+    /// the sidebar) and its GRANT and REVOKE statements wait in that space's Review Changes. Nil: the tab's database.
+    weak var privilegesSpace: DatabaseSpace?
+    /// The database picked while its space connects.
+    var openingDatabase: String?
 
     var my = MySQLAccountsSnapshot()
     var grants: MySQLGrants?
@@ -178,14 +184,17 @@ final class RolesTabModel {
                 switch engine {
                 case .postgres:
                     guard pg.roles.contains(where: { $0.name == sel }) else { privileges = nil; dependents = nil; return }
-                    let p = try await session.perform(origin: .user) { try PGRoles.privileges(d, role: sel) }
-                    let deps = try await session.perform(origin: .user) { try PGRoles.dependents(d, role: sel) }
+                    // Read in the database picked above the privileges (the tab's own unless another was picked).
+                    guard openingDatabase == nil else { return }
+                    let ps = privilegesSession, d = privilegesDriver
+                    let p = try await ps.perform(origin: .user) { try PGRoles.privileges(d, role: sel) }
+                    let deps = try await ps.perform(origin: .user) { try PGRoles.dependents(d, role: sel) }
                     // These two are extras: when they fail, the rest of the role still shows, with their error in place.
                     var extra: String?
                     var defs: [PGDefaultRule]?, objs: PGObjectList?
-                    do { defs = try await session.perform(origin: .user) { try PGRoles.defaultPrivileges(d, role: sel) } }
+                    do { defs = try await ps.perform(origin: .user) { try PGRoles.defaultPrivileges(d, role: sel) } }
                     catch { extra = error.localizedDescription }
-                    do { objs = try await session.perform(origin: .user) { try PGRoles.objects(d, role: sel) } }
+                    do { objs = try await ps.perform(origin: .user) { try PGRoles.objects(d, role: sel) } }
                     catch { extra = extra ?? error.localizedDescription }
                     guard gen == detailGeneration else { return }
                     privileges = p; dependents = deps; defaults = defs; objects = objs; extraError = extra
@@ -209,7 +218,7 @@ final class RolesTabModel {
     }
 
     var waitingCount: Int {
-        staged.items.filter { $0.subject.hasPrefix(engine == .postgres ? "pg.role:" : "mysql.account:") }.count
+        allStaged.reduce(0) { n, st in n + st.items.filter { $0.subject.hasPrefix(engine == .postgres ? "pg.role:" : "mysql.account:") }.count }
     }
 
     // MARK: PostgreSQL
@@ -223,10 +232,65 @@ final class RolesTabModel {
 
     static func pgSubject(_ role: String) -> String { "pg.role:" + role }
 
+    /// Statements on the role itself wait with the tab's database; grants inside a database wait with that database.
     private func stage(_ role: String, _ key: String, scope: PendingScope, _ s: PreparedStatement?) {
         guard let s else { return }
-        staged.stage(key: Self.pgSubject(role) + ":" + key, subject: Self.pgSubject(role), label: role, icon: "person.crop.circle",
-                     scope: scope, s)
+        (scope == .database ? dbStaged : staged).stage(key: Self.pgSubject(role) + ":" + key, subject: Self.pgSubject(role), label: role,
+                                                       icon: "person.crop.circle", scope: scope, s)
+    }
+
+    /// Where the database-scoped changes of the privileges on screen wait.
+    private var dbStaged: StagedChanges { privilegesSpace?.staged ?? staged }
+    private var privilegesSession: DBSession { privilegesSpace?.session ?? session }
+    private var privilegesDriver: SQLDriver { privilegesSpace?.session.sql ?? driver }
+
+    private func isStagedDB(_ role: String, _ key: String) -> Bool { dbStaged.item(Self.pgSubject(role) + ":" + key) != nil }
+    private func unstageDB(_ role: String, _ key: String) { dbStaged.unstage(Self.pgSubject(role) + ":" + key) }
+
+    /// The database whose privileges are shown.
+    var privilegesDatabase: String { openingDatabase ?? privilegesSpace?.name ?? workspace?.name ?? "" }
+
+    /// The databases the picker offers: the connection's, with the one shown first if the list lacks it.
+    var privilegesDatabases: [String] {
+        var list = workspace?.databases ?? []
+        let shown = privilegesDatabase
+        if !shown.isEmpty && !list.contains(shown) { list.insert(shown, at: 0) }
+        return list
+    }
+
+    /// The database each open space's staged changes run in.
+    var stagedNames: [ObjectIdentifier: String] {
+        Dictionary((workspace?.workspace?.spaces ?? []).map { (ObjectIdentifier($0.staged), $0.name) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The staged changes of the tab's database and every other open one: a role's grants may wait in several.
+    var allStaged: [StagedChanges] {
+        [staged] + (workspace?.workspace?.spaces ?? []).map(\.staged).filter { $0 !== staged }
+    }
+
+    /// Shows the privileges of `name`, opening it beside the other databases when it isn't open yet.
+    func choosePrivilegesDatabase(_ name: String) {
+        guard engine == .postgres, name != privilegesDatabase else { return }
+        if name.isEmpty || name == workspace?.name {
+            openingDatabase = nil; privilegesSpace = nil; loadDetail(); return
+        }
+        guard let ws = workspace?.workspace, let space = ws.openDatabase(name, focus: false) else { return }
+        if space === workspace { openingDatabase = nil; privilegesSpace = nil; loadDetail(); return }
+        openingDatabase = name
+        privileges = nil; defaults = nil; objects = nil; dependents = nil
+        Task {
+            let end = Date().addingTimeInterval(30)
+            while space.state == .connecting && Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+            guard openingDatabase == name else { return }
+            openingDatabase = nil
+            if case .failed(let message) = space.state {
+                privilegesSpace = nil
+                detailError = String(format: L("Could not open %@: %@"), name, message)
+                return
+            }
+            privilegesSpace = space
+            loadDetail()
+        }
     }
 
     private func isStaged(_ role: String, _ key: String) -> Bool { staged.item(Self.pgSubject(role) + ":" + key) != nil }
@@ -289,38 +353,38 @@ final class RolesTabModel {
 
     func databasePrivilege(_ p: String) -> Bool {
         guard let r = selectedRole, let s = privileges else { return false }
-        return s.databaseDirect.contains(p) != isStaged(r.name, "db:\(s.database):\(p)")
+        return s.databaseDirect.contains(p) != isStagedDB(r.name, "db:\(s.database):\(p)")
     }
 
     func setDatabasePrivilege(_ p: String, _ on: Bool) {
         guard let r = selectedRole, let s = privileges else { return }
         let key = "db:\(s.database):\(p)"
-        if on == s.databaseDirect.contains(p) { unstage(r.name, key) }
+        if on == s.databaseDirect.contains(p) { unstageDB(r.name, key) }
         else { stage(r.name, key, scope: .database, PGRoleSQL.database(p, on: s.database, role: r.name, grant: on)) }
     }
 
     func schemaPrivilege(_ schema: PGPrivilegeState.Schema, _ p: String) -> Bool {
         guard let r = selectedRole else { return false }
-        return schema.direct.contains(p) != isStaged(r.name, "schema:\(schema.name):\(p)")
+        return schema.direct.contains(p) != isStagedDB(r.name, "schema:\(schema.name):\(p)")
     }
 
     func setSchemaPrivilege(_ schema: PGPrivilegeState.Schema, _ p: String, _ on: Bool) {
         guard let r = selectedRole else { return }
         let key = "schema:\(schema.name):\(p)"
-        if on == schema.direct.contains(p) { unstage(r.name, key) }
+        if on == schema.direct.contains(p) { unstageDB(r.name, key) }
         else { stage(r.name, key, scope: .database, PGRoleSQL.schema(p, on: schema.name, role: r.name, grant: on)) }
     }
 
     /// The GRANT (true) or REVOKE (false) waiting for every table of the schema, if any.
     func tablesStaged(_ schema: String, _ p: String) -> Bool? {
-        guard let r = selectedRole, let it = staged.item(Self.pgSubject(r.name) + ":tables:\(schema):\(p)") else { return nil }
+        guard let r = selectedRole, let it = dbStaged.item(Self.pgSubject(r.name) + ":tables:\(schema):\(p)") else { return nil }
         return it.statement.sql.hasPrefix("GRANT")
     }
 
     func setAllTables(_ schema: String, _ p: String, grant: Bool?) {
         guard let r = selectedRole else { return }
         let key = "tables:\(schema):\(p)"
-        guard let grant else { unstage(r.name, key); return }
+        guard let grant else { unstageDB(r.name, key); return }
         stage(r.name, key, scope: .database, PGRoleSQL.allTables(p, in: schema, role: r.name, grant: grant))
     }
 
@@ -338,15 +402,15 @@ final class RolesTabModel {
 
     func defaultPrivilege(_ rule: PGDefaultRule, _ p: String) -> Bool {
         guard let r = selectedRole else { return false }
-        return rule.privileges.contains(p) != isStaged(r.name, defaultKey(rule, p))
+        return rule.privileges.contains(p) != isStagedDB(r.name, defaultKey(rule, p))
     }
 
-    func isDefaultWaiting(_ rule: PGDefaultRule, _ p: String) -> Bool { selectedRole.map { isStaged($0.name, defaultKey(rule, p)) } ?? false }
+    func isDefaultWaiting(_ rule: PGDefaultRule, _ p: String) -> Bool { selectedRole.map { isStagedDB($0.name, defaultKey(rule, p)) } ?? false }
 
     func setDefaultPrivilege(_ rule: PGDefaultRule, _ p: String, _ on: Bool) {
         guard let r = selectedRole else { return }
         let key = defaultKey(rule, p)
-        if on == rule.privileges.contains(p) { unstage(r.name, key); return }
+        if on == rule.privileges.contains(p) { unstageDB(r.name, key); return }
         stage(r.name, key, scope: .database, PGRoleSQL.defaultPrivilege(p, type: rule.type, grantor: rule.grantor, schema: rule.schema,
                                                                        role: r.name, grant: on))
     }
@@ -378,40 +442,40 @@ final class RolesTabModel {
     func isObjectWaiting(_ o: PGObjectGrant) -> Bool {
         guard let r = selectedRole else { return false }
         let prefix = Self.pgSubject(r.name) + ":"
-        return staged.items.contains { $0.key.hasPrefix(prefix + "obj:\(o.id):") || $0.key.hasPrefix(prefix + "col:\(o.id)\u{1f}") }
+        return dbStaged.items.contains { $0.key.hasPrefix(prefix + "obj:\(o.id):") || $0.key.hasPrefix(prefix + "col:\(o.id)\u{1f}") }
     }
 
     func objectPrivilege(_ o: PGObjectGrant, _ p: String) -> Bool {
         guard let r = selectedRole else { return false }
-        return o.direct.contains(p) != isStaged(r.name, objectKey(o.ref, p))
+        return o.direct.contains(p) != isStagedDB(r.name, objectKey(o.ref, p))
     }
 
     func setObjectPrivilege(_ o: PGObjectGrant, _ p: String, _ on: Bool) {
         guard let r = selectedRole else { return }
         let key = objectKey(o.ref, p)
-        if on == o.direct.contains(p) { unstage(r.name, key); return }
+        if on == o.direct.contains(p) { unstageDB(r.name, key); return }
         stage(r.name, key, scope: .database, PGRoleSQL.object(p, on: o.ref, role: r.name, grant: on))
     }
 
     func columnPrivilege(_ c: PGColumnGrant, _ p: String) -> Bool {
         guard let r = selectedRole, let o = selectedObjectGrant else { return false }
-        return c.direct.contains(p) != isStaged(r.name, columnKey(o.ref, c.name, p))
+        return c.direct.contains(p) != isStagedDB(r.name, columnKey(o.ref, c.name, p))
     }
 
     func setColumnPrivilege(_ c: PGColumnGrant, _ p: String, _ on: Bool) {
         guard let r = selectedRole, let o = selectedObjectGrant else { return }
         let key = columnKey(o.ref, c.name, p)
-        if on == c.direct.contains(p) { unstage(r.name, key); return }
+        if on == c.direct.contains(p) { unstageDB(r.name, key); return }
         stage(r.name, key, scope: .database, PGRoleSQL.column(p, c.name, on: o.ref, role: r.name, grant: on))
     }
 
     /// The columns of the selected table or view, for its column privileges.
     func loadColumns() {
         columnsGeneration += 1
-        let gen = columnsGeneration, d = driver
+        let gen = columnsGeneration, d = privilegesDriver, ps = privilegesSession
         guard let r = selectedRole?.name, let o = selectedObjectGrant?.ref, o.isRelation else { columns = nil; return }
         Task {
-            let c = try? await session.perform(origin: .user) { try PGRoles.columns(d, role: r, of: o) }
+            let c = try? await ps.perform(origin: .user) { try PGRoles.columns(d, role: r, of: o) }
             guard gen == columnsGeneration else { return }
             columns = c
         }
@@ -920,18 +984,24 @@ struct NoteBar: View {
 
 /// The statements waiting for one role or account, each with a button that takes it back.
 private struct WaitingSection: View {
-    let staged: StagedChanges
+    /// The tab's database first, then the other open ones (named beside their statements: a GRANT on a schema says
+    /// nothing of the database it runs in).
+    let staged: [StagedChanges]
+    var names: [ObjectIdentifier: String] = [:]
     let subject: String
 
     var body: some View {
-        let items = staged.items(subject: subject)
+        let items = staged.flatMap { st in st.items(subject: subject).map { (st, $0) } }
         if !items.isEmpty {
             Section {
-                ForEach(items) { it in
+                ForEach(items, id: \.1.id) { st, it in
                     HStack(alignment: .firstTextBaseline) {
                         Text(verbatim: it.statement.shown).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { staged.unstage(id: it.id) } label: { Image(systemName: "arrow.uturn.backward") }
+                        if st !== staged.first, let db = names[ObjectIdentifier(st)] {
+                            Text(verbatim: String(format: L("in %@"), db)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Button { st.unstage(id: it.id) } label: { Image(systemName: "arrow.uturn.backward") }
                             .buttonStyle(.borderless).iconControl(L("Discard this change"))
                     }
                 }
@@ -1029,7 +1099,7 @@ private struct PGRoleDetail: View {
                 PGDefaultPrivilegesSection(model: model, role: role, disabled: locked != nil).id("defaults")
                 PGObjectPrivilegesSection(model: model, role: role, disabled: locked != nil).id("objects")
                 dropSection
-                WaitingSection(staged: model.staged, subject: RolesTabModel.pgSubject(role.name))
+                WaitingSection(staged: model.allStaged, names: model.stagedNames, subject: RolesTabModel.pgSubject(role.name))
             }
             .formStyle(.grouped)
             .task(id: model.defaults != nil && model.objects != nil) { await RolesTabModel.screenshotScroll(proxy) }
@@ -1104,8 +1174,18 @@ private struct PGRoleDetail: View {
     }
 
     @ViewBuilder private var privilegesSection: some View {
-        if let p = model.privileges {
-            Section {
+        Section {
+            Picker("Database", selection: Binding(get: { model.privilegesDatabase }, set: { model.choosePrivilegesDatabase($0) })) {
+                ForEach(model.privilegesDatabases, id: \.self) { Text(verbatim: $0).tag($0) }
+            }
+            .valuePopUp()
+            .help("Grants on a schema, its tables and default privileges belong to one database: picking another opens it beside the others, and its changes wait in Review Changes")
+            if model.openingDatabase != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Opening the database…").foregroundStyle(.secondary)
+                }
+            } else if let p = model.privileges {
                 HStack(spacing: 16) {
                     Text(verbatim: p.database).font(.body.weight(.medium))
                     Spacer()
@@ -1118,22 +1198,23 @@ private struct PGRoleDetail: View {
                         .toggleStyle(.checkbox)
                     }
                 }
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                     GridRow {
                         Text("Schema").font(.caption).foregroundStyle(.secondary)
-                        ForEach(PGPrivilege.schema, id: \.self) { Text(verbatim: $0).font(.caption).foregroundStyle(.secondary) }
-                        Text("").font(.caption)
+                        Text("").font(.caption).gridCellColumns(PGPrivilege.schema.count + 1)
                     }
                     ForEach(p.schemas) { s in
                         GridRow {
                             Text(verbatim: s.name).lineLimit(1)
+                            // Each box says what it grants: bare boxes under small column titles were easy to miss.
                             ForEach(PGPrivilege.schema, id: \.self) { priv in
-                                pendingToggle("", on: model.schemaPrivilege(s, priv), server: s.direct.contains(priv),
+                                pendingToggle(priv, on: model.schemaPrivilege(s, priv), server: s.direct.contains(priv),
                                               help: !s.direct.contains(priv) && s.effective.contains(priv)
-                                                  ? L("Already allowed through PUBLIC or a role it belongs to") : "") {
+                                                  ? L("Already allowed through PUBLIC or a role it belongs to")
+                                                  : String(format: L("GRANT %@ ON SCHEMA %@"), priv, s.name)) {
                                     model.setSchemaPrivilege(s, priv, $0)
                                 }
-                                .toggleStyle(.checkbox).labelsHidden()
+                                .toggleStyle(.checkbox)
                             }
                             Text(verbatim: s.owner ? L("owner") : (s.effective.subtracting(s.direct).isEmpty ? "" : L("also through PUBLIC or its roles")))
                                 .font(.caption).foregroundStyle(.secondary)
@@ -1141,12 +1222,12 @@ private struct PGRoleDetail: View {
                     }
                 }
                 if !p.tables.isEmpty { tablesGrid(p) }
-            } header: {
-                Text(verbatim: String(format: L("Privileges in database %@"), p.database))
-            } footer: {
-                Text("Ticks show what is granted to the role itself (or held as owner), which GRANT and REVOKE change. Table privileges count the tables, views and foreign tables of each schema; a menu grants or revokes on all of them.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+        } header: {
+            Text(verbatim: String(format: L("Privileges in database %@"), model.privilegesDatabase))
+        } footer: {
+            Text("Ticks show what is granted to the role itself (or held as owner), which GRANT and REVOKE change. Table privileges count the tables, views and foreign tables of each schema; a menu grants or revokes on all of them.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -1304,7 +1385,7 @@ private struct MySQLAccountDetail: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                WaitingSection(staged: model.staged, subject: RolesTabModel.mySubject(account.ref))
+                WaitingSection(staged: [model.staged], subject: RolesTabModel.mySubject(account.ref))
             }
             .formStyle(.grouped)
             .task(id: model.grants != nil && model.tables != nil) { await RolesTabModel.screenshotScroll(proxy) }

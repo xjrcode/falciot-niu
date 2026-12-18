@@ -1845,7 +1845,13 @@ structure, the sidebar and the completion catalog.
   CREATE, TEMPORARY on the database; USAGE and CREATE on each schema; per schema, how many of its tables, views and
   foreign tables have each of SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, with a menu that grants or
   revokes it ON ALL TABLES IN SCHEMA. "Direct" means granted to the role (or held as owner), from `aclexplode` with
-  `acldefault` for objects without an ACL; what it gets from PUBLIC or its roles is noted, not ticked.
+  `acldefault` for objects without an ACL; what it gets from PUBLIC or its roles is noted, not ticked. Each schema
+  checkbox is labelled with its privilege. A Database picker above them shows another database instead: PostgreSQL
+  grants on schemas, tables and default privileges only in the database a session is connected to, so the picked one is
+  opened as a space of its own (`openDatabase`, its own connection and sidebar section) and its database-scoped
+  statements (database, schema, tables, default privileges, objects, columns) wait in that space's staged changes;
+  attributes, password and membership stay with the tab's database. The Waiting section lists the role's statements
+  from every open database, naming the database of those that are not the tab's; a save in that space reloads the tab.
 - Default privileges (PostgreSQL, the database in use): the `pg_default_acl` rules that give this role something, one
   row per creator ("grantor"), object type and schema (or any schema), each privilege a checkbox (ALTER DEFAULT
   PRIVILEGES FOR ROLE … [IN SCHEMA …] GRANT / REVOKE … ON TABLES | SEQUENCES | FUNCTIONS | TYPES | SCHEMAS | LARGE

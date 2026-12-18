@@ -2424,3 +2424,7 @@
 "Restored on %@" = "Restaurat el %@";
 "All databases" = "Totes les bases de dades";
 "The rows and documents changed from the grids of this database, as they were and as they became, to restore them" = "Les files i documents canviats des de les taules d'aquesta base de dades, com eren i com van quedar, per restaurar-los";
+"Could not open %@: %@" = "No s'ha pogut obrir %@: %@";
+"GRANT %@ ON SCHEMA %@" = "GRANT %@ ON SCHEMA %@";
+"Grants on a schema, its tables and default privileges belong to one database: picking another opens it beside the others, and its changes wait in Review Changes" = "Els permisos d'un esquema, de les seves taules i els privilegis per defecte són d'una sola base de dades: si en tries una altra, s'obre al costat de les altres i els seus canvis esperen a Revisa els canvis";
+"Opening the database…" = "S'està obrint la base de dades…";
