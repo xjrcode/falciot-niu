@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Global SQL without servers: the parser (blocks, aliases, each source's quoting), the aliases, how values are
 /// kept in the local database, MongoDB documents as rows, the local database (load, final statement, spill to disk),
@@ -12,7 +12,20 @@ enum SelfTestGlobalSQL {
         mongoRows(check)
         store(check)
         columns(check)
+        thanks(check)
         endToEnd(check)
+    }
+
+    /// The thank-you note's cadence, and the settings it reads.
+    private static func thanks(_ check: (Bool, String) -> Void) {
+        let shown = (1...35).filter { GlobalSQLThanks.due(runs: $0, donateClicked: false) }
+        check(shown == [10, 20, 30], "globalsql thanks: every 10th run until Make a Donation (\(shown))")
+        check(!(0...40).contains { GlobalSQLThanks.due(runs: $0, donateClicked: true) }, "globalsql thanks: never after Make a Donation")
+        let old = try? JSONDecoder().decode(GlobalSQLSettings.self, from: Data(#"{"runs": 4, "thanksShown": true}"#.utf8))
+        check(old?.runs == 4 && old?.donateClicked == false, "globalsql thanks: an earlier version's note seen once is not a click")
+        var g = GlobalSQLSettings(); g.donateClicked = true
+        let back = (try? JSONEncoder().encode(g)).flatMap { try? JSONDecoder().decode(GlobalSQLSettings.self, from: $0) }
+        check(back?.donateClicked == true, "globalsql thanks: the click is kept in the settings")
     }
 
     private static func columns(_ check: (Bool, String) -> Void) {
@@ -85,6 +98,47 @@ enum SelfTestGlobalSQL {
         let typed = m.text + "\nWHERE c."
         let items = m.complete(typed, (typed as NSString).length)?.items.map(\.text) ?? []
         check(items.contains("name") && items.contains("code"), "globalsql e2e: the final statement completes a block's columns (\(items))")
+        // The SQL tab's completion too: a two-letter column typed in full comes first, before longer ones with it.
+        var cat = SchemaCatalog()
+        cat.tables.append(SchemaCatalog.Table(schema: nil, name: "lines", isView: false, columns: ["ref_no", "qty", "no", "batch_no"]))
+        let plain = "SELECT * FROM lines l WHERE l.no"
+        let plainItems = SQLCompletion.suggest(text: plain, cursor: (plain as NSString).length, catalog: cat, dialect: .postgres)?.items.map(\.text) ?? []
+        check(plainItems == ["no", "ref_no", "batch_no"], "completion: a column typed in full is offered first (\(plainItems))")
+        // The editor: choosing a column after `x.` closes the list, also when other columns contain the word chosen;
+        // typing on reopens it.
+        do {
+            let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let tv = CompletingTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+            window.contentView = tv
+            window.makeFirstResponder(tv)
+            defer { tv.close(); window.close() }
+            tv.completer = { m.complete($0, $1) }
+            tv.string = "WITH o AT @shop AS (SELECT customer_code, total FROM orders), x AS (SELECT 1 AS no, 2 AS ref_no, 3 AS batch_no)\nSELECT * FROM o JOIN x ON o.total = "
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            func type(_ t: String) { for ch in t { tv.insertText(String(ch), replacementRange: tv.selectedRange()) } }
+            type("x.")
+            let offered = tv.listItems.map(\.text)
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { tv.keyDown(with: e) }
+            _ = SelfTestForeignKeys.spin(0.3, until: { false })
+            check(offered.first == "no" && tv.string.hasSuffix("= x.no") && !tv.listOpen,
+                  "globalsql editor: choosing a column closes the list (\(offered) \(tv.string.suffix(8)) open: \(tv.listOpen))")
+            tv.string = String(tv.string.dropLast(2))
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            type("r")
+            check(tv.listItems.map(\.text).contains("ref_no"), "globalsql editor: typing after a choice opens the list again")
+            // Two letters typed that name a column, among longer ones that contain them: the column is offered first, and
+            // Return takes it and closes the list (not a longer one).
+            tv.string = String(tv.string.dropLast(1))
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            type("no")
+            let twoLetters = tv.listItems.map(\.text)
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { tv.keyDown(with: e) }
+            check(twoLetters.first == "no" && tv.string.hasSuffix("= x.no") && !tv.listOpen,
+                  "globalsql editor: a two-letter column typed in full is offered first and Return keeps it (\(twoLetters) \(tv.string.suffix(8).debugDescription) open: \(tv.listOpen))")
+        }
         // A block that reads `*`: after it is read, its real columns (not taken for a CTE with no known columns).
         m.text = "WITH o AT @shop AS (SELECT * FROM orders)\nSELECT * FROM o"
         m.run()

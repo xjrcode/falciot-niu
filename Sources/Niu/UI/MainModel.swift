@@ -516,6 +516,9 @@ final class MainModel {
     }
 
     private func open(_ c: ConnectionConfig) {
+        // A search left in the sidebar would hide part of what the connection loads (its databases, the rows above
+        // them) as if they weren't there: connecting clears it first, which also puts the sidebar back as it was.
+        if !search.isEmpty { search = "" }
         // Connected from somewhere else (a menu, a file, the password sheet of another connection): no scrolling.
         if revealConnection != c.id { revealConnection = nil }
         let ws = WorkspaceModel(session: DBSession(config: c))

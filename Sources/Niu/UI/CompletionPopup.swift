@@ -132,9 +132,9 @@ final class CompletingTextView: NSTextView {
         case (116, true): popup.move(-popup.pageSize)                // page up
         case (53, true): close()                                     // Esc
         case (36, true), (76, true), (48, true):                     // Return, Enter, Tab
-            // A candidate equal to what is typed adds nothing: the key keeps its usual meaning (new line, indent).
-            if let c = current, popup.items.indices.contains(popup.selected),
-               popup.items[popup.selected].text.caseInsensitiveCompare(c.prefix) != .orderedSame || c.prefix.isEmpty {
+            // The candidate chosen goes in. One already typed in full (offered first, beside longer ones that contain
+            // it) only closes the list: the key is taken, as a choice, and adds no new line or indent.
+            if popup.items.indices.contains(popup.selected) {
                 accept(popup.selected)
             } else {
                 close()
@@ -217,7 +217,8 @@ final class CompletingTextView: NSTextView {
         let anchor = firstRect(forCharacterRange: NSRange(location: r.range.location, length: 0), actualRange: nil)
         if !popup.isVisible { autoOpened += 1 }
         popup.onChoose = { [weak self] i in self?.accept(i) }
-        popup.show(r.items, under: anchor, in: window, font: font ?? CodeFont.ns(.code))
+        popup.show(r.items, under: anchor, in: window, font: font ?? CodeFont.ns(.code),
+                   exactFirst: !r.prefix.isEmpty && r.items[0].text.caseInsensitiveCompare(r.prefix) == .orderedSame)
         placed = anchor
         followLine(3)
     }
@@ -331,11 +332,12 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     var isVisible: Bool { panel.isVisible && panel.parent != nil }
 
-    func show(_ items: [SQLCompletion.Suggestion], under anchor: NSRect, in window: NSWindow, font: NSFont) {
+    /// `exactFirst`: the first item is what is typed, in full: it is selected, whatever was selected before.
+    func show(_ items: [SQLCompletion.Suggestion], under anchor: NSRect, in window: NSWindow, font: NSFont, exactFirst: Bool = false) {
         let keep = self.items.indices.contains(selected) ? self.items[selected] : nil
         self.items = items
         self.font = font
-        selected = keep.flatMap { k in items.firstIndex(of: k) } ?? 0
+        selected = exactFirst ? 0 : keep.flatMap { k in items.firstIndex(of: k) } ?? 0
         table.reloadData()
         table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
         table.scrollRowToVisible(selected)

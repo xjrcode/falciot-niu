@@ -2333,7 +2333,6 @@
 "The most rows a block may return" = "El màxim de files que pot retornar un bloc";
 "The rows read grew past 256 MB and were moved to a temporary file, removed when the tab closes" = "Les files llegides van superar els 256 MB i es van passar a un fitxer temporal, que s'esborra en tancar la pestanya";
 "There are two blocks named %@." = "Hi ha dos blocs que es diuen %@.";
-"This note is shown only once." = "Aquest avís només es mostra una vegada.";
 "Write the database's alias after @." = "Escriu l'àlies de la base de dades després de @.";
 "Write the database's alias after AT, such as AT @shop." = "Escriu l'àlies de la base de dades després d'AT, com ara AT @shop.";
 "Write the final SELECT after the WITH blocks." = "Escriu el SELECT final després dels blocs WITH.";
@@ -2349,9 +2348,10 @@
 "failed: %@" = "ha fallat: %@";
 "Rows read from the databases, the size of their values, and the whole run's time" = "Files llegides de les bases de dades, la mida dels seus valors i el temps de tota l'execució";
 "Forget Data" = "Oblida les dades";
-"Forget Data and Run" = "Oblida les dades i executa";
-"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again" = "Llegeix els blocs que han canviat, reaprofita les files dels altres i executa la sentència final (⌘↩). El seu menú: oblida les files llegides i executa, tornant a llegir tots els blocs";
-"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again." = "Els blocs només llegeixen. Executa només llegeix els blocs que han canviat i reaprofita les files dels altres; Oblida les dades i executa, al seu menú, els torna a llegir tots.";
+"Other ways to run" = "Altres maneres d'executar";
+"Run Again on Every Source" = "Torna a executar contra tots els orígens";
+"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Llegeix els blocs que han canviat, reaprofita les files dels altres i executa la sentència final (⌘↩)";
+"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Els blocs només llegeixen. Executa només llegeix els blocs que han canviat i reaprofita les files dels altres; Torna a executar contra tots els orígens, al menú del costat, els torna a llegir tots.";
 "Read-only: a Global SQL result is not a table's rows." = "Només lectura: un resultat de Global SQL no són les files d'una taula.";
 /* Change History */
 "%@ is now %@ (the change left %@)." = "%@ ara val %@ (el canvi va deixar %@).";

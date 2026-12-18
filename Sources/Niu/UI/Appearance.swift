@@ -287,6 +287,76 @@ private struct PushButtonBody: View {
     }
 }
 
+/// A primary button with a menu of other ways to do it, as one control (a split button): one rounded shape in the
+/// primary colours (`PrimaryButtonStyle`'s), the label on the left, a thin divider, and a chevron on the right that
+/// opens the menu. Each part darkens on its own under the pointer and when pressed. Drawn by the app, as every push
+/// button, not with AppKit's split button, whose look follows the system's tint and the window being key.
+struct SplitActionButton<Label: View, Items: View>: View {
+    let action: () -> Void
+    let menuLabel: String
+    @ViewBuilder let label: () -> Label
+    @ViewBuilder let items: () -> Items
+    @Environment(\.isEnabled) private var enabled
+    @State private var menuHover = false
+
+    init(action: @escaping () -> Void, menuLabel: String, @ViewBuilder label: @escaping () -> Label, @ViewBuilder items: @escaping () -> Items) {
+        self.action = action
+        self.menuLabel = menuLabel
+        self.label = label
+        self.items = items
+    }
+
+    private var text: Color { Color(nsColor: enabled ? Palette.onAction : SecondaryButtonStyle.disabledText) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        HStack(spacing: 0) {
+            Button(action: action, label: label)
+                .buttonStyle(SplitPartStyle())
+            Rectangle().fill(text.opacity(0.35)).frame(width: 1).padding(.vertical, 5)
+            Menu(content: items) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(text)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 24, maxHeight: .infinity)
+            .background(enabled && menuHover ? Color(nsColor: Palette.actionHover) : .clear)
+            .contentShape(Rectangle())
+            .onHover { menuHover = $0 }
+            .accessibilityLabel(Text(verbatim: menuLabel))
+            .help(menuLabel)
+        }
+        .fixedSize()
+        .background(Color(nsColor: enabled ? Palette.action : SecondaryButtonStyle.fill(onChrome: false, enabled: false, pressed: false, hover: false)), in: shape)
+        .clipShape(shape)
+    }
+}
+
+/// The button part of `SplitActionButton`: the label in the primary colours, darker under the pointer and pressed.
+private struct SplitPartStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { SplitPartBody(configuration: configuration) }
+
+    struct SplitPartBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            let fill: Color = !enabled ? .clear : configuration.isPressed ? Color(nsColor: Palette.actionPressed)
+                : hovering ? Color(nsColor: Palette.actionHover) : .clear
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color(nsColor: enabled ? Palette.onAction : SecondaryButtonStyle.disabledText))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 24)
+                .background(fill)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
 /// The row view of Niu's own tables and outlines (the document tree, the data grid): the selection is the
 /// grey band of `Palette.selection` drawn by this class, and the row never takes the emphasised style, so the cells
 /// keep their own text colours, focused or not, whatever the system accent. Only this subclass is changed; AppKit's

@@ -457,7 +457,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   search, a connection moving to or from Connected).
 - Sidebar: a search field (the app's own, `SidebarSearchField`: the system's sat 3 pt from the edge of the floating
   panel, its focus ring over the edge, with a placeholder that could not be read on it in dark mode; Esc or × clears
-  it), the "Connections" header with the count and a + menu (New Connection…, Open File…,
+  it, and so does connecting, so a search left in the field never hides part of what the connection loads), the
+  "Connections" header with the count and a + menu (New Connection…, Open File…,
   Import…), the connections in sections, and at the bottom the database and schema of the selected connection.
 - The header's filter button (beside +, `ConnectionFilterMenu`): a menu with the order (Sort by: Tag, the default;
   Group; Last connection; `sidebarConnectionSort` in the settings), the kinds to list (Type: one tick per kind some
@@ -1769,7 +1770,9 @@ structure, the sidebar and the completion catalog.
   `` `…` ``, `[…]`) when they hold anything but ASCII letters, digits and `_`, start with a digit, are reserved words, or (PostgreSQL)
   have capitals. At most 80 candidates.
 - The list is a small window under the word that never takes the focus. ↑ ↓ and page keys move; Return or Tab put
-  the highlighted name in place of the word (when it is exactly what is typed, the key does what it always does);
+  the highlighted name in place of the word. A name typed in full stays in the list, first and highlighted, when
+  longer names contain it (`no` beside `ref_no`): Return or Tab then keep it and only close the list, so a short
+  column is never swapped for a longer one; when it is the only name left, the list closes by itself;
   a click does too; Esc closes it; typing on narrows it; a character that cannot be part of a name, ← →, a click
   in the text or a shortcut close it, leaving the text as typed. ⌃Space or F5 opens it by hand. It never inserts
   anything by itself.
@@ -2022,8 +2025,10 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   says "On disk". Closing the tab or Forget Data removes it; files left by a Niu that is no longer running are removed
   the next time a database moves to disk.
 - **Run.** Run (⌘↩) reads the blocks that changed since they were read (body, column list, alias or database) or
-  were never read, then runs the final statement; the others reuse their table. Run is a split button: its menu has
-  Forget Data and Run, which reads every block again. ⌘↩ is a window shortcut of the tab (a hidden button), so it
+  were never read, then runs the final statement; the others reuse their table. Run is a split button
+  (`SplitActionButton`: one rounded shape in the primary colours, the label, a thin divider and a chevron that opens
+  the menu): its menu has Run Again on Every Source, which
+  forgets the rows read and reads every block again from its database. ⌘↩ is a window shortcut of the tab (a hidden button), so it
   runs wherever the focus is in the tab. Stop drops the rows being read (the blocks' connections stop at their next
   batch) and interrupts the final statement. Forget Data (bottom bar) forgets every table.
 - **Progress.** In the editor, after the line of each block's `(`, a note shows its state: reading (with the seconds
@@ -2056,9 +2061,11 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - **Guide.** A new tab starts with a short explanation and the open databases' aliases, and a query made from the
   first three open databases (a table and up to four columns each). Closing the explanation hides it in every later
   tab (`globalSQL.guideHidden` in the settings).
-- **Thank-you note.** The third run that read at least one database and succeeded shows, once, a note ("An advanced
-  feature of great value") with Make a Donation (opens the project's donation page in the browser) and Not Now. It
-  never shows again (`globalSQL.runs` and `globalSQL.thanksShown` in the settings), and never in the self-test,
+- **Thank-you note.** Every 10th run that read at least one database and succeeded (the 10th, 20th, 30th…) shows a
+  note ("An advanced feature of great value") with Make a Donation (opens the project's donation page in the
+  browser) and Not Now. Clicking Make a Donation stops it for good, whether or not a donation follows; Not Now, Esc or
+  closing it another way does not (`GlobalSQLThanks.due`; `globalSQL.runs` and `globalSQL.donateClicked` in the
+  settings; the `thanksShown` of earlier versions, the note seen once, is not read). Never in the self-test,
   screenshot runs or the read-only performance probe.
 
 ## MongoDB

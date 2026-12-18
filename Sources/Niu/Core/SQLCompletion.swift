@@ -543,20 +543,25 @@ enum SQLCompletion {
 
         let typed = String(decoding: u[replaceFrom..<cursor], as: UTF16.self)
         var seenText = Set<String>()
-        // Within a rank: the closer match first; then columns in table order (as the table defines them), the rest
-        // alphabetically.
+        // Within a rank: a name exactly as typed first, then the closer match; then columns in table order (as the table
+        // defines them), the rest alphabetically. The name typed in full stays in the list: a short column (`no`) among
+        // longer ones that contain it (`ref_no`) is then still the one Return takes.
+        let typedLower = typed.lowercased()
         let ranked = items.enumerated()
             .sorted { x, y in
                 let (a, b) = (x.element, y.element)
                 if a.rank != b.rank { return a.rank < b.rank }
+                let ae = a.0.text.lowercased() == typedLower, be = b.0.text.lowercased() == typedLower
+                if ae != be { return ae }
                 if a.tier != b.tier { return a.tier < b.tier }
                 let ac = a.0.kind == .column, bc = b.0.kind == .column
                 if ac != bc { return ac }
                 return ac ? x.offset < y.offset : a.0.text.lowercased() < b.0.text.lowercased()
             }
             .map(\.element.0)
-            .filter { $0.text != typed && seenText.insert($0.text).inserted }
-        guard !ranked.isEmpty else { return nil }
+            .filter { seenText.insert($0.text).inserted }
+        // Only the name typed in full: nothing to offer.
+        guard !ranked.isEmpty, !(ranked.count == 1 && ranked[0].text == typed) else { return nil }
         return Result(range: NSRange(location: replaceFrom, length: cursor - replaceFrom), items: Array(ranked.prefix(maxItems)),
                       prefix: prefix, qualified: !quals.isEmpty)
     }

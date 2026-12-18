@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 // Global SQL (MECHANICS.md, "Global SQL"): the tab, its button beside the SQL button, the guide, the saved global
-// queries and the one-time thank-you note.
+// queries and the thank-you note.
 
 /// What Global SQL keeps in the settings: the guide's state and the thank-you note's counter.
 struct GlobalSQLSettings: Codable, Equatable {
@@ -10,8 +10,9 @@ struct GlobalSQLSettings: Codable, Equatable {
     var guideHidden = false
     /// Runs that read at least one database and succeeded.
     var runs = 0
-    /// The thank-you note was shown (it never shows again).
-    var thanksShown = false
+    /// Make a Donation was clicked in the thank-you note: it never shows again (whether or not a donation followed).
+    /// The `thanksShown` of earlier versions (the note seen once) is not read: it was not a click.
+    var donateClicked = false
     /// The Global SQL button was used once: it stops glowing.
     var buttonUsed = false
 
@@ -20,7 +21,7 @@ struct GlobalSQLSettings: Codable, Equatable {
         let c = try d.container(keyedBy: CodingKeys.self)
         guideHidden = (try? c.decodeIfPresent(Bool.self, forKey: .guideHidden)) ?? false
         runs = (try? c.decodeIfPresent(Int.self, forKey: .runs)) ?? 0
-        thanksShown = (try? c.decodeIfPresent(Bool.self, forKey: .thanksShown)) ?? false
+        donateClicked = (try? c.decodeIfPresent(Bool.self, forKey: .donateClicked)) ?? false
         buttonUsed = (try? c.decodeIfPresent(Bool.self, forKey: .buttonUsed)) ?? false
     }
 }
@@ -473,11 +474,16 @@ final class GlobalSQLModel {
     private func countRun() {
         var g = store.settings.globalSQL
         g.runs += 1
-        let show = g.runs >= 3 && !g.thanksShown && GlobalSQLThanks.allowed
-        if show { g.thanksShown = true }
+        let show = GlobalSQLThanks.due(runs: g.runs, donateClicked: g.donateClicked) && GlobalSQLThanks.allowed
         store.settings.globalSQL = g
         store.saveSettings()
         if show { showThanks = true }
+    }
+
+    /// Make a Donation in the thank-you note: it stops showing for good.
+    func donateClicked() {
+        store.settings.globalSQL.donateClicked = true
+        store.saveSettings()
     }
 
     // MARK: completion
@@ -563,8 +569,12 @@ final class GlobalSQLModel {
     }
 }
 
-/// The thank-you note on the third run: never in self-tests, screenshots or the read-only probe.
+/// The thank-you note: every 10th run (10, 20, 30…) until Make a Donation is clicked; never in self-tests,
+/// screenshots or the read-only probe.
 enum GlobalSQLThanks {
+    static let every = 10
+    /// Whether the note shows after the run that brought the count to `runs`.
+    static func due(runs: Int, donateClicked: Bool) -> Bool { !donateClicked && runs > 0 && runs % every == 0 }
     static var allowed: Bool {
         !ReadOnlyRun.active && !CommandLine.arguments.contains { ["--selftest", "--screenshot"].contains($0) }
     }
@@ -710,15 +720,12 @@ struct GlobalSQLTabView: View {
                     .help("Save this Global SQL query under a name")
                 // Run, with the other ways to run in its menu. ⌘↩ is the window's shortcut, so it runs wherever the
                 // focus is in the tab (the editor's own ⌘↩ is not relied on).
-                Menu {
-                    Button("Forget Data and Run") { model.clearData(); model.run() }
-                } label: {
+                SplitActionButton(action: { model.run() }, menuLabel: L("Other ways to run")) {
                     Label("Run", systemImage: "play.fill")
-                } primaryAction: {
-                    model.run()
+                } items: {
+                    Button("Run Again on Every Source") { model.clearData(); model.run() }
                 }
-                .menuStyle(.button).menuIndicator(.visible).fixedSize()
-                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again")
+                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)")
                 .disabled(model.running)
                 Button("") { model.run() }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -760,7 +767,9 @@ struct GlobalSQLTabView: View {
             .padding(20)
             .environment(\.locale, Localization.locale)
         }
-        .appSheet(isPresented: $model.showThanks) { GlobalSQLThanksSheet { model.showThanks = false } }
+        .appSheet(isPresented: $model.showThanks) {
+            GlobalSQLThanksSheet(close: { model.showThanks = false }, donate: { model.donateClicked() })
+        }
     }
 
     private var results: some View {
@@ -849,7 +858,7 @@ private struct GlobalSQLGuide: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database.")
                     .font(.callout).lineLimit(1...4)
-                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again.")
+                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again.")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
                 let s = model.sources()
                 if !s.isEmpty {
@@ -912,9 +921,10 @@ private struct GlobalSavedList: View {
     }
 }
 
-/// Shown once, on the third run that read databases.
+/// Shown every 10th run that read databases (`GlobalSQLThanks.due`), until Make a Donation is clicked.
 private struct GlobalSQLThanksSheet: View {
     let close: () -> Void
+    let donate: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
@@ -922,10 +932,9 @@ private struct GlobalSQLThanksSheet: View {
             Text("An advanced feature of great value").font(.title3.weight(.semibold))
             Text("Global SQL joins databases of different kinds in one query, something few tools do. Niu is free and made by one person: if it saves you time, a donation helps it keep growing.")
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(width: 360)
-            Text("This note is shown only once.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Not Now") { close() }.keyboardShortcut(.cancelAction)
-                Button("Make a Donation") { NSWorkspace.shared.open(GlobalSQLThanks.url); close() }
+                Button("Make a Donation") { donate(); NSWorkspace.shared.open(GlobalSQLThanks.url); close() }
                     .keyboardShortcut(.defaultAction)
             }
         }
