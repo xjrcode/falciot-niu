@@ -287,14 +287,17 @@ private struct PushButtonBody: View {
     }
 }
 
-/// A primary button with a menu of other ways to do it: the button itself, and beside it a chevron that opens the
-/// menu, both in the primary style (`PrimaryButtonStyle`), as one control. The chevron is a menu of its own, so the
-/// button keeps its plain click.
+/// A primary button with a menu of other ways to do it, as one control (a split button): one rounded shape in the
+/// primary colours (`PrimaryButtonStyle`'s), the label on the left, a thin divider, and a chevron on the right that
+/// opens the menu. Each part darkens on its own under the pointer and when pressed. Drawn by the app, as every push
+/// button, not with AppKit's split button, whose look follows the system's tint and the window being key.
 struct SplitActionButton<Label: View, Items: View>: View {
     let action: () -> Void
     let menuLabel: String
     @ViewBuilder let label: () -> Label
     @ViewBuilder let items: () -> Items
+    @Environment(\.isEnabled) private var enabled
+    @State private var menuHover = false
 
     init(action: @escaping () -> Void, menuLabel: String, @ViewBuilder label: @escaping () -> Label, @ViewBuilder items: @escaping () -> Items) {
         self.action = action
@@ -303,19 +306,54 @@ struct SplitActionButton<Label: View, Items: View>: View {
         self.items = items
     }
 
+    private var text: Color { Color(nsColor: enabled ? Palette.onAction : SecondaryButtonStyle.disabledText) }
+
     var body: some View {
-        HStack(spacing: 1) {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        HStack(spacing: 0) {
             Button(action: action, label: label)
-                .primaryButton()
+                .buttonStyle(SplitPartStyle())
+            Rectangle().fill(text.opacity(0.35)).frame(width: 1).padding(.vertical, 5)
             Menu(content: items) {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(text)
             }
-            .menuStyle(.button).menuIndicator(.hidden)
-            .buttonStyle(PrimaryButtonStyle())
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 24, maxHeight: .infinity)
+            .background(enabled && menuHover ? Color(nsColor: Palette.actionHover) : .clear)
+            .contentShape(Rectangle())
+            .onHover { menuHover = $0 }
             .accessibilityLabel(Text(verbatim: menuLabel))
             .help(menuLabel)
         }
         .fixedSize()
+        .background(Color(nsColor: enabled ? Palette.action : SecondaryButtonStyle.fill(onChrome: false, enabled: false, pressed: false, hover: false)), in: shape)
+        .clipShape(shape)
+    }
+}
+
+/// The button part of `SplitActionButton`: the label in the primary colours, darker under the pointer and pressed.
+private struct SplitPartStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { SplitPartBody(configuration: configuration) }
+
+    struct SplitPartBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            let fill: Color = !enabled ? .clear : configuration.isPressed ? Color(nsColor: Palette.actionPressed)
+                : hovering ? Color(nsColor: Palette.actionHover) : .clear
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color(nsColor: enabled ? Palette.onAction : SecondaryButtonStyle.disabledText))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 24)
+                .background(fill)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
     }
 }
 

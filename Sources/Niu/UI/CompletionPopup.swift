@@ -132,9 +132,9 @@ final class CompletingTextView: NSTextView {
         case (116, true): popup.move(-popup.pageSize)                // page up
         case (53, true): close()                                     // Esc
         case (36, true), (76, true), (48, true):                     // Return, Enter, Tab
-            // A candidate equal to what is typed adds nothing: the key keeps its usual meaning (new line, indent).
-            if let c = current, popup.items.indices.contains(popup.selected),
-               popup.items[popup.selected].text.caseInsensitiveCompare(c.prefix) != .orderedSame || c.prefix.isEmpty {
+            // The candidate chosen goes in. One already typed in full (offered first, beside longer ones that contain
+            // it) only closes the list: the key is taken, as a choice, and adds no new line or indent.
+            if popup.items.indices.contains(popup.selected) {
                 accept(popup.selected)
             } else {
                 close()
@@ -154,7 +154,6 @@ final class CompletingTextView: NSTextView {
         super.insertText(string, replacementRange: replacementRange)
         typing = false
         guard !changing, completer != nil, !hasMarkedText() else { return }
-        accepted = nil
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         if typed.unicodeScalars.count == 1, let ch = typed.unicodeScalars.first,
            ch == "." || ch == "_" || CharacterSet.alphanumerics.contains(ch) {
@@ -169,7 +168,6 @@ final class CompletingTextView: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
-        if !changing, !typing { accepted = nil }
         // Deleting while the list is open widens it (or closes it when the word is gone).
         if popup.isVisible, !changing, !typing { refresh(open: false) }
     }
@@ -212,8 +210,6 @@ final class CompletingTextView: NSTextView {
         guard let completer, let window, window.firstResponder === self, selectedRange().length == 0,
               let r = completer(string, selectedRange().location), !r.items.isEmpty,
               byHand || !r.prefix.isEmpty || r.qualified || r.values || popup.isVisible else { return close() }
-        // The word a choice just put in is not offered again: the list stays closed on it until it is typed into.
-        if !byHand, let a = accepted, a.location == r.range.location, a.word == r.prefix { return close() }
         // Nothing left to complete: the only candidate is exactly what is typed.
         if !byHand, r.items.count == 1, r.items[0].text.caseInsensitiveCompare(r.prefix) == .orderedSame { return close() }
         guard open || popup.isVisible else { return }
@@ -221,7 +217,8 @@ final class CompletingTextView: NSTextView {
         let anchor = firstRect(forCharacterRange: NSRange(location: r.range.location, length: 0), actualRange: nil)
         if !popup.isVisible { autoOpened += 1 }
         popup.onChoose = { [weak self] i in self?.accept(i) }
-        popup.show(r.items, under: anchor, in: window, font: font ?? CodeFont.ns(.code))
+        popup.show(r.items, under: anchor, in: window, font: font ?? CodeFont.ns(.code),
+                   exactFirst: !r.prefix.isEmpty && r.items[0].text.caseInsensitiveCompare(r.prefix) == .orderedSame)
         placed = anchor
         followLine(3)
     }
@@ -250,14 +247,10 @@ final class CompletingTextView: NSTextView {
         popup.hide()
     }
 
-    /// The word the last choice put in, and where: `refresh` does not open the list on it again.
-    private var accepted: (location: Int, word: String)?
-
     private func accept(_ i: Int) {
         guard let c = current, popup.items.indices.contains(i) else { return close() }
         let word = popup.items[i].text, back = popup.items[i].caretBack
         close()
-        accepted = back == 0 ? (c.range.location, word) : nil
         let len = (string as NSString).length
         guard c.range.location != NSNotFound, NSMaxRange(c.range) <= len else { return }
         changing = true
@@ -339,11 +332,12 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     var isVisible: Bool { panel.isVisible && panel.parent != nil }
 
-    func show(_ items: [SQLCompletion.Suggestion], under anchor: NSRect, in window: NSWindow, font: NSFont) {
+    /// `exactFirst`: the first item is what is typed, in full: it is selected, whatever was selected before.
+    func show(_ items: [SQLCompletion.Suggestion], under anchor: NSRect, in window: NSWindow, font: NSFont, exactFirst: Bool = false) {
         let keep = self.items.indices.contains(selected) ? self.items[selected] : nil
         self.items = items
         self.font = font
-        selected = keep.flatMap { k in items.firstIndex(of: k) } ?? 0
+        selected = exactFirst ? 0 : keep.flatMap { k in items.firstIndex(of: k) } ?? 0
         table.reloadData()
         table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
         table.scrollRowToVisible(selected)

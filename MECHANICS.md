@@ -1769,7 +1769,9 @@ structure, the sidebar and the completion catalog.
   `` `…` ``, `[…]`) when they hold anything but ASCII letters, digits and `_`, start with a digit, are reserved words, or (PostgreSQL)
   have capitals. At most 80 candidates.
 - The list is a small window under the word that never takes the focus. ↑ ↓ and page keys move; Return or Tab put
-  the highlighted name in place of the word (when it is exactly what is typed, the key does what it always does);
+  the highlighted name in place of the word. A name typed in full stays in the list, first and highlighted, when
+  longer names contain it (`no` beside `ref_no`): Return or Tab then keep it and only close the list, so a short
+  column is never swapped for a longer one; when it is the only name left, the list closes by itself;
   a click does too; Esc closes it; typing on narrows it; a character that cannot be part of a name, ← →, a click
   in the text or a shortcut close it, leaving the text as typed. ⌃Space or F5 opens it by hand. It never inserts
   anything by itself.
@@ -2017,7 +2019,8 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   the next time a database moves to disk.
 - **Run.** Run (⌘↩) reads the blocks that changed since they were read (body, column list, alias or database) or
   were never read, then runs the final statement; the others reuse their table. Run is a split button
-  (`SplitActionButton`: the button, and a chevron menu beside it): its menu has Run Again on Every Source, which
+  (`SplitActionButton`: one rounded shape in the primary colours, the label, a thin divider and a chevron that opens
+  the menu): its menu has Run Again on Every Source, which
   forgets the rows read and reads every block again from its database. ⌘↩ is a window shortcut of the tab (a hidden button), so it
   runs wherever the focus is in the tab. Stop drops the rows being read (the blocks' connections stop at their next
   batch) and interrupts the final statement. Forget Data (bottom bar) forgets every table.

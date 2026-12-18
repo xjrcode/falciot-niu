@@ -85,6 +85,12 @@ enum SelfTestGlobalSQL {
         let typed = m.text + "\nWHERE c."
         let items = m.complete(typed, (typed as NSString).length)?.items.map(\.text) ?? []
         check(items.contains("name") && items.contains("code"), "globalsql e2e: the final statement completes a block's columns (\(items))")
+        // The SQL tab's completion too: a two-letter column typed in full comes first, before longer ones with it.
+        var cat = SchemaCatalog()
+        cat.tables.append(SchemaCatalog.Table(schema: nil, name: "lines", isView: false, columns: ["ref_no", "qty", "no", "batch_no"]))
+        let plain = "SELECT * FROM lines l WHERE l.no"
+        let plainItems = SQLCompletion.suggest(text: plain, cursor: (plain as NSString).length, catalog: cat, dialect: .postgres)?.items.map(\.text) ?? []
+        check(plainItems == ["no", "ref_no", "batch_no"], "completion: a column typed in full is offered first (\(plainItems))")
         // The editor: choosing a column after `x.` closes the list, also when other columns contain the word chosen;
         // typing on reopens it.
         do {
@@ -109,6 +115,16 @@ enum SelfTestGlobalSQL {
             tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
             type("r")
             check(tv.listItems.map(\.text).contains("ref_no"), "globalsql editor: typing after a choice opens the list again")
+            // Two letters typed that name a column, among longer ones that contain them: the column is offered first, and
+            // Return takes it and closes the list (not a longer one).
+            tv.string = String(tv.string.dropLast(1))
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            type("no")
+            let twoLetters = tv.listItems.map(\.text)
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { tv.keyDown(with: e) }
+            check(twoLetters.first == "no" && tv.string.hasSuffix("= x.no") && !tv.listOpen,
+                  "globalsql editor: a two-letter column typed in full is offered first and Return keeps it (\(twoLetters) \(tv.string.suffix(8).debugDescription) open: \(tv.listOpen))")
         }
         // A block that reads `*`: after it is read, its real columns (not taken for a CTE with no known columns).
         m.text = "WITH o AT @shop AS (SELECT * FROM orders)\nSELECT * FROM o"
