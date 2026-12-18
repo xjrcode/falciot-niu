@@ -23,7 +23,6 @@ enum SettingsWindow {
     /// The labels follow the language setting.
     static func relabel() {
         guard let t = tabs else { return }
-        if let app = AppDelegate.shared { measureGeneral(app) }
         for (i, item) in t.tabViewItems.enumerated() where i < titles.count {
             item.label = L(titles[i])
             item.viewController?.title = L(titles[i])
@@ -31,16 +30,7 @@ enum SettingsWindow {
         window?.title = L(titles[t.selectedTabViewItemIndex])
     }
 
-    /// General's height as drawn now (see `SettingsPageHeight.general`): its page laid out off screen, uncapped by it.
-    static func measureGeneral(_ app: AppDelegate) {
-        SettingsPageHeight.general = nil
-        let probe = NSHostingView(rootView: LocalizedRoot { GeneralSettings() }.environment(app.store).environment(app.main))
-        let h = probe.fittingSize.height
-        SettingsPageHeight.general = h > 0 ? h : nil
-    }
-
     private static func build(_ app: AppDelegate) {
-        measureGeneral(app)
         let t = NSTabViewController()
         t.tabStyle = .toolbar
         func addPage<Page: View>(_ page: Page, icon: String) {
@@ -138,15 +128,14 @@ enum SettingsPageHeight {
         if let override, let v = Double(override), v > 0, v.isFinite { return CGFloat(v) }
         return max(minimum, (screen ?? 800) - screenMargin)
     }
-    /// The General page's own height, measured as the window is made and again when the language changes: no page
-    /// is taller, so the window keeps General's height on every tab (a longer page scrolls inside it; a shorter one
-    /// stays shorter). Nil before it is measured.
-    @MainActor static var general: CGFloat?
-    /// The cap a page gets: the screen's, and General's height when known.
-    static func cap(screen: CGFloat?, override: String?, general: CGFloat?) -> CGFloat {
+    /// The tallest a page is on any screen: General and Appearance, both longer, scroll inside it, so the window
+    /// keeps one height on every tab (a shorter page, MCP, stays shorter).
+    static let preferred: CGFloat = 684
+    /// The cap a page gets: the screen's, never over `preferred` unless `override` asks for it.
+    static func pageCap(screen: CGFloat?, override: String?) -> CGFloat {
         let c = cap(screen: screen, override: override)
-        guard let general, general > 0 else { return c }
-        return min(c, max(minimum, general))
+        if let override, let v = Double(override), v > 0, v.isFinite { return c }
+        return min(c, preferred)
     }
 }
 
@@ -156,9 +145,8 @@ private struct SettingsPage<Content: View>: View {
     /// than this scrolls, so every setting stays reachable on a small screen. `NIU_SETTINGS_MAX_HEIGHT`
     /// overrides it (checks and screenshots of the scrolling state).
     @MainActor static var maxHeight: CGFloat {
-        SettingsPageHeight.cap(screen: (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame.height,
-                               override: ProcessInfo.processInfo.environment["NIU_SETTINGS_MAX_HEIGHT"],
-                               general: SettingsPageHeight.general)
+        SettingsPageHeight.pageCap(screen: (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame.height,
+                                   override: ProcessInfo.processInfo.environment["NIU_SETTINGS_MAX_HEIGHT"])
     }
 
     private var page: some View {

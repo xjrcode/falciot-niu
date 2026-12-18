@@ -844,10 +844,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   production-tagged connections are never writable), status, access token (Show, Copy, New Token), address, the
   Claude Code command and the JSON client configuration.
 - A page is as tall as its contents while that fits on the screen: at most the screen's visible height minus 120 pt
-  (title bar and toolbar tabs), never under 240 pt, and never taller than the General page (its own height,
-  measured off screen when the window is made and when the language changes), so switching tabs never makes the
-  window taller than on General (Appearance made it 1378 pt tall before, General 686; now both 684). A taller page
-  (Appearance, a small screen) scrolls vertically inside the window, so every setting stays reachable; a shorter one
+  (title bar and toolbar tabs), never under 240 pt, and never over 684 pt (`SettingsPageHeight.preferred`), so
+  General and Appearance, both longer, keep one window height and switching tabs never resizes it (measuring
+  General instead made the window grow with every card added to it). A taller page scrolls vertically inside the
+  window, so every setting stays reachable; a shorter one
   (MCP) stays shorter; the tabs stay put. `NIU_SETTINGS_MAX_HEIGHT` (a positive number of points) sets the cap
   instead, for checks and screenshots. The `settings-heights` screenshot view checks it.
 
