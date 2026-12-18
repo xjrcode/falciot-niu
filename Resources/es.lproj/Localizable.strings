@@ -2290,7 +2290,6 @@
 "@%@ is not an open database. Open now: %@" = "@%@ no es una base de datos abierta. Abiertas ahora: %@";
 "A Global SQL query starts with WITH: a block for each database (name AT @alias AS ( … )), then the final SELECT." = "Una consulta Global SQL empieza con WITH: un bloque por base de datos (nombre AT @alias AS ( … )) y después el SELECT final.";
 "A parenthesis is not closed." = "Hay un paréntesis sin cerrar.";
-"After the WITH blocks there can be only one statement." = "Después de los bloques WITH solo puede haber una sentencia.";
 "An advanced feature of great value" = "Una característica avanzada de gran valor";
 "An aggregation with $out or $merge writes: it cannot run here." = "Una agregación con $out o $merge escribe: aquí no se puede ejecutar.";
 "Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database." = "Cada bloque WITH se ejecuta en la base de datos indicada después de AT @, con el SQL propio de esa base de datos (MongoDB: un find o aggregate que devuelva documentos planos). Sus filas pasan a ser una tabla con el nombre del bloque en una base de datos SQLite local, donde se ejecuta el SELECT final: cruza un CSV con MySQL y PostgreSQL como si fueran una sola base de datos.";
@@ -2338,7 +2337,6 @@
 "Write the final SELECT after the WITH blocks." = "Escribe el SELECT final después de los bloques WITH.";
 "failed" = "ha fallado";
 "stopped" = "detenido";
-"⌘↩ reads the blocks and runs the final SELECT" = "⌘↩ lee los bloques y ejecuta el SELECT final";
 "%@ rows · %@ · %@" = "%@ filas · %@ · %@";
 "%@ rows · %@ · already read" = "%@ filas · %@ · ya leídas";
 "Total: %@ rows read · %@ · %@" = "Total: %@ filas leídas · %@ · %@";
@@ -2350,8 +2348,6 @@
 "Forget Data" = "Olvidar los datos";
 "Other ways to run" = "Otras formas de ejecutar";
 "Run Again on Every Source" = "Volver a ejecutar contra todos los orígenes";
-"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Lee los bloques que han cambiado, reutiliza las filas de los demás y ejecuta la sentencia final (⌘↩)";
-"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Los bloques solo leen. Ejecutar lee solo los bloques que han cambiado y reutiliza las filas de los demás; Volver a ejecutar contra todos los orígenes, en el menú de al lado, los vuelve a leer todos.";
 "Read-only: a Global SQL result is not a table's rows." = "Solo lectura: un resultado de Global SQL no son las filas de una tabla.";
 /* Change History */
 "%@ is now %@ (the change left %@)." = "%@ ahora vale %@ (el cambio dejó %@).";
@@ -2424,3 +2420,11 @@
 "Restored on %@" = "Restaurado el %@";
 "All databases" = "Todas las bases de datos";
 "The rows and documents changed from the grids of this database, as they were and as they became, to restore them" = "Las filas y documentos cambiados desde las tablas de esta base de datos, como eran y como quedaron, para restaurarlos";
+"A part could not be formatted without changing it: it was left as it is." = "Una parte no se podía formatear sin cambiarla: se ha dejado como estaba.";
+"Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Los bloques solo leen. Ejecutar ejecuta la selección o la sentencia donde está el cursor; las sentencias tras un WITH, cada una acabada en ;, comparten sus bloques. Solo lee los bloques que han cambiado y reutiliza las filas de los demás; Volver a ejecutar contra todos los orígenes, en el menú de al lado, los vuelve a leer todos.";
+"Format the selection or the statement under the cursor, each block in its database's SQL (⌘I; ⇧⌘I: on one line)" = "Formatea la selección o la sentencia donde está el cursor, cada bloque en el SQL de su base de datos (⌘I; ⇧⌘I: en una línea)";
+"Run the selection or the statement under the cursor: read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Ejecuta la selección o la sentencia donde está el cursor: lee los bloques que han cambiado, reutiliza las filas de los demás y ejecuta la sentencia final (⌘↩)";
+"The selection can't run on its own: it holds only part of a WITH's blocks. Select the whole WITH with its statements, or only statements below it." = "La selección no se puede ejecutar sola: solo tiene una parte de los bloques de un WITH. Selecciona el WITH entero con sus sentencias, o solo sentencias de debajo.";
+"The selection can't run on its own: there is no WITH above it with the blocks its statements read." = "La selección no se puede ejecutar sola: no hay ningún WITH encima con los bloques que leen sus sentencias.";
+"The selection holds more than one WITH: select one WITH with the statements after it." = "La selección tiene más de un WITH: selecciona uno con las sentencias que lo siguen.";
+"⌘↩ runs the statement under the cursor, reading its WITH's blocks" = "⌘↩ ejecuta la sentencia donde está el cursor y lee los bloques de su WITH";

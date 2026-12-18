@@ -1279,6 +1279,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   A summary is exactly as tall as its editor (self-test, three code-font sizes, ten kinds of value), so a field made
   live does not move the panel. A click on a summary does what it would have done on the editor (focus the text,
   type over NULL or DEFAULT, open the value list); the arrow of a key with one link follows it from the summary.
+  A read-only field (a result that can't be edited, a read-only table, Global SQL) gets as its editor its summary's
+  text made selectable (`FieldSummary.textBox(selectable:)`), not a disabled text field, which lets nothing be
+  selected: its value can be selected and copied (⌘C, the text's menu); same height (self-test).
   Tab and Shift-Tab go from one field with a text to the next, NULL, DEFAULT, value-list and JSON fields skipped;
   Tab in the panel's search goes to the first. VoiceOver reads a summary as a button named by its field, with its
   value (NULL, DEFAULT, empty string, Multiple values). Another row, or another set of rows, leaves no field live;
@@ -1972,6 +1975,13 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   border every 2.4 s, the border glows on the same beat, and the two small stars of its sparkles twinkle, each on its
   own beat, while the big one stays still (the icon is drawn as three `sparkle` symbols for that); never with Reduce
   Motion. After that it looks like the SQL button, with a coloured icon. It opens a Global SQL tab in that window.
+- **Tabs belong to no connection.** The window's tabs are kept per connection (`WorkspaceModel.tabs`), so a Global SQL
+  tab is kept in the tabs of the connection on screen: when another connected connection comes to the screen (a
+  click on it or on anything of it in the sidebar, ⌃Tab, a tab of it chosen), the Global SQL tabs of every other
+  connection move to the end of its tabs (`MainModel.gatherGlobalTabs`). The tab each connection had selected stays
+  selected; one with no tab selects the Global SQL tab. A connection that disconnects hands them to the one on screen
+  (or the first connected one); with none left they close. In the tab column they are a group of their own, "Global
+  SQL", first. A connection not connected has no tabs to show, so choosing one shows none.
 - **Syntax.** A `WITH` whose blocks name the database they run on:
 
   ```sql
@@ -1985,8 +1995,14 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   `name AT @alias AS ( … )` (or `name @alias AS ( … )`) runs its body on that database, in that database's own SQL
   (MongoDB: a `find`, `findOne`, `aggregate`, `countDocuments` or `distinct` in shell syntax). A block without an alias
   is a plain CTE run locally. `name (a, b) AT @alias AS …` renames the columns; `MATERIALIZED` / `NOT MATERIALIZED`
-  and `WITH RECURSIVE` are kept for the local blocks. After the blocks comes exactly one final statement (a trailing
-  `;` is fine). At least one block must name a database; block names are unique (case ignored).
+  and `WITH RECURSIVE` are kept for the local blocks. At least one block must name a database; block names are unique
+  (case ignored).
+- **Statements.** The editor holds statements ended by `;`, as the SQL editor (`GlobalSQLParser.script`). A `WITH`
+  whose blocks name a database starts a group: the statement after its blocks and every statement after that, up to
+  the next such `WITH`, are its final statements and share its blocks (they run on the local database, after the
+  group's local blocks). A `WITH` whose blocks name no database is SQLite's own, a final statement like any other;
+  text before the first group is refused. A `;` inside a block is read with that block's quoting rules, so it never
+  ends the statement. Where the text cannot be read (a block left open), the statements before keep working.
 - **Aliases.** Each open database's alias is its connection's name folded to `a–z0-9_` (accents dropped), plus
   `_<database>` when that connection has more than one database open, plus `_2`, `_3`… for a name already taken;
   `db_` goes before one that starts with a digit. The guide at the top of the tab lists them; a block naming one that
@@ -2018,8 +2034,14 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   on there: `niu-global-sql/<pid>-<uuid>.sqlite` in the temporary folder, folder 0700 and file 0600; the bottom bar
   says "On disk". Closing the tab or Forget Data removes it; files left by a Niu that is no longer running are removed
   the next time a database moves to disk.
-- **Run.** Run (⌘↩) reads the blocks that changed since they were read (body, column list, alias or database) or
-  were never read, then runs the final statement; the others reuse their table. Run is a split button
+- **Run.** Run (⌘↩) runs, as the SQL editor, the selection, else the statement under the cursor (the one it is in or
+  just after; in the blocks, the group's first) (`GlobalSQLParser.target`). A selection that starts with `WITH` runs
+  that group with the statements selected after it (one group only, else an error says so). Any other selection is
+  final statements: they run with the blocks of the nearest group above them, so a WITH written once serves several
+  final queries; the blocks already read are reused. A selection that holds part of a group's blocks, or has no group
+  above it, is refused with a message saying so. Run reads the blocks that changed since they were read (body,
+  column list, alias or database) or were never read, then runs the final statements (several: one after another,
+  the last result with rows shown); the others reuse their table. Run is a split button
   (`SplitActionButton`: one rounded shape in the primary colours, the label, a thin divider and a chevron that opens
   the menu): its menu has Run Again on Every Source, which
   forgets the rows read and reads every block again from its database. ⌘↩ is a window shortcut of the tab (a hidden button), so it
@@ -2028,22 +2050,36 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - **Progress.** In the editor, after the line of each block's `(`, a note shows its state: reading (with the seconds
   so far), read (rows, size of the values read in UTF-8 bytes, time), already read (rows, size), failed (the first
   line of the reason) or stopped; after the final statement's first line, its own (waiting for the blocks, running,
-  rows and time). The notes are drawn by the text view (`CompletingTextView.lineNotes`) and placed by the text as it
+  rows and time), on the statement that ran. The notes are drawn by the text view (`CompletingTextView.lineNotes`) and placed by the text as it
   is now, so a block renamed or removed loses its note. Once the final statement is done, the bottom bar adds the
   totals: rows read, their size and the run's time. A failing block ends the run at once: it is named with its alias
   and database, and the blocks still reading are stopped.
 - **Guide.** Its lines are capped (no `fixedSize`): a text that may grow to its full height makes SwiftUI's minimum
   height, measured at no width, thousands of points tall, and the window then lays the editor and the results out
   below its bottom edge.
-- **Results** are read-only (no editing back, no foreign-key links). The Row panel shows the selected row, as in the
-  SQL tab (`RowDetail` on a `TableTabModel` given the result, over a session that is never connected); the bottom
-  bar's button shows or hides it. A click on a column title puts the column in the final statement's ORDER BY, in the
-  editor (`QueryRewrite.orderBy`, one change Undo takes back), and runs again: the blocks are reused, not read again;
+- **Results** are read-only (no editing back, no foreign-key links), but can be selected and copied as any grid's:
+  rows selected by click, ⌘C (the cell, or the selected rows as tab-separated lines) and the cell's menu (Copy, Copy
+  All Column Values, Copy Rows as CSV / JSON). The Row panel shows the selected row, as in the SQL tab (`RowDetail` on
+  a `TableTabModel` given the result, over a session that is never connected); the bottom bar's button shows or hides
+  it. A click on a column title puts the column in the final statement's ORDER BY, in the
+  editor (`QueryRewrite.orderBy`, one change Undo takes back, in the final statement that gave the result), and runs
+  that statement again: the blocks are reused, not read again;
   the header shows the sort once the rows are in. A final statement it cannot rewrite gets a note instead.
-- **History.** Runs go to the query history as connection "Global SQL".
-- **Completion.** Inside a block that runs on a database: that database's tables and columns, in its dialect (none
-  for MongoDB). Elsewhere (the final statement, local blocks): SQLite's, on the text with the `AT @alias` parts
-  blanked so the `WITH` reads as plain SQL, with the blocks as tables; in the final statement the whole `WITH` before
+- **History.** Runs go to the query history as connection "Global SQL": the group's WITH and the final statements
+  that ran.
+- **Format** (⌘I, the Format button; ⇧⌘I on one line), as the SQL editor's: the selection, else the statement under
+  the cursor (`GlobalSQLFormat`). A group's first statement is laid out `WITH`, then one block per line, each body
+  inside its parentheses, indented, in the SQL of the database it runs on (`SQLFormatter` with that dialect; local
+  blocks in SQLite's); MongoDB bodies are left as they are. The final statement is formatted in SQLite's SQL. The
+  block heads (`name AT @alias AS`) are kept as written, and blank space between the parts is replaced only where
+  there is nothing else, so comments there stay. A selection inside one body (or one final statement) formats that
+  text in its SQL; one that holds whole statements formats each. Each part is checked as the SQL editor's
+  (`SQLFormatter.sameTokens`): one that would change is left as it is, with a note above the editor. One edit Undo
+  takes back.
+- **Completion.** Only the statement under the cursor is read (the others are blanked). Inside a block that runs on a
+  database: that database's tables and columns, in its dialect (none for MongoDB). Elsewhere (a final statement,
+  local blocks): SQLite's, with the blocks of the statement's group as tables, on the text with the `AT @alias` parts
+  blanked so the `WITH` reads as plain SQL; in a final statement the whole `WITH` before
   it is blanked too, or SQL completion would take the blocks for CTEs and look for their columns in their bodies. A block's columns are the ones it returned when
   last read as it is now; before that, a guess from its select list (`GlobalSQLColumns`: the names and aliases it
   lists, `*` and `t.*` from its database's catalog; an expression without an alias is left out). A column list after

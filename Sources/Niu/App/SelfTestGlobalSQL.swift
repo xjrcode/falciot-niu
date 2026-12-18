@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Global SQL without servers: the parser (blocks, aliases, each source's quoting), the aliases, how values are
 /// kept in the local database, MongoDB documents as rows, the local database (load, final statement, spill to disk),
@@ -13,7 +14,166 @@ enum SelfTestGlobalSQL {
         store(check)
         columns(check)
         thanks(check)
+        statements(check)
+        selection(check)
+        format(check)
+        globalTabs(check)
         endToEnd(check)
+    }
+
+    /// Several statements: each `;` ends one, the statements after a WITH share its blocks, a new WITH with sources
+    /// starts a new group, a WITH of SQLite's own is a final statement, and the cursor picks one as the SQL editor does.
+    private static func statements(_ check: (Bool, String) -> Void) {
+        let r = rules(["shop": .sql(.mysql), "erp": .sql(.postgres)])
+        let text = """
+        WITH a AT @shop AS (SELECT ';' AS s # ; here
+        ), b AT @erp AS (SELECT 2 AS n)
+        SELECT * FROM a;
+        SELECT * FROM b;
+        -- another try
+        WITH c AT @shop AS (SELECT 3 AS n) SELECT * FROM c;
+        WITH x AS (SELECT 1 AS k) SELECT * FROM x, c
+        """
+        let sc = GlobalSQLParser.script(text, rules: r)
+        check(sc.error == nil && sc.statements.map(\.final) == ["SELECT * FROM a", "SELECT * FROM b", "SELECT * FROM c", "WITH x AS (SELECT 1 AS k) SELECT * FROM x, c"],
+              "globalsql statements: each ; ends one (\(sc.statements.map(\.final)) \(sc.error?.message ?? ""))")
+        guard sc.statements.count == 4 else { return }
+        let (s1, s2, s3, s4) = (sc.statements[0], sc.statements[1], sc.statements[2], sc.statements[3])
+        check(s1.blocks[0].body.contains("';'") && s1.blocks[0].body.contains("# ; here"), "globalsql statements: a ; inside a block's string or comment ends nothing")
+        check(s1.holdsBlocks && !s2.holdsBlocks && s2.withStart == s1.withStart && s2.blocks.map(\.name) == ["a", "b"],
+              "globalsql statements: a final statement after the first shares the WITH's blocks")
+        check(s3.holdsBlocks && s3.blocks.map(\.name) == ["c"] && s4.blocks.map(\.name) == ["c"] && !s4.holdsBlocks,
+              "globalsql statements: a WITH with a source starts a group; a WITH of SQLite's own is a final statement of it")
+        let ns = text as NSString
+        let inB = ns.range(of: "FROM b").location
+        check(sc.statement(at: inB)?.final == "SELECT * FROM b", "globalsql statements: the cursor in a statement picks it")
+        check(sc.statement(at: ns.range(of: "SELECT 2").location)?.final == "SELECT * FROM a", "globalsql statements: the cursor in the blocks picks the WITH's first statement")
+        check(sc.statement(at: s1.end + 1)?.final == "SELECT * FROM a", "globalsql statements: just after a ; is still that statement")
+        check(sc.statement(at: ns.length)?.final == s4.final, "globalsql statements: past the end, the last")
+        check((try? GlobalSQLParser.parse(text, cursor: inB, rules: r))?.final == "SELECT * FROM b", "globalsql statements: parse at a cursor")
+        // A broken WITH below: the statements above still run, the one at the cursor says why.
+        let broken = "WITH a AT @shop AS (SELECT 1) SELECT * FROM a;\nWITH z AT @shop AS (SELECT 'open"
+        let bs = GlobalSQLParser.script(broken, rules: r)
+        check(bs.statements.count == 1 && bs.error != nil && bs.statement(at: (broken as NSString).length) == nil,
+              "globalsql statements: the statements before a broken WITH are kept")
+        check(GlobalSQLParser.localStatements("SELECT 1; SELECT ';' ;\n -- x\n SELECT 3") == ["SELECT 1", "SELECT ';'", "SELECT 3"],
+              "globalsql statements: final statements split at their ;")
+    }
+
+    /// What Run runs: the statement under the cursor, a selected WITH, or selected final statements with the blocks of
+    /// the WITH above; and clear errors for what cannot run on its own.
+    private static func selection(_ check: (Bool, String) -> Void) {
+        let r = rules(["shop": .sql(.mysql), "erp": .sql(.postgres)])
+        let text = "WITH a AT @shop AS (SELECT 1 AS n), b AT @erp AS (SELECT 2 AS n)\nSELECT * FROM a;\nSELECT * FROM b;\nWITH c AT @shop AS (SELECT 3 AS n) SELECT * FROM c;\nSELECT n FROM c"
+        let ns = text as NSString
+        func target(_ sel: NSRange?, cursor: Int? = nil) -> Result<GlobalSQLRunTarget?, GlobalSQLError> {
+            do { return .success(try GlobalSQLParser.target(text, selection: sel, cursor: cursor, rules: r)) }
+            catch let e as GlobalSQLError { return .failure(e) } catch { return .failure(GlobalSQLError(message: "\(error)")) }
+        }
+        if case .success(let t?) = target(nil, cursor: ns.range(of: "FROM b").location) {
+            check(t.finals == ["SELECT * FROM b"] && t.query.sources.map(\.name) == ["a", "b"], "globalsql run: the statement under the cursor, with its WITH's blocks")
+            check(t.history.hasPrefix("WITH a AT @shop") && t.history.hasSuffix("SELECT * FROM b"), "globalsql run: the history keeps the WITH and the statement (\(t.history))")
+        } else { check(false, "globalsql run: the statement under the cursor") }
+        if case .success(let t?) = target(ns.range(of: "SELECT * FROM b")) {
+            check(t.finals == ["SELECT * FROM b"] && t.query.sources.map(\.name) == ["a", "b"], "globalsql run: a selected final statement uses the blocks of the WITH above")
+        } else { check(false, "globalsql run: a selected final statement") }
+        if case .success(let t?) = target(ns.range(of: "SELECT * FROM a;\nSELECT * FROM b;")) {
+            check(t.finals == ["SELECT * FROM a", "SELECT * FROM b"] && t.localSQL == "SELECT * FROM a;\nSELECT * FROM b",
+                  "globalsql run: two selected final statements both run")
+        } else { check(false, "globalsql run: two selected final statements") }
+        if case .success(let t?) = target(ns.range(of: "SELECT n FROM c")) {
+            check(t.query.sources.map(\.name) == ["c"], "globalsql run: the WITH above is the nearest one")
+        } else { check(false, "globalsql run: the nearest WITH above") }
+        let second = ns.range(of: "WITH c AT @shop AS (SELECT 3 AS n) SELECT * FROM c;\nSELECT n FROM c")
+        if case .success(let t?) = target(second) {
+            check(t.query.sources.map(\.name) == ["c"] && t.finals == ["SELECT * FROM c", "SELECT n FROM c"], "globalsql run: a selected WITH runs with its statements")
+        } else { check(false, "globalsql run: a selected WITH") }
+        if case .failure(let e) = target(ns.range(of: "b AT @erp AS (SELECT 2 AS n)")) {
+            check(e.message.contains("only part of a WITH"), "globalsql run: part of the blocks selected is refused, saying why (\(e.message))")
+        } else { check(false, "globalsql run: part of the blocks selected is refused") }
+        if case .failure(let e) = target(NSRange(location: 0, length: ns.length)) {
+            check(e.message.contains("more than one WITH"), "globalsql run: two WITHs selected are refused, saying why (\(e.message))")
+        } else { check(false, "globalsql run: two WITHs selected are refused") }
+        let above = "SELECT 1;\nWITH a AT @shop AS (SELECT 1 AS n) SELECT * FROM a"
+        do {
+            _ = try GlobalSQLParser.target(above, selection: NSRange(location: 0, length: 8), cursor: nil, rules: r)
+            check(false, "globalsql run: a statement with no WITH above is refused")
+        } catch let e as GlobalSQLError {
+            check(e.message.contains("no WITH above"), "globalsql run: a statement with no WITH above is refused, saying why (\(e.message))")
+        } catch { check(false, "globalsql run: a statement with no WITH above is refused") }
+    }
+
+    /// Format: each body in its database's SQL, MongoDB left as it is, the final statements in SQLite's, one block per
+    /// line; the same statements after it; a second Format changes nothing.
+    private static func format(_ check: (Bool, String) -> Void) {
+        let r = rules(["shop": .sql(.mysql), "logs": .mongo])
+        let text = "with a at @shop as (select id,`name` from customers where x=1), ev @logs as (db.events.find({ kind: \"a\" })) select * from a join ev on ev.id=a.id;\nselect count(*) from a"
+        guard let e = GlobalSQLFormat.edit(text, selection: NSRange(location: 3, length: 0), rules: r, compact: false, indent: "  ") else {
+            check(false, "globalsql format: the statement under the cursor is formatted"); return
+        }
+        let out = (text as NSString).replacingCharacters(in: e.range, with: e.text)
+        let before = GlobalSQLParser.script(text, rules: r), after = GlobalSQLParser.script(out, rules: r)
+        check(after.error == nil && after.statements.count == 2, "globalsql format: the result still reads (\(out))")
+        guard after.statements.count == 2, before.statements.count == 2 else { return }
+        let (b0, a0) = (before.statements[0], after.statements[0])
+        let body = a0.blocks[0].body
+        let mysql = SQLFormatter.format(b0.blocks[0].body, dialect: .mysql).trimmingCharacters(in: .whitespacesAndNewlines)
+        check(body.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n    ", with: "\n") == mysql && body.hasPrefix("\n    "),
+              "globalsql format: a body in its database's SQL, indented in its parentheses (\(body.debugDescription))")
+        check(SQLFormatter.sameTokens(b0.blocks[0].body, body, dialect: .mysql), "globalsql format: a body is the same statement")
+        check(a0.blocks[1].body == b0.blocks[1].body, "globalsql format: a MongoDB body is left as it is")
+        check(a0.final == SQLFormatter.format(b0.final, dialect: .sqlite).trimmingCharacters(in: .whitespacesAndNewlines),
+              "globalsql format: the final statement in SQLite's SQL")
+        check(out.contains("with\n  a at @shop as (") && out.contains("),\n  ev @logs as ("), "globalsql format: one block per line (\(out))")
+        check(after.statements[1].final == "select count(*) from a", "globalsql format: the statements after it are left as they are")
+        check(GlobalSQLFormat.edit(out, selection: NSRange(location: 3, length: 0), rules: r, compact: false, indent: "  ") == nil,
+              "globalsql format: a second Format changes nothing")
+        // The second statement alone, and Compact.
+        let at2 = (out as NSString).range(of: "select count").location
+        if let e2 = GlobalSQLFormat.edit(out, selection: NSRange(location: at2, length: 0), rules: r, compact: false, indent: "  ") {
+            check(e2.range.location == at2 && e2.text == SQLFormatter.format("select count(*) from a", dialect: .sqlite).trimmingCharacters(in: .whitespacesAndNewlines),
+                  "globalsql format: a final statement below formats alone")
+        } else { check(false, "globalsql format: a final statement below formats alone") }
+        if let c = GlobalSQLFormat.edit(out, selection: NSRange(location: 3, length: 0), rules: r, compact: true, indent: "  ") {
+            let one = (out as NSString).replacingCharacters(in: c.range, with: c.text)
+            let first = GlobalSQLParser.script(one, rules: r).statements.first
+            check(first.map { !Array(one.utf16)[$0.start..<$0.end].contains(10) || one.contains("//") } == true, "globalsql format: Compact puts the statement on one line (\(c.text))")
+        } else { check(false, "globalsql format: Compact") }
+        // A selection inside one body: that text, in the body's SQL.
+        let sel = (text as NSString).range(of: "select id,`name` from customers where x=1")
+        if let p = GlobalSQLFormat.edit(text, selection: sel, rules: r, compact: false, indent: "  ") {
+            check(p.range == sel && p.text == SQLFormatter.format("select id,`name` from customers where x=1", dialect: .mysql).trimmingCharacters(in: .whitespacesAndNewlines),
+                  "globalsql format: a selection in a body is formatted in its database's SQL")
+        } else { check(false, "globalsql format: a selection in a body") }
+    }
+
+    /// Global SQL tabs belong to no connection: they follow the connection on screen and survive a disconnect.
+    @MainActor
+    private static func globalTabs(_ check: (Bool, String) -> Void) {
+        let store = ConnectionStore()
+        let main = MainModel(store: store)
+        var a = ConnectionConfig(), b = ConnectionConfig()
+        a.name = "demo a"; a.kind = .sqlite; a.filePath = ":memory:"
+        b.name = "demo b"; b.kind = .sqlite; b.filePath = ":memory:"
+        store.upsert(a); store.upsert(b)
+        defer { store.remove(a); store.remove(b) }
+        let wa = WorkspaceModel(session: DBSession(config: a)), wb = WorkspaceModel(session: DBSession(config: b))
+        main.adopt(wa, a.id); main.adopt(wb, b.id)
+        main.selectedConnection = a.id
+        wa.openGlobalSQL(main: main, store: store)
+        wb.tabs.append(WorkspaceTab(title: "own", icon: "tablecells", content: .changes(ChangeHistoryTabModel(workspace: wb)), key: "own"))
+        wb.selectedTab = wb.tabs[0].id
+        let g = wa.tabs.first(where: \.isGlobalSQL)?.id
+        check(g != nil && wa.selectedTab == g, "globalsql tabs: a new Global SQL tab is open")
+        main.selectedConnection = b.id
+        check(wa.tabs.isEmpty && wb.tabs.map(\.id).last == g && wb.selectedTab == wb.tabs.first?.id,
+              "globalsql tabs: choosing another connection brings the Global SQL tab along, its own tab still selected")
+        check(VerticalTabList.groups(wb).first.map { $0.id == "global" || $0.id == "all" } == true, "globalsql tabs: the tab column lists it apart")
+        main.selectedConnection = a.id
+        check(wa.tabs.map(\.id) == [g].compactMap { $0 } && wa.selectedTab == g, "globalsql tabs: back again, selected where there was nothing else")
+        main.disconnect(a.id)
+        check(wb.tabs.contains { $0.id == g }, "globalsql tabs: a disconnect leaves the Global SQL tab with the connection still open")
+        main.disconnect(b.id)
     }
 
     /// The thank-you note's cadence, and the settings it reads.
@@ -94,6 +254,35 @@ enum SelfTestGlobalSQL {
               "globalsql e2e: sorting by a column rewrites the final ORDER BY and runs (\(m.note ?? m.text))")
         let reusedAgain = m.blocks.allSatisfy { if case .reused = $0.state { return true }; return false }
         check(reusedAgain, "globalsql e2e: sorting does not read the blocks again")
+        resultGrid(m, check)
+        // Several final statements below one WITH (the blocks written once, several final queries tried): the one
+        // under the cursor runs, then a selected one, both on the blocks already read.
+        do {
+            let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+            m.editor.textView = tv
+            defer { m.editor.textView = nil }
+            m.text = "WITH o AT @shop AS (SELECT customer_code, total FROM orders),\n c AT @crm AS (SELECT code, name FROM customers)\nSELECT COUNT(*) AS n FROM o;\n\nSELECT name FROM c ORDER BY name DESC;\n"
+            tv.string = m.text
+            let ns = m.text as NSString
+            tv.setSelectedRange(NSRange(location: ns.range(of: "COUNT").location, length: 0))
+            m.run()
+            _ = SelfTestForeignKeys.spin(10, until: { !m.running })
+            check(m.error == nil && m.result?.rows.first?.first == "3", "globalsql e2e: Run runs the statement under the cursor (\(m.error ?? String(describing: m.result?.rows)))")
+            let second = ns.range(of: "SELECT name FROM c ORDER BY name DESC")
+            tv.setSelectedRange(second)
+            m.run()
+            _ = SelfTestForeignKeys.spin(10, until: { !m.running })
+            let reused = m.blocks.allSatisfy { if case .reused = $0.state { return true }; return false }
+            check(m.error == nil && m.result?.rows.compactMap { $0.first ?? nil } == ["Bo", "Ada"] && reused,
+                  "globalsql e2e: a selected final statement runs on the blocks already read (\(m.error ?? String(describing: m.result?.rows)))")
+            let notes = m.lineNotes(now: Date())
+            check(notes.contains { $0.offset == second.location } && !notes.contains { $0.offset == ns.range(of: "SELECT COUNT").location },
+                  "globalsql e2e: the final note goes to the statement that ran")
+            tv.setSelectedRange(ns.range(of: "c AT @crm AS (SELECT code, name FROM customers)"))
+            m.run()
+            check(m.error?.contains("only part of a WITH") == true && !m.running, "globalsql e2e: a selection that can't run says why (\(m.error ?? ""))")
+            m.error = nil
+        }
         // Completion in the final statement: the blocks' columns, as read.
         let typed = m.text + "\nWHERE c."
         let items = m.complete(typed, (typed as NSString).length)?.items.map(\.text) ?? []
@@ -153,6 +342,65 @@ enum SelfTestGlobalSQL {
         check(m.error?.contains("o (@shop") == true, "globalsql e2e: a failing block is named (\(m.error ?? "no error"))")
     }
 
+    /// The tab as drawn, off screen: its result grid is read-only but selects rows and copies them (⌘C, the cell's menu).
+    @MainActor
+    private static func resultGrid(_ m: GlobalSQLModel, _ check: (Bool, String) -> Void) {
+        guard let r = m.result, !r.rows.isEmpty else { check(false, "globalsql grid: a result to show"); return }
+        let store = ConnectionStore()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: GlobalSQLTabView(model: m, title: "Global SQL").environment(MainModel(store: store))
+            .environment(store).frame(width: 900, height: 700))
+        defer { window.contentView = nil; window.close() }
+        var table: GridTableView?
+        let end = Date().addingTimeInterval(5)
+        while table == nil || (table?.numberOfRows ?? 0) == 0, Date() < end {
+            window.contentView?.layoutSubtreeIfNeeded()
+            func walk(_ v: NSView) { if table == nil, let t = v as? GridTableView { table = t }; v.subviews.forEach(walk) }
+            if let c = window.contentView { walk(c) }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        guard let table, table.numberOfRows == r.rows.count else { check(false, "globalsql grid: the tab shows the result's rows"); return }
+        let pb = NSPasteboard(name: NSPasteboard.Name("niu-selftest-gsql-\(getpid())"))
+        let saved = DataGrid.copyPasteboard
+        DataGrid.copyPasteboard = pb
+        defer { DataGrid.copyPasteboard = saved; pb.releaseGlobally() }
+        check(window.makeFirstResponder(table), "globalsql grid: the grid takes the focus")
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        pb.clearContents()
+        if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                                    context: nil, characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8) {
+            table.keyDown(with: e)
+        }
+        let row0 = r.rows[0].map { $0 ?? "NULL" }.joined(separator: "\t")
+        check(pb.string(forType: .string) == row0, "globalsql grid: ⌘C copies the selected row (\(pb.string(forType: .string) ?? "nothing"))")
+        let cell = table.frameOfCell(atColumn: 1, row: 1)
+        let p = table.convert(NSPoint(x: cell.midX, y: cell.midY), to: nil)
+        let menu = NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1).flatMap { table.menu(for: $0) }
+        let titles = menu?.items.map(\.title) ?? []
+        check(titles.contains(L("Copy")) && titles.contains(L("Copy Rows as CSV")) && titles.contains(L("Copy Rows as JSON")),
+              "globalsql grid: the cell's menu has the Copy items (\(titles))")
+        // The Row panel of a read-only result: a field's editor shows its value as selectable text (a disabled text
+        // field would let nothing be selected), as tall as the field drawn before it is live.
+        func height<V: View>(_ v: V) -> CGFloat {
+            NSHostingView(rootView: v.frame(width: 252).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        var off: [String] = []
+        for value: Cell in ["invented value", "first\nsecond\nthird", String(repeating: "invented words ", count: 30), "", nil] {
+            let summary = height(FieldSummary(name: "field", type: "text", value: value, editable: false) { _ in })
+            let editor = height(FieldEditor(name: "field", type: "text", value: value, isDefault: false, mixed: false, row: 0, editable: false,
+                                            choices: nil, heightKey: nil, menu: { [] }, onChange: { _ in }))
+            if abs(summary - editor) > 0.5 { off.append(String(format: "%@ %.1f vs %.1f", (value ?? "NULL").prefix(12).description, summary, editor)) }
+        }
+        check(off.isEmpty, "globalsql grid: a read-only field's selectable text is as tall as its summary (\(off))")
+        if let copy = menu?.items.first(where: { $0.title == L("Copy") }), let action = copy.action {
+            pb.clearContents()
+            NSApp.sendAction(action, to: copy.target, from: copy)
+            check(pb.string(forType: .string) == (r.rows[1][0] ?? "NULL"), "globalsql grid: Copy in the menu copies the cell (\(pb.string(forType: .string) ?? "nothing"))")
+        }
+    }
+
     private static func rules(_ map: [String: GlobalSQLParser.Rules]) -> (String) -> GlobalSQLParser.Rules? {
         { map[$0.lowercased()] }
     }
@@ -200,7 +448,6 @@ enum SelfTestGlobalSQL {
         fails("SELECT 1", "globalsql: text without WITH is refused")
         fails("WITH a AT @shop AS (SELECT 'x) SELECT 1", "globalsql: an open string in a block is refused")
         fails("WITH a AT @shop AS (SELECT 1), A AT @erp AS (SELECT 2) SELECT 1", "globalsql: two blocks with one name are refused")
-        fails("WITH a AT @shop AS (SELECT 1) SELECT 1; SELECT 2", "globalsql: two final statements are refused")
         fails("WITH a AT @shop AS (SELECT 1)", "globalsql: a missing final SELECT is refused")
         fails("WITH a AT shop AS (SELECT 1) SELECT 1", "globalsql: AT without @ is refused")
         fails("WITH a AT @shop AS (   ) SELECT 1", "globalsql: an empty source block is refused")

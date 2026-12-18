@@ -134,6 +134,12 @@ final class GlobalSQLModel {
     var note: String?
     /// The sort a click on a column title asked for: shown in the header once the result has that column.
     @ObservationIgnored private var sortAsked: (name: String, ascending: Bool)?
+    /// The last run's final statement whose result shows (its note and a sort go to it), and the bodies of the
+    /// blocks it read (their notes go to the WITH that has them).
+    @ObservationIgnored private var ranFinal: String?
+    @ObservationIgnored private var ranBlocks: [String: String] = [:]
+    /// The note above the editor after Format left a part as it was.
+    var formatNote: String?
     /// A session that is never connected, for the Row panel's model (it reads nothing: the rows are given to it).
     @ObservationIgnored private lazy var panelSession: DBSession = {
         var c = ConnectionConfig()
@@ -194,21 +200,26 @@ final class GlobalSQLModel {
 
     // MARK: running
 
-    /// Run: reads the blocks that changed (or were never read), reuses the rest, and runs the final statement.
-    /// `reloadAll`: reads every block again (Run All).
-    func run(reloadAll: Bool = false) {
+    /// Run: the selection, else the statement under the cursor (`GlobalSQLParser.target`). Reads the blocks of its
+    /// WITH that changed (or were never read), reuses the rest, and runs the final statements. `reloadAll`: reads
+    /// every block again; `at`: the statement at that offset, whatever is selected (a sort runs the one it changed).
+    func run(reloadAll: Bool = false, at offset: Int? = nil) {
         guard !running else { return }
         let text = self.text
         let open = byAlias()
-        let q: GlobalSQLQuery
+        let sel = offset == nil ? editor.textView?.selectedRange() : nil
+        let cursor = offset ?? editor.textView?.selectedRange().location
+        let target: GlobalSQLRunTarget
         do {
-            q = try GlobalSQLParser.parse(text) { open[$0.lowercased()]?.rules }
+            guard let t = try GlobalSQLParser.target(text, selection: sel, cursor: cursor, rules: { open[$0.lowercased()]?.rules }) else { return }
+            target = t
         } catch let e as GlobalSQLError {
             fail(e.offset.map { String(format: L("Line %d: %@"), GlobalSQLParser.line(of: $0, in: text), e.message) } ?? e.message)
             return
         } catch {
             fail(error.localizedDescription); return
         }
+        let q = target.query
         for b in q.sources where open[(b.alias ?? "").lowercased()] == nil {
             let names = sources().map { "@" + $0.alias }.joined(separator: ", ")
             fail(String(format: L("@%@ is not an open database. Open now: %@"), b.alias ?? "", names.isEmpty ? "—" : names))
@@ -237,7 +248,9 @@ final class GlobalSQLModel {
         finalState = .waiting
         let limit = rowLimit
         let toRead = plan.filter(\.read)
-        let sql = q.localSQL
+        let sql = target.localSQL
+        ranFinal = target.finals.last
+        ranBlocks = Dictionary(q.sources.map { ($0.name.lowercased(), $0.body) }, uniquingKeysWith: { a, _ in a })
         Task {
             let local: GlobalSQLStore
             do { local = try self.local ?? GlobalSQLStore() } catch { fail(error.localizedDescription); return }
@@ -296,7 +309,7 @@ final class GlobalSQLModel {
                 elapsed = Date().timeIntervalSince(start)
                 onDisk = local.isOnDisk
                 running = false
-                QueryHistoryStore.shared.record(sql: text, connection: L("Global SQL"), connectionID: nil, database: "",
+                QueryHistoryStore.shared.record(sql: target.history, connection: L("Global SQL"), connectionID: nil, database: "",
                                                 millis: Int(elapsed * 1000), rows: r.rows.count, error: nil)
                 if !toRead.isEmpty { countRun() }
             } catch {
@@ -336,7 +349,11 @@ final class GlobalSQLModel {
     func lineNotes(now: Date) -> [CompletingTextView.LineNote] {
         guard !blocks.isEmpty || finalState != nil else { return [] }
         let open = byAlias()
-        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else { return [] }
+        let sc = GlobalSQLParser.script(text, rules: { open[$0.lowercased()]?.rules })
+        // The WITH whose blocks ran: the one with most of them, as they were read.
+        let groups = sc.statements.filter(\.holdsBlocks)
+        let score = { (g: GlobalSQLQuery) in g.sources.filter { self.ranBlocks[$0.name.lowercased()] == $0.body }.count }
+        guard let q = groups.max(by: { score($0) < score($1) }) ?? groups.first else { return [] }
         let grey = NSColor.secondaryLabelColor, green = NSColor.systemGreen, orange = NSColor.systemOrange
         var out: [CompletingTextView.LineNote] = []
         for b in q.blocks {
@@ -368,11 +385,10 @@ final class GlobalSQLModel {
                 note = ("checkmark.circle.fill", String(format: L("%@ rows · %@"), n.formatted(), GlobalChipText.seconds(secs)), green)
             case .failed: note = ("exclamationmark.triangle.fill", L("failed"), orange)
             }
-            // On the final statement's first line, not on the `)` before it.
-            let u = Array(text.utf16)
-            var at = q.finalStart
-            while at < u.count, [9, 10, 13, 32].contains(u[at]) { at += 1 }
-            out.append(CompletingTextView.LineNote(offset: at, text: note.1, symbol: note.0, color: note.2))
+            // On the first line of the final statement that ran, not on the `)` before it.
+            if let f = sc.statements.first(where: { $0.final == ranFinal }) {
+                out.append(CompletingTextView.LineNote(offset: f.finalStart, text: note.1, symbol: note.0, color: note.2))
+            }
         }
         return out
     }
@@ -437,14 +453,13 @@ final class GlobalSQLModel {
         rows?.grid.sortToken += 1
         guard !running, let r = result, c < r.columns.count else { return }
         let open = byAlias()
-        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else {
+        let sc = GlobalSQLParser.script(text, rules: { open[$0.lowercased()]?.rules })
+        let same = sc.statements.filter { $0.final == ranFinal }
+        guard same.count == 1, let q = same.first else {
             note = L("The query was not changed: the statement that gave this result is not known."); return
         }
-        let u = Array(text.utf16)
-        var start = q.finalStart
-        while start < u.count, [9, 10, 13, 32].contains(u[start]) { start += 1 }
-        let range = NSRange(location: start, length: q.final.utf16.count)
-        guard NSMaxRange(range) <= u.count, (text as NSString).substring(with: range) == q.final else {
+        let range = NSRange(location: q.finalStart, length: q.final.utf16.count)
+        guard NSMaxRange(range) <= (text as NSString).length, (text as NSString).substring(with: range) == q.final else {
             note = L("The query was not changed: the statement that gave this result is not known."); return
         }
         switch QueryRewrite.orderBy(q.final, column: c, names: r.columns.map(\.name), ascending: ascending, ordinal: true, dialect: .sqlite) {
@@ -455,7 +470,7 @@ final class GlobalSQLModel {
             }
             note = nil
             sortAsked = (r.columns[c].name, ascending)
-            run()
+            run(at: range.location)
         }
     }
 
@@ -501,20 +516,25 @@ final class GlobalSQLModel {
             return r
         }
         var plain = GlobalSQLParser.plainForCompletion(text)
-        // In the final statement, the WITH before it is blanked (its length kept): read as SQL, it would declare the
-        // blocks as CTEs whose columns come from their bodies, and a body like `SELECT * FROM t` names no columns
-        // here. Blanked, the blocks are the local catalog's tables, with the columns `localCatalog` found.
-        if let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }), cursor >= q.finalStart {
+        // Only the statement under the cursor is read: the others are blanked (lengths kept). In a final statement
+        // the WITH before it is blanked too: read as SQL, it would declare the blocks as CTEs whose columns come from
+        // their bodies, and a body like `SELECT * FROM t` names no columns here. Blanked, the blocks are the local
+        // catalog's tables, with the columns `localCatalog` found.
+        let q = try? GlobalSQLParser.parse(text, cursor: cursor, rules: { open[$0.lowercased()]?.rules })
+        if let q {
             let u = Array(plain.utf16)
-            let blank = u.prefix(q.finalStart).map { $0 == 10 ? UInt16(10) : UInt16(32) }
-            plain = String(decoding: blank + u.dropFirst(q.finalStart), as: UTF16.self)
+            let keepFrom = cursor >= q.finalStart ? q.finalStart : q.start
+            let keepTo = min(u.count, max(cursor, q.end))
+            if keepFrom <= keepTo {
+                let blank = { (s: ArraySlice<UInt16>) in s.map { $0 == 10 ? UInt16(10) : UInt16(32) } }
+                plain = String(decoding: blank(u[..<keepFrom]) + Array(u[keepFrom..<keepTo]) + blank(u[keepTo...]), as: UTF16.self)
+            }
         }
-        return SQLCompletion.suggest(text: plain, cursor: cursor, catalog: localCatalog(text, open), dialect: .sqlite)
+        return SQLCompletion.suggest(text: plain, cursor: cursor, catalog: q.map { localCatalog($0, open) } ?? .empty, dialect: .sqlite)
     }
 
-    /// The blocks as the local database's tables, for completion in the final statement.
-    func localCatalog(_ text: String, _ open: [String: GlobalSQLSource]) -> SchemaCatalog {
-        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else { return .empty }
+    /// The blocks of `q`'s WITH as the local database's tables, for completion in its final statements.
+    func localCatalog(_ q: GlobalSQLQuery, _ open: [String: GlobalSQLSource]) -> SchemaCatalog {
         var cat = SchemaCatalog()
         for b in q.blocks {
             var cols = b.columns
@@ -534,12 +554,13 @@ final class GlobalSQLModel {
     /// The body of the database block the cursor is in (its text, start and alias), also while the text does not
     /// parse yet (the block being typed: from its `(` to the end of the text).
     nonisolated static func block(at cursor: Int, in text: String, rules: (String) -> GlobalSQLParser.Rules?) -> (String, Int, String)? {
-        if let q = try? GlobalSQLParser.parse(text, rules: rules) {
+        let sc = GlobalSQLParser.script(text, rules: rules)
+        for q in sc.statements where q.holdsBlocks {
             for b in q.blocks where b.alias != nil && cursor >= b.bodyStart && cursor <= b.bodyStart + b.body.utf16.count {
                 return (b.body, b.bodyStart, b.alias ?? "")
             }
-            return nil
         }
+        if sc.error == nil || (sc.error?.offset ?? 0) > cursor { return nil }
         let ns = text as NSString
         guard let re = try? NSRegularExpression(pattern: #"(?i)@([A-Za-z0-9_]+)\s+AS\s*(?:NOT\s+)?(?:MATERIALIZED\s*)?\("#) else { return nil }
         let before = NSRange(location: 0, length: min(cursor, ns.length))
@@ -554,6 +575,19 @@ final class GlobalSQLModel {
             k += 1
         }
         return (ns.substring(from: start), start, ns.substring(with: m.range(at: 1)))
+    }
+
+    // MARK: formatting
+
+    /// Format (⌘I) / Compact (⇧⌘I): the selection, else the statement under the cursor (`GlobalSQLFormat`), as one
+    /// edit Undo takes back.
+    func format(compact: Bool, indent: String) {
+        guard let tv = editor.textView else { return }
+        let open = byAlias()
+        guard let e = GlobalSQLFormat.edit(tv.string, selection: tv.selectedRange(), rules: { open[$0.lowercased()]?.rules },
+                                           compact: compact, indent: indent) else { formatNote = nil; return }
+        formatNote = e.note
+        if e.text != (tv.string as NSString).substring(with: e.range) { editor.replace(e.range, with: e.text) }
     }
 
     // MARK: saving
@@ -712,6 +746,9 @@ struct GlobalSQLTabView: View {
                 .help("The most rows a block may return")
                 Button { model.showSaved.toggle() } label: { Image(systemName: "bookmark") }
                     .iconControl(L("Saved Global Queries"), help: L("Show or hide the saved Global SQL queries"))
+                // ⌘I / ⇧⌘I are the editor's own keys (CompletingTextView.onFormat), as in the SQL tab.
+                Button { model.format(compact: false, indent: FormatPrefs.indent()) } label: { Label("Format", systemImage: "text.alignleft") }
+                    .help("Format the selection or the statement under the cursor, each block in its database's SQL (⌘I; ⇧⌘I: on one line)")
                 Button {
                     saveName = SavedQueryStore.global.queries.first { $0.id == model.savedQueryID }?.name ?? ""
                     saveError = nil
@@ -725,7 +762,7 @@ struct GlobalSQLTabView: View {
                 } items: {
                     Button("Run Again on Every Source") { model.clearData(); model.run() }
                 }
-                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)")
+                .help("Run the selection or the statement under the cursor: read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)")
                 .disabled(model.running)
                 Button("") { model.run() }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -734,6 +771,17 @@ struct GlobalSQLTabView: View {
             }
             Divider()
             if !model.guideHidden { GlobalSQLGuide(model: model); Divider() }
+            if let n = model.formatNote {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    Text(verbatim: n).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer(minLength: 0)
+                    Button { model.formatNote = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                        .iconControl(L("Dismiss"))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                Divider()
+            }
             SidePaneSplit(edge: .trailing, width: 300, minWidth: 240, maxWidth: 560, showSide: model.showSaved) {
                 GlobalSavedList(model: model)
             } main: {
@@ -741,7 +789,9 @@ struct GlobalSQLTabView: View {
                     // While it runs, the notes beside the blocks count the seconds.
                     TimelineView(.periodic(from: .now, by: model.running ? 0.2 : 60)) { t in
                         CodeEditor(text: $model.text, language: .sql, handle: model.editor, onRun: { model.run() },
-                                   completion: { model.complete($0, $1) }, globalSQL: true, lineNotes: model.lineNotes(now: t.date))
+                                   completion: { model.complete($0, $1) },
+                                   onFormat: { model.format(compact: $0, indent: FormatPrefs.indent()) },
+                                   globalSQL: true, lineNotes: model.lineNotes(now: t.date))
                     }
                     .frame(minHeight: 140, idealHeight: 260)
                     results.frame(minHeight: 160)
@@ -807,7 +857,7 @@ struct GlobalSQLTabView: View {
             } else {
                 VStack(spacing: 6) {
                     Text("Results show here").foregroundStyle(.tertiary)
-                    Text(verbatim: L("⌘↩ reads the blocks and runs the final SELECT")).font(.caption).foregroundStyle(.tertiary)
+                    Text(verbatim: L("⌘↩ runs the statement under the cursor, reading its WITH's blocks")).font(.caption).foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -858,7 +908,7 @@ private struct GlobalSQLGuide: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database.")
                     .font(.callout).lineLimit(1...4)
-                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again.")
+                Text("Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again.")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
                 let s = model.sources()
                 if !s.isEmpty {

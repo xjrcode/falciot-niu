@@ -222,7 +222,7 @@ struct GridCallbacks {
 struct DataGrid: NSViewRepresentable {
     /// Copy All Column Values (and Copy Column Values, the selected rows only, offered instead when several rows are
     /// selected): one line per row in the grid's order, a NULL as "NULL" (as Copy writes a cell), no header.
-    /// Where Copy All Column Values writes: the general pasteboard; the self-test puts a private one here.
+    /// Where Copy (⌘C) and Copy All Column Values write: the general pasteboard; the self-test puts a private one here.
     @MainActor static var copyPasteboard = NSPasteboard.general
 
     nonisolated static func columnText(_ rows: [[Cell]], column: Int) -> String {
@@ -1323,8 +1323,8 @@ struct DataGrid: NSViewRepresentable {
             } else {
                 lines = rows.filter { $0 < data.rows.count }.map { r in data.rows[r].map { $0 ?? "NULL" }.joined(separator: "\t") }
             }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+            DataGrid.copyPasteboard.clearContents()
+            DataGrid.copyPasteboard.setString(lines.joined(separator: "\n"), forType: .string)
         }
 
         /// The clicked column's value in every row the grid holds (the loaded page), top to bottom, whatever is selected.
