@@ -37,7 +37,10 @@ struct MongoTable: Sendable {
         return v
     }
 
-    static func build(_ docs: [BSONDocument], flattened: Set<[String]>, version: Int, sorted: (path: String, ascending: Bool)?) -> MongoTable {
+    /// `rows`: the documents' order in the grid (indices of `docs`; nil: as they are). The columns follow `docs` as
+    /// they are either way, so sorting the rows never moves a column.
+    static func build(_ docs: [BSONDocument], flattened: Set<[String]>, version: Int, sorted: (path: String, ascending: Bool)?,
+                      rows order: [Int]? = nil) -> MongoTable {
         var top: [String] = [], seen = Set<String>()
         for d in docs { for k in d.keys where seen.insert(k).inserted { top.append(k) } }
         if let i = top.firstIndex(of: "_id"), i > 0 { top.remove(at: i); top.insert("_id", at: 0) }
@@ -67,7 +70,7 @@ struct MongoTable: Sendable {
         var rows: [[Cell]] = [], kinds: [[GridCellKind]] = []
         rows.reserveCapacity(docs.count)
         kinds.reserveCapacity(docs.count)
-        for d in docs {
+        for d in order.map({ $0.map { docs[$0] } }) ?? docs {
             var r: [Cell] = [], k: [GridCellKind] = []
             r.reserveCapacity(all.count)
             k.reserveCapacity(all.count)
@@ -91,6 +94,66 @@ struct MongoTable: Sendable {
         t.grid.numberColumns = GridData.numberColumns(kinds: kinds)
         if let s = sorted, let i = names.firstIndex(of: s.path) { t.grid.sorted = GridSort(column: i, ascending: s.ascending) }
         return t
+    }
+
+    /// The documents' order by the value at `path` (indices of `docs`), as MongoDB orders values of different types:
+    /// missing and null first, then numbers (by value, whatever their type), texts, objects, arrays, binary data,
+    /// ObjectIds, booleans, dates, timestamps, the rest. Equal values keep their order. For a client-side sort of the
+    /// documents a result holds.
+    static func order(_ docs: [BSONDocument], path: [String], ascending: Bool) -> [Int] {
+        let keys = docs.map { lookup($0, path) }
+        return docs.indices.sorted { a, b in
+            let c = compare(keys[a], keys[b])
+            if c == .orderedSame { return a < b }
+            return ascending ? c == .orderedAscending : c == .orderedDescending
+        }
+    }
+
+    private static func typeRank(_ v: BSON?) -> Int {
+        guard let v else { return 0 }
+        switch v {
+        case .minKey: return 0
+        case .null, .undefined: return 1
+        case .int32, .int64, .double, .decimal128: return 2
+        case .string, .symbol: return 3
+        case .document: return 4
+        case .array: return 5
+        case .binary: return 6
+        case .objectId: return 7
+        case .bool: return 8
+        case .datetime: return 9
+        case .timestamp: return 10
+        case .regex: return 11
+        case .maxKey: return 13
+        default: return 12
+        }
+    }
+
+    private static func number(_ v: BSON) -> Double? {
+        switch v {
+        case .int32(let i): return Double(i)
+        case .int64(let i): return Double(i)
+        case .double(let d): return d.isNaN ? -.infinity : d
+        case .decimal128(let b): return Double(Decimal128Text.toString(b))
+        default: return nil
+        }
+    }
+
+    static func compare(_ a: BSON?, _ b: BSON?) -> ComparisonResult {
+        let ra = typeRank(a), rb = typeRank(b)
+        if ra != rb { return ra < rb ? .orderedAscending : .orderedDescending }
+        guard let a, let b else { return .orderedSame }
+        func cmp<T: Comparable>(_ x: T, _ y: T) -> ComparisonResult { x < y ? .orderedAscending : x > y ? .orderedDescending : .orderedSame }
+        switch (a, b) {
+        case let (.string(x), .string(y)), let (.symbol(x), .symbol(y)): return x.localizedStandardCompare(y)
+        case let (.objectId(x), .objectId(y)): return cmp(x.hex, y.hex)
+        case let (.bool(x), .bool(y)): return cmp(x ? 1 : 0, y ? 1 : 0)
+        case let (.datetime(x), .datetime(y)): return cmp(x, y)
+        case let (.timestamp(x1, x2), .timestamp(y1, y2)): return x1 != y1 ? cmp(x1, y1) : cmp(x2, y2)
+        default:
+            if let x = number(a), let y = number(b) { return cmp(x, y) }
+            return cell(a).0.localizedStandardCompare(cell(b).0)
+        }
     }
 
     /// Text and kind of a cell. Missing fields are empty; null is written `null` (in italics), so they never look alike.

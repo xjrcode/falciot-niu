@@ -30,6 +30,8 @@ enum SelfTest {
             SelfTestGrid.run(check)
             SelfTestGridMarkWidths.run(check)
             SelfTestPerformanceReport.run(check)
+            SelfTestMongoShellAssist.sorting(check)
+            SelfTestMongoShellAssist.objectIdDates(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -38,6 +40,7 @@ enum SelfTest {
             SelfTestValues.run(check)
             SelfTestMongoQueryBuilder.run(check)
             SelfTestFilterWords.run(check)
+            SelfTestMongoShellAssist.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -435,6 +438,7 @@ enum SelfTest {
         SelfTestQueueBoard.run(check)
         SelfTestMongoQueryBuilder.run(check)
         SelfTestFilterWords.run(check)
+        SelfTestMongoShellAssist.run(check)
         SelfTestNewObjects.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)

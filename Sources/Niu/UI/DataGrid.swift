@@ -834,8 +834,8 @@ struct DataGrid: NSViewRepresentable {
         private var dateIDsKey = ""
         private var dateIDsFound: Set<String> = []
         /// The table columns ("c<data column>") whose values are dates: the first value of the column that is not
-        /// empty, in its first rows, reads as one (`DateHint`). Their cells show the date's card. Looked at again when
-        /// the data changes.
+        /// empty, in its first rows, reads as one (`DateHint`), or is a MongoDB ObjectId (`GridData.kinds`), which
+        /// holds the second it was made. Their cells show the date's card. Looked at again when the data changes.
         var dateIDs: Set<String> {
             let key = "\(data.version) \(data.rowSet) \(data.columns.count) \(data.rows.count)"
             if key == dateIDsKey { return dateIDsFound }
@@ -843,9 +843,9 @@ struct DataGrid: NSViewRepresentable {
             var found = Set<String>()
             if !data.metadata {
                 for ci in data.columns.indices where !data.boolColumns.contains(ci) {
-                    for row in data.rows.prefix(30) where ci < row.count {
+                    for (r, row) in data.rows.prefix(30).enumerated() where ci < row.count {
                         guard let v = row[ci], !v.isEmpty else { continue }
-                        if DateHint.parse(v) != nil { found.insert("c\(ci)") }
+                        if DateHint.parse(v) != nil || (isObjectId(row: r, ci) && DateHint.objectId(v) != nil) { found.insert("c\(ci)") }
                         break
                     }
                 }
@@ -858,7 +858,11 @@ struct DataGrid: NSViewRepresentable {
         func dateMoment(row: Int, id: String) -> DateHint.Moment? {
             guard let ci = Int(id.dropFirst()), row >= 0, row < data.rows.count, ci < data.rows[row].count,
                   let v = data.rows[row][ci] else { return nil }
-            return DateHint.parse(v)
+            return isObjectId(row: row, ci) ? DateHint.objectId(v) : DateHint.parse(v)
+        }
+
+        private func isObjectId(row: Int, _ ci: Int) -> Bool {
+            row < data.kinds.count && ci < data.kinds[row].count && data.kinds[row][ci] == .objectId
         }
 
         /// Fills a row view with its row's cells.
