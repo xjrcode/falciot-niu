@@ -130,7 +130,7 @@ struct PGDefaultPrivilegesSection: View {
                     .disabled(grantor.isEmpty || disabled)
             }
         } header: {
-            Text("Default privileges (objects created from now on)")
+            Text(verbatim: String(format: L("Default privileges in %@ (objects created from now on)"), model.detailDatabase))
         } footer: {
             Text("ALTER DEFAULT PRIVILEGES, in this database: what objects the chosen role creates from now on give this role. Existing objects don't change. A rule for one schema adds to the rule for every schema; it can't take away what that one gives. Only members of the creating role (or superusers) may change its rules.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -187,7 +187,7 @@ struct PGObjectPrivilegesSection: View {
             }
             if let o = model.selectedObjectGrant { editor(o, version: version) }
         } header: {
-            Text("Privileges on single objects")
+            Text(verbatim: String(format: L("Privileges on single objects in %@"), model.detailDatabase))
         } footer: {
             Text("Tables, views, sequences and routines of this database, with what is granted to this role itself. An owner holds every privilege of what it owns. GRANT … ON ROUTINE covers functions, procedures and aggregates.")
                 .font(.caption).foregroundStyle(.secondary)

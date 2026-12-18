@@ -503,18 +503,37 @@ struct ConnectionRow: View {
 }
 
 /// Green while connected, orange while connecting, red when the connection failed; a spinner while busy.
+///
+/// Every query of the connection turns `busy` on and off, often in a few milliseconds and many times a second (a
+/// Roles tab reads four or five things per role). Swapping the dot for a system spinner each time made the sidebar's
+/// list measure and lay out every row again, which froze the window for a second or more on a long sidebar. So the
+/// dot keeps one fixed size, and the spinner (drawn in SwiftUI, no AppKit view) shows only once a query has run for
+/// `spinnerDelay`: a quick one changes nothing on screen.
 private struct StatusDot: View {
     let model: WorkspaceModel
+    @State private var spinning = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let spinnerDelay: Duration = .milliseconds(400)
 
     var body: some View {
-        if model.state == .connecting {
-            // Connecting: a spinner on the row itself (it stays in its section until connected).
-            ProgressView().controlSize(.mini).accessibilityLabel(L("Connecting…"))
-        } else if model.session.busy > 0 {
-            ProgressView().controlSize(.mini)
-        } else {
-            Circle().fill(color).frame(width: 7, height: 7)
-                .accessibilityLabel(model.state == .ready ? L("Connected") : L("Not connected"))
+        let busy = model.session.busy > 0
+        ZStack {
+            if model.state == .connecting {
+                // Connecting: a spinner on the row itself (it stays in its section until connected).
+                ProgressView().controlSize(.mini).accessibilityLabel(L("Connecting…"))
+            } else if spinning {
+                BusyArc(still: reduceMotion).accessibilityLabel(L("Busy"))
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+                    .accessibilityLabel(model.state == .ready ? L("Connected") : L("Not connected"))
+            }
+        }
+        .frame(width: 10, height: 10)
+        .task(id: busy) {
+            guard busy else { spinning = false; return }
+            try? await Task.sleep(for: Self.spinnerDelay)
+            if !Task.isCancelled { spinning = true }
         }
     }
 
@@ -524,6 +543,28 @@ private struct StatusDot: View {
         case .connecting: return .orange
         case .failed: return .red
         }
+    }
+}
+
+/// A small turning arc: the sidebar's busy mark, in SwiftUI so it never adds an AppKit view to a row.
+private struct BusyArc: View {
+    let still: Bool
+
+    var body: some View {
+        if still {
+            arc(0)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { t in
+                arc(t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360)
+            }
+        }
+    }
+
+    private func arc(_ degrees: Double) -> some View {
+        Circle().trim(from: 0, to: 0.7)
+            .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .frame(width: 8, height: 8)
+            .rotationEffect(.degrees(degrees))
     }
 }
 

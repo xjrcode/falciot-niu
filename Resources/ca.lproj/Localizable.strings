@@ -911,7 +911,6 @@
 "Connections must use" = "Les connexions han de fer servir";
 "Connections per hour" = "Connexions per hora";
 "Created by" = "Creats per";
-"Default privileges (objects created from now on)" = "Privilegis per defecte (objectes creats d'ara endavant)";
 "Default roles are active from login (SET DEFAULT ROLE … TO); the others need SET ROLE. Grant a role before making it a default." = "Els rols per defecte són actius des de l'inici de sessió (SET DEFAULT ROLE … TO); els altres necessiten SET ROLE. Concedeix un rol abans de fer-lo per defecte.";
 "Every so many days" = "Cada tants dies";
 "Expire the password now (PASSWORD EXPIRE)" = "Fes caducar la contrasenya ara (PASSWORD EXPIRE)";
@@ -937,7 +936,6 @@
 "Only with privileges" = "Només amb privilegis";
 "Owner: %@" = "Propietari: %@";
 "Password lifetime" = "Vigència de la contrasenya";
-"Privileges on single objects" = "Privilegis sobre objectes concrets";
 "Queries per hour" = "Consultes per hora";
 "Revoke" = "Revoca";
 "Schemas" = "Esquemes";
@@ -2420,7 +2418,6 @@
 "The rows and documents changed from the grids of this database, as they were and as they became, to restore them" = "Les files i documents canviats des de les taules d'aquesta base de dades, com eren i com van quedar, per restaurar-los";
 "Could not open %@: %@" = "No s'ha pogut obrir %@: %@";
 "GRANT %@ ON SCHEMA %@" = "GRANT %@ ON SCHEMA %@";
-"Grants on a schema, its tables and default privileges belong to one database: picking another opens it beside the others, and its changes wait in Review Changes" = "Els permisos d'un esquema, de les seves taules i els privilegis per defecte són d'una sola base de dades: si en tries una altra, s'obre al costat de les altres i els seus canvis esperen a Revisa els canvis";
 "Opening the database…" = "S'està obrint la base de dades…";
 "A part could not be formatted without changing it: it was left as it is." = "Una part no es podia formatar sense canviar-la: s'ha deixat tal com era.";
 "Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Els blocs només llegeixen. Executa executa la selecció o la sentència on hi ha el cursor; les sentències després d'un WITH, cadascuna acabada en ;, en comparteixen els blocs. Només llegeix els blocs que han canviat i reaprofita les files dels altres; Torna a executar contra tots els orígens, al menú del costat, els torna a llegir tots.";
@@ -2485,3 +2482,8 @@
 "Show the tips again" = "Torna a mostrar els consells";
 "Reset Tips" = "Restableix els consells";
 "The first save goes through Review Changes again, the first save kept points at Change History, and Global SQL's button glows and its explanation shows, as the first time." = "El primer desament torna a passar per Revisa els canvis, el primer desament conservat porta a l'Historial de canvis, i el botó de Global SQL torna a brillar i en mostra l'explicació, com la primera vegada.";
+"Grants on a schema, its tables and default privileges belong to one database: a change in one that isn't open opens it beside the others, and waits in Review Changes" = "Els permisos d'un esquema, de les seves taules i els privilegis per defecte són d'una sola base de dades: un canvi en una que no està oberta l'obre al costat de les altres i espera a Revisa els canvis";
+"Privileges in every database" = "Privilegis a totes les bases de dades";
+"Default privileges in %@ (objects created from now on)" = "Privilegis per defecte a %@ (objectes creats d'ara endavant)";
+"Privileges on single objects in %@" = "Privilegis sobre objectes concrets a %@";
+"Busy" = "Ocupat";

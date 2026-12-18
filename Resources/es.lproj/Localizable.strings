@@ -911,7 +911,6 @@
 "Connections must use" = "Las conexiones deben usar";
 "Connections per hour" = "Conexiones por hora";
 "Created by" = "Creados por";
-"Default privileges (objects created from now on)" = "Privilegios por defecto (objetos creados a partir de ahora)";
 "Default roles are active from login (SET DEFAULT ROLE … TO); the others need SET ROLE. Grant a role before making it a default." = "Los roles por defecto están activos desde el inicio de sesión (SET DEFAULT ROLE … TO); los demás necesitan SET ROLE. Concede un rol antes de hacerlo por defecto.";
 "Every so many days" = "Cada tantos días";
 "Expire the password now (PASSWORD EXPIRE)" = "Haz caducar la contraseña ahora (PASSWORD EXPIRE)";
@@ -937,7 +936,6 @@
 "Only with privileges" = "Solo con privilegios";
 "Owner: %@" = "Propietario: %@";
 "Password lifetime" = "Vigencia de la contraseña";
-"Privileges on single objects" = "Privilegios sobre objetos concretos";
 "Queries per hour" = "Consultas por hora";
 "Revoke" = "Revoca";
 "Schemas" = "Esquemas";
@@ -2420,7 +2418,6 @@
 "The rows and documents changed from the grids of this database, as they were and as they became, to restore them" = "Las filas y documentos cambiados desde las tablas de esta base de datos, como eran y como quedaron, para restaurarlos";
 "Could not open %@: %@" = "No se ha podido abrir %@: %@";
 "GRANT %@ ON SCHEMA %@" = "GRANT %@ ON SCHEMA %@";
-"Grants on a schema, its tables and default privileges belong to one database: picking another opens it beside the others, and its changes wait in Review Changes" = "Los permisos de un esquema, de sus tablas y los privilegios por defecto son de una sola base de datos: si eliges otra, se abre junto a las demás y sus cambios esperan en Revisar los cambios";
 "Opening the database…" = "Abriendo la base de datos…";
 "A part could not be formatted without changing it: it was left as it is." = "Una parte no se podía formatear sin cambiarla: se ha dejado como estaba.";
 "Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Los bloques solo leen. Ejecutar ejecuta la selección o la sentencia donde está el cursor; las sentencias tras un WITH, cada una acabada en ;, comparten sus bloques. Solo lee los bloques que han cambiado y reutiliza las filas de los demás; Volver a ejecutar contra todos los orígenes, en el menú de al lado, los vuelve a leer todos.";
@@ -2485,3 +2482,8 @@
 "Show the tips again" = "Volver a mostrar los consejos";
 "Reset Tips" = "Restablecer los consejos";
 "The first save goes through Review Changes again, the first save kept points at Change History, and Global SQL's button glows and its explanation shows, as the first time." = "El primer guardado vuelve a pasar por Revisar los cambios, el primer guardado conservado señala el Historial de cambios, y el botón de Global SQL vuelve a brillar y a mostrar su explicación, como la primera vez.";
+"Grants on a schema, its tables and default privileges belong to one database: a change in one that isn't open opens it beside the others, and waits in Review Changes" = "Los permisos de un esquema, de sus tablas y los privilegios por defecto son de una sola base de datos: un cambio en una que no está abierta la abre junto a las demás y espera en Revisar los cambios";
+"Privileges in every database" = "Privilegios en todas las bases de datos";
+"Default privileges in %@ (objects created from now on)" = "Privilegios por defecto en %@ (objetos creados a partir de ahora)";
+"Privileges on single objects in %@" = "Privilegios sobre objetos concretos en %@";
+"Busy" = "Ocupado";

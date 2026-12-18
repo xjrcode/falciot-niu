@@ -253,8 +253,8 @@ final class DatabaseSpace: Identifiable {
                 default: break
                 }
             }
-            // A Roles tab shows the privileges of another database too, and stages its grants here.
-            for t in ws.tabs where t.spaceID != id { if case .roles(let m) = t.content, m.privilegesSpace === self { m.reload() } }
+            // A Roles tab shows the privileges of every database, and stages a database's grants with it.
+            for t in ws.tabs where t.spaceID != id { if case .roles(let m) = t.content { m.reload() } }
         }
     }
 

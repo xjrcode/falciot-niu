@@ -541,7 +541,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   Replication Slots keep the neutral icon colour. A materialized view (PostgreSQL relkind `m`, BigQuery
   `MATERIALIZED_VIEW`) is listed with the views, with its own icon, and is dropped with DROP MATERIALIZED VIEW.
 - A row shows the kind badge, the name, a status dot when connected (green ready, red failed; a spinner while
-  connecting) and
+  connecting; a small turning arc while a query has run for 0.4 s — `StatusDot`, a fixed 10-point box drawn in
+  SwiftUI: swapping the dot for a system spinner on every query made the List lay out all its rows again, freezing a
+  long sidebar for a second or more each time a tab ran a few quick queries) and
   the environment tag (local, development, testing, staging, production, each with its colour).
 - A click on a row selects it and does nothing else: nothing opens or closes, the list does not scroll, and nothing in
   the list changes size, so the rows in view, the list's height, its scroll offset and the clicked row's place stay
@@ -1861,12 +1863,16 @@ structure, the sidebar and the completion catalog.
   foreign tables have each of SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, with a menu that grants or
   revokes it ON ALL TABLES IN SCHEMA. "Direct" means granted to the role (or held as owner), from `aclexplode` with
   `acldefault` for objects without an ACL; what it gets from PUBLIC or its roles is noted, not ticked. Each schema
-  checkbox is labelled with its privilege. A Database picker above them shows another database instead: PostgreSQL
-  grants on schemas, tables and default privileges only in the database a session is connected to, so the picked one is
-  opened as a space of its own (`openDatabase`, its own connection and sidebar section) and its database-scoped
-  statements (database, schema, tables, default privileges, objects, columns) wait in that space's staged changes;
-  attributes, password and membership stay with the tab's database. The Waiting section lists the role's statements
-  from every open database, naming the database of those that are not the tab's; a save in that space reloads the tab.
+  checkbox is labelled with its privilege. By default every database of the server shows, a block each (database,
+  schemas, tables); the Database picker above them narrows it to one, and then default privileges, single objects and
+  what blocks a drop are read in that database (else in the tab's own; their headers name it). PostgreSQL grants on
+  schemas, tables and default privileges only in the database a session is connected to, so each database is read
+  through a connection to it, four at a time, each block drawn on its own as it arrives: the tab's own, an open database's, or one the tab makes (`ReaderSessions`: same server,
+  sign-in and SSH tunnel, one per database, closed with the tab) — reading never opens a database in the sidebar. A
+  change in a database that isn't open opens it beside the others (`openDatabase`) and its statement waits in that
+  database's staged changes; attributes, password and membership wait with the tab's database. The Waiting section
+  lists the role's statements from every open database, naming the database of those that are not the tab's; a save
+  in any database reloads the tab.
 - Default privileges (PostgreSQL, the database in use): the `pg_default_acl` rules that give this role something, one
   row per creator ("grantor"), object type and schema (or any schema), each privilege a checkbox (ALTER DEFAULT
   PRIVILEGES FOR ROLE … [IN SCHEMA …] GRANT / REVOKE … ON TABLES | SEQUENCES | FUNCTIONS | TYPES | SCHEMAS | LARGE

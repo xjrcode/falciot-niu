@@ -662,26 +662,37 @@ enum SelfTestServerAdmin {
         check(ws.pendingChanges.count == 2 && ws.databasePendingChanges.count == 1 && roles.attribute(r, .createdb)
               && roles.databasePrivilege("TEMPORARY"), "pg workspace: the controls show the staged values")
 
-        // Another database's privileges: read through a space opened on it, its grants waiting with that database.
+        // Every database's privileges by default, a block each, read through the tab's own connections; a grant in a
+        // database that isn't open opens it and waits there.
         _ = try? admin.execute("CREATE DATABASE \(PGRoleSQL.ident(otherDB))")
-        roles.choosePrivilegesDatabase(otherDB)
-        _ = spin(20, until: { roles.openingDatabase == nil && roles.privileges?.database == otherDB && !roles.detailLoading })
-        check(roles.privileges?.database == otherDB && roles.privilegesSpace?.name == otherDB && roles.privilegesDatabase == otherDB,
-              "pg workspace: picking another database reads its privileges (\(roles.privileges?.database ?? roles.detailError ?? "none"))")
-        if let pub = roles.privileges?.schemas.first(where: { $0.name == "public" }), let sp = roles.privilegesSpace {
-            roles.setSchemaPrivilege(pub, "CREATE", true)
-            check(sp.staged.items.map(\.statement.sql) == ["GRANT CREATE ON SCHEMA \"public\" TO \(PGRoleSQL.ident(role))"]
-                  && ws.staged.items.count == 2 && roles.schemaPrivilege(pub, "CREATE") && roles.waitingCount == 3,
-                  "pg workspace: a schema grant of the other database waits with that database (\(sp.staged.items.map(\.statement.sql)))")
-            roles.setSchemaPrivilege(pub, "CREATE", false)
-            check(sp.staged.items.isEmpty && ws.staged.items.count == 2, "pg workspace: setting it back unstages it there")
+        Task { await ws.loadDatabases() }
+        _ = spin(10, until: { ws.databases.contains(otherDB) })
+        roles.loadDetail()
+        _ = spin(30, until: { roles.databasePrivileges.first(where: { $0.name == otherDB })?.state != nil })
+        let block = roles.databasePrivileges.first { $0.name == otherDB }
+        check(roles.privilegesFilter == nil && block?.state?.database == otherDB && !ws.openSpaces.contains { $0.name == otherDB },
+              "pg workspace: every database is read by default, without opening it (\(block?.state?.database ?? block?.error ?? "none"))")
+        if let st = block?.state, let pub = st.schemas.first(where: { $0.name == "public" }) {
+            roles.setSchemaPrivilege(pub, "CREATE", true, in: otherDB)
+            _ = spin(20, until: { ws.openSpaces.first(where: { $0.name == otherDB })?.staged.items.count == 1 })
+            let sp = ws.openSpaces.first { $0.name == otherDB }
+            check(sp?.staged.items.map(\.statement.sql) == ["GRANT CREATE ON SCHEMA \"public\" TO \(PGRoleSQL.ident(role))"]
+                  && ws.staged.items.count == 2 && roles.schemaPrivilege(pub, "CREATE", in: otherDB) && roles.waitingCount == 3,
+                  "pg workspace: a schema grant in another database opens it and waits there (\(sp?.staged.items.map(\.statement.sql) ?? []))")
+            roles.setSchemaPrivilege(pub, "CREATE", false, in: otherDB)
+            check(sp?.staged.items.isEmpty == true && ws.staged.items.count == 2, "pg workspace: setting it back unstages it there")
         } else {
             check(false, "pg workspace: the other database's public schema")
         }
-        roles.choosePrivilegesDatabase(home)
+        // One database picked: only it, with its default privileges and objects.
+        roles.choosePrivilegesDatabase(otherDB)
+        _ = spin(10, until: { roles.privileges?.database == otherDB && !roles.detailLoading })
+        check(roles.privileges?.database == otherDB && roles.detailDatabase == otherDB && roles.databasePrivileges.isEmpty,
+              "pg workspace: picking a database shows only it (\(roles.privileges?.database ?? roles.detailError ?? "none"))")
+        roles.choosePrivilegesDatabase(nil)
         _ = spin(10, until: { roles.privileges?.database == home && !roles.detailLoading })
-        check(roles.privilegesSpace == nil && roles.privilegesDatabase == home && roles.databasePrivilege("TEMPORARY"),
-              "pg workspace: back on its own database, its staged grant shows again")
+        check(roles.privilegesFilter == nil && roles.databasePrivilege("TEMPORARY"),
+              "pg workspace: back to every database, the tab's own staged grant still shows")
 
         // Default privileges and single objects through the tab: staged per database, set back unstages.
         _ = spin(10, until: { roles.defaults != nil && roles.objects != nil })
