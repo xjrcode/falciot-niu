@@ -457,7 +457,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   search, a connection moving to or from Connected).
 - Sidebar: a search field (the app's own, `SidebarSearchField`: the system's sat 3 pt from the edge of the floating
   panel, its focus ring over the edge, with a placeholder that could not be read on it in dark mode; Esc or × clears
-  it), the "Connections" header with the count and a + menu (New Connection…, Open File…,
+  it, and so does connecting, so a search left in the field never hides part of what the connection loads), the
+  "Connections" header with the count and a + menu (New Connection…, Open File…,
   Import…), the connections in sections, and at the bottom the database and schema of the selected connection.
 - The header's filter button (beside +, `ConnectionFilterMenu`): a menu with the order (Sort by: Tag, the default;
   Group; Last connection; `sidebarConnectionSort` in the settings), the kinds to list (Type: one tick per kind some

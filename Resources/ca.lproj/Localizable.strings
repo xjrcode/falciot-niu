@@ -2333,7 +2333,6 @@
 "The most rows a block may return" = "El màxim de files que pot retornar un bloc";
 "The rows read grew past 256 MB and were moved to a temporary file, removed when the tab closes" = "Les files llegides van superar els 256 MB i es van passar a un fitxer temporal, que s'esborra en tancar la pestanya";
 "There are two blocks named %@." = "Hi ha dos blocs que es diuen %@.";
-"This note comes back every 10 runs until you choose Make a Donation." = "Aquest avís torna cada 10 execucions fins que triïs Fes una donació.";
 "Write the database's alias after @." = "Escriu l'àlies de la base de dades després de @.";
 "Write the database's alias after AT, such as AT @shop." = "Escriu l'àlies de la base de dades després d'AT, com ara AT @shop.";
 "Write the final SELECT after the WITH blocks." = "Escriu el SELECT final després dels blocs WITH.";

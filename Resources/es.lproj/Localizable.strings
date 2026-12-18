@@ -2333,7 +2333,6 @@
 "The most rows a block may return" = "El máximo de filas que puede devolver un bloque";
 "The rows read grew past 256 MB and were moved to a temporary file, removed when the tab closes" = "Las filas leídas superaron los 256 MB y se pasaron a un archivo temporal, que se borra al cerrar la pestaña";
 "There are two blocks named %@." = "Hay dos bloques que se llaman %@.";
-"This note comes back every 10 runs until you choose Make a Donation." = "Este aviso vuelve cada 10 ejecuciones hasta que elijas Hacer una donación.";
 "Write the database's alias after @." = "Escribe el alias de la base de datos después de @.";
 "Write the database's alias after AT, such as AT @shop." = "Escribe el alias de la base de datos después de AT, como AT @shop.";
 "Write the final SELECT after the WITH blocks." = "Escribe el SELECT final después de los bloques WITH.";

@@ -932,7 +932,6 @@ private struct GlobalSQLThanksSheet: View {
             Text("An advanced feature of great value").font(.title3.weight(.semibold))
             Text("Global SQL joins databases of different kinds in one query, something few tools do. Niu is free and made by one person: if it saves you time, a donation helps it keep growing.")
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(width: 360)
-            Text("This note comes back every 10 runs until you choose Make a Donation.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button("Not Now") { close() }.keyboardShortcut(.cancelAction)
                 Button("Make a Donation") { donate(); NSWorkspace.shared.open(GlobalSQLThanks.url); close() }
