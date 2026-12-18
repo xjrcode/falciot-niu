@@ -238,9 +238,16 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 ## Licence
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of Sparkle, Yams and LibYAML. Falciot Niu is an independent project, not affiliated with any of the database engines
-or products it works with.
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of Sparkle, Yams and LibYAML. Falciot Niu is an
+independent project, not affiliated with any of the database engines, companies or products mentioned on this page.
 
 Global SQL™ was designed by xjrcode for Falciot Niu.\
 Technical specification © 2026 xjrcode.\
 [Safe Creative #2612187984264](https://www.safecreative.org/work/2612187984264-global-sql) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+PostgreSQL is a trademark of the PostgreSQL Community Association of Canada. MySQL is a trademark of Oracle Corporation.
+MariaDB is a trademark of MariaDB plc. SQL Server is a trademark of Microsoft Corporation. BigQuery is a trademark of Google LLC.
+Redis is a trademark of Redis Ltd. MongoDB is a trademark of MongoDB, Inc. TablePlus is a trademark of TablePlus Inc.
+DBeaver is a trademark of DBeaver Corp. Studio 3T is a trademark of 3T Software Labs. Claude is a trademark of Anthropic, PBC.
+Apple, Mac and macOS are trademarks of Apple Inc. GitHub is a trademark of GitHub, Inc. All other names are the property of their
+respective owners and are used only to describe compatibility.
