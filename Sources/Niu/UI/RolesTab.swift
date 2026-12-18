@@ -36,6 +36,9 @@ final class RolesTabModel {
     var selectedObject: String?
     var columns: [PGColumnGrant]?
     @ObservationIgnored private var columnsGeneration = 0
+    /// The role and database the detail on screen was read for: another one clears it before reading, so no tick is
+    /// drawn, or staged, from a role or database that is no longer the one picked.
+    @ObservationIgnored private var detailKey: String?
     /// Why default privileges or the objects could not be read.
     var extraError: String?
     /// PostgreSQL grants on schemas, tables and default privileges only in the database a session is connected to, so
@@ -188,6 +191,13 @@ final class RolesTabModel {
         detailGeneration += 1
         let gen = detailGeneration, d = driver
         guard let sel = selection else { privileges = nil; dependents = nil; defaults = nil; objects = nil; grants = nil; tables = nil; return }
+        let key = sel + "\u{1}" + detailDatabase
+        if key != detailKey {
+            detailKey = key
+            databasePrivileges = []
+            if engine == .postgres { privileges = nil; defaults = nil; objects = nil; columns = nil; selectedObject = nil }
+            readers.closeAll(except: detailDatabase)
+        }
         detailLoading = true
         Task {
             defer { if gen == detailGeneration { detailLoading = false } }
@@ -221,6 +231,8 @@ final class RolesTabModel {
                 }
                 detailError = nil
             } catch {
+                // A kept connection that failed (an idle timeout, a server restart) is made again on the next read.
+                readers.closeAll(except: nil)
                 guard gen == detailGeneration else { return }
                 detailError = error.localizedDescription
                 privileges = nil; dependents = nil; defaults = nil; objects = nil; grants = nil; tables = nil
@@ -266,6 +278,11 @@ final class RolesTabModel {
             openingDatabases.remove(db)
             if case .failed(let message) = space.state {
                 detailError = String(format: L("Could not open %@: %@"), db, message)
+                return
+            }
+            // Still connecting after the wait: nothing is staged rather than staged in a database that isn't open.
+            guard space.state == .ready else {
+                detailError = String(format: L("Could not open %@: %@"), db, L("it took too long to connect"))
                 return
             }
             put(space.staged, role, key, .database, s)
@@ -327,11 +344,20 @@ final class RolesTabModel {
         }
     }
 
+    /// One database's privileges, read on its open space's connection, else on a connection made for this read and
+    /// closed after it: the fan-out over every database never keeps more than four connections open.
     private func readPrivileges(_ db: String, role: String) async -> DatabasePrivileges {
         var entry = DatabasePrivileges(name: db)
         do {
-            let (ps, d) = try await reader(db)
-            entry.state = try await ps.perform(origin: .user) { try PGRoles.privileges(d, role: role) }
+            if let sp = space(db), let d = sp.session.sql {
+                entry.state = try await sp.session.perform(origin: .user) { try PGRoles.privileges(d, role: role) }
+            } else {
+                let r = DBSession(config: WorkspaceModel.config(session.config, database: db), sharing: session)
+                defer { r.close() }
+                try await r.connect()
+                guard let d = r.sql else { throw CocoaError(.featureUnsupported) }
+                entry.state = try await r.perform(origin: .user) { try PGRoles.privileges(d, role: role) }
+            }
         } catch { entry.error = error.localizedDescription }
         return entry
     }
@@ -359,6 +385,10 @@ final class RolesTabModel {
     var allStaged: [StagedChanges] {
         [staged] + (workspace?.workspace?.spaces ?? []).map(\.staged).filter { $0 !== staged }
     }
+
+    /// The tab closed or its connection did: the connections it made for other databases close now, not when the
+    /// model is freed (a read still waiting would keep them, and the shared SSH tunnel, open).
+    func close() { readers.closeAll(except: nil) }
 
     /// nil: every database.
     func choosePrivilegesDatabase(_ name: String?) {
@@ -552,7 +582,7 @@ final class RolesTabModel {
         let gen = columnsGeneration, db = detailDatabase
         guard let r = selectedRole?.name, let o = selectedObjectGrant?.ref, o.isRelation else { columns = nil; return }
         Task {
-            guard let (ps, d) = try? await reader(db) else { columns = nil; return }
+            guard let (ps, d) = try? await reader(db) else { if gen == columnsGeneration { columns = nil }; return }
             let c = try? await ps.perform(origin: .user) { try PGRoles.columns(d, role: r, of: o) }
             guard gen == columnsGeneration else { return }
             columns = c
@@ -1096,6 +1126,16 @@ final class ReaderSessions: @unchecked Sendable {
     private var sessions: [String: DBSession] = [:]
 
     func get(_ db: String) -> DBSession? { lock.withLock { sessions[db] } }
+
+    /// Closes every connection but `db`'s (nil: all of them): only the database the detail reads keeps one.
+    func closeAll(except db: String?) {
+        let gone: [DBSession] = lock.withLock {
+            let g = sessions.filter { $0.key != db }.map(\.value)
+            sessions = sessions.filter { $0.key == db }
+            return g
+        }
+        for s in gone { s.close() }
+    }
 
     /// Keeps `s` unless one for `db` came first: then `s` closes and that one is returned.
     func keep(_ db: String, _ s: DBSession) -> DBSession {

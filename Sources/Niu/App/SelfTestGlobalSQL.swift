@@ -89,17 +89,17 @@ enum SelfTestGlobalSQL {
             check(t.query.sources.map(\.name) == ["c"] && t.finals == ["SELECT * FROM c", "SELECT n FROM c"], "globalsql run: a selected WITH runs with its statements")
         } else { check(false, "globalsql run: a selected WITH") }
         if case .failure(let e) = target(ns.range(of: "b AT @erp AS (SELECT 2 AS n)")) {
-            check(e.message.contains("only part of a WITH"), "globalsql run: part of the blocks selected is refused, saying why (\(e.message))")
+            check(e.message == L("The selection can't run on its own: it holds only part of a WITH's blocks. Select the whole WITH with its statements, or only statements below it."), "globalsql run: part of the blocks selected is refused, saying why (\(e.message))")
         } else { check(false, "globalsql run: part of the blocks selected is refused") }
         if case .failure(let e) = target(NSRange(location: 0, length: ns.length)) {
-            check(e.message.contains("more than one WITH"), "globalsql run: two WITHs selected are refused, saying why (\(e.message))")
+            check(e.message == L("The selection holds more than one WITH: select one WITH with the statements after it."), "globalsql run: two WITHs selected are refused, saying why (\(e.message))")
         } else { check(false, "globalsql run: two WITHs selected are refused") }
         let above = "SELECT 1;\nWITH a AT @shop AS (SELECT 1 AS n) SELECT * FROM a"
         do {
             _ = try GlobalSQLParser.target(above, selection: NSRange(location: 0, length: 8), cursor: nil, rules: r)
             check(false, "globalsql run: a statement with no WITH above is refused")
         } catch let e as GlobalSQLError {
-            check(e.message.contains("no WITH above"), "globalsql run: a statement with no WITH above is refused, saying why (\(e.message))")
+            check(e.message == L("The selection can't run on its own: there is no WITH above it with the blocks its statements read."), "globalsql run: a statement with no WITH above is refused, saying why (\(e.message))")
         } catch { check(false, "globalsql run: a statement with no WITH above is refused") }
     }
 
@@ -280,7 +280,7 @@ enum SelfTestGlobalSQL {
                   "globalsql e2e: the final note goes to the statement that ran")
             tv.setSelectedRange(ns.range(of: "c AT @crm AS (SELECT code, name FROM customers)"))
             m.run()
-            check(m.error?.contains("only part of a WITH") == true && !m.running, "globalsql e2e: a selection that can't run says why (\(m.error ?? ""))")
+            check(m.error == L("The selection can't run on its own: it holds only part of a WITH's blocks. Select the whole WITH with its statements, or only statements below it.") && !m.running, "globalsql e2e: a selection that can't run says why (\(m.error ?? ""))")
             m.error = nil
         }
         // Completion in the final statement: the blocks' columns, as read.

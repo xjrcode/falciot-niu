@@ -2487,3 +2487,4 @@
 "Default privileges in %@ (objects created from now on)" = "Privilegios por defecto en %@ (objetos creados a partir de ahora)";
 "Privileges on single objects in %@" = "Privilegios sobre objetos concretos en %@";
 "Busy" = "Ocupado";
+"it took too long to connect" = "ha tardado demasiado en conectar";

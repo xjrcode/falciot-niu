@@ -2183,17 +2183,22 @@ final class MongoShellModel {
         notice = L("Stopped waiting. The server may still be working on that request; the next one starts after it.")
     }
 
+    /// Bumped by each table build; a build applies only while it is still the latest.
+    @ObservationIgnored private var tableBuild = 0
+
     private func buildTable() {
         guard viewMode == .table, tableVersion != version else { return }
         tableVersion = version
-        let list = docs, fl = flattened, v = version, s = tableSort
+        tableBuild += 1
+        let list = docs, fl = flattened, v = version, s = tableSort, build = tableBuild
         let gridVersion = Int(Date().timeIntervalSinceReferenceDate * 1000)
         Task {
             let t = await offMain {
                 MongoTable.build(list, flattened: fl, version: gridVersion, sorted: s.map { ($0.path.joined(separator: "."), $0.ascending) },
                                  rows: s.map { MongoTable.order(list, path: $0.path, ascending: $0.ascending) })
             }
-            guard v == version, fl == flattened else { return }
+            // Only the latest build: two quick clicks on a title build at once, and the older order must not win.
+            guard v == version, fl == flattened, build == tableBuild else { return }
             table = t
         }
     }

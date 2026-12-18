@@ -277,6 +277,9 @@ final class GlobalSQLModel {
                         let (r, secs) = try outcome.get()
                         let columns = try Self.columns(of: r, block: p.block)
                         let table = p.block.name, rows = r.rows
+                        // Its table is dropped and filled again: until that ends it holds nothing to reuse (a load
+                        // stopped or failed halfway must not count as read).
+                        self.loaded[p.block.name.lowercased()] = nil
                         try await local.perform { d in
                             try GlobalSQLStore.load(d, table: table, columns: columns, rows: rows, cancelled: { stop.get() })
                             try local.spillIfLarge()
@@ -299,7 +302,12 @@ final class GlobalSQLModel {
             let t1 = Date()
             finalState = .running(since: t1)
             do {
-                let rs = try await local.perform { d in try d.send(sql) }
+                // Read-only: a final statement can't change the blocks' tables, which later runs reuse as read.
+                let rs = try await local.perform { d in
+                    _ = try d.execute("PRAGMA query_only = 1")
+                    defer { _ = try? d.execute("PRAGMA query_only = 0") }
+                    return try d.send(sql)
+                }
                 guard id == runID else { return }
                 let r = rs.last(where: { !$0.columns.isEmpty }) ?? rs.last ?? ResultSet()
                 result = r

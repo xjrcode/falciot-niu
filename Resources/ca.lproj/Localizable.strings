@@ -2487,3 +2487,4 @@
 "Default privileges in %@ (objects created from now on)" = "Privilegis per defecte a %@ (objectes creats d'ara endavant)";
 "Privileges on single objects in %@" = "Privilegis sobre objectes concrets a %@";
 "Busy" = "Ocupat";
+"it took too long to connect" = "ha trigat massa a connectar";

@@ -393,6 +393,7 @@ final class WorkspaceModel {
     /// Disconnect: every database's connection closes, then the window's.
     func closeAll() {
         for t in tabs { t.stopAutoRefresh() }
+        for t in tabs { if case .roles(let m) = t.content { m.close() } }
         for s in allSessions { s.close() }
     }
 
@@ -837,6 +838,7 @@ final class WorkspaceModel {
     private func forceCloseTab(_ id: UUID) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if case .globalSQL(let m) = tabs[i].content { m.close() }
+        if case .roles(let m) = tabs[i].content { m.close() }
         tabs.remove(at: i)   // a queue tab's auto refresh stops in `tabs`' didSet
         if selectedTab == id { selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
     }
