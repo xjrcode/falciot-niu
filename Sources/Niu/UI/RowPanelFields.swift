@@ -184,8 +184,11 @@ struct FieldSummary: View {
         }
     }
 
+    private var textBox: some View { Self.textBox(value: value, mixed: mixed, editable: editable) }
+
     /// The rounded text field's look: the text in the code font with the field's insets, up to the field's 8 lines.
-    private var textBox: some View {
+    /// `selectable`: the text can be selected and copied (a read-only field's editor, `FieldEditor`, shows this).
+    static func textBox(value: Cell, mixed: Bool, editable: Bool, selectable: Bool = false) -> some View {
         let v = value ?? ""
         let prompt = mixed ? L("Multiple values") : (value == "" ? L("empty string") : "")
         let empty = mixed || v.isEmpty
@@ -193,6 +196,7 @@ struct FieldSummary: View {
         return Text(verbatim: empty ? (prompt.isEmpty ? " " : prompt) : v)
             .font(Theme.tableMono)
             .foregroundStyle(colour)
+            .modifier(SelectableText(on: selectable && !empty))
             .lineLimit(8)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -201,6 +205,14 @@ struct FieldSummary: View {
             .clipped()
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.18)))
+    }
+}
+
+/// `textSelection(.enabled)` when `on` (the modifier takes a type, not a Bool).
+struct SelectableText: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.textSelection(.enabled) } else { content }
     }
 }
 

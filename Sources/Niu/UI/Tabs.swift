@@ -248,7 +248,10 @@ struct VerticalTabList: View {
         var out: [Group] = model.openSpaces.map { s in
             Group(id: s.id.uuidString, title: s.name, icon: "cylinder", tabs: model.tabs.filter { $0.spaceID == s.id })
         }
-        let server = model.tabs.filter { t in t.spaceID == nil || !model.openSpaces.contains { $0.id == t.spaceID } }
+        // Global SQL tabs belong to no database (nor to this connection): a group of their own, first.
+        let global = model.tabs.filter(\.isGlobalSQL)
+        if !global.isEmpty { out.insert(Group(id: "global", title: L("Global SQL"), icon: "sparkles", tabs: global), at: 0) }
+        let server = model.tabs.filter { t in !t.isGlobalSQL && (t.spaceID == nil || !model.openSpaces.contains { $0.id == t.spaceID }) }
         if !server.isEmpty { out.append(Group(id: "server", title: L("Server"), icon: "server.rack", tabs: server)) }
         return out.filter { !$0.tabs.isEmpty }
     }

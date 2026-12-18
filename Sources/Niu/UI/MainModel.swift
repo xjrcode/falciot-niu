@@ -73,7 +73,10 @@ final class MainModel {
     let store: ConnectionStore
     var workspaces: [UUID: WorkspaceModel] = [:]
     var selectedConnection: UUID? {
-        didSet { if let t = selectedWorkspace?.selectedTab { tabMRU.touch(t) } }
+        didSet {
+            if selectedConnection != oldValue { gatherGlobalTabs() }
+            if let t = selectedWorkspace?.selectedTab { tabMRU.touch(t) }
+        }
     }
     /// ⌃Tab / ⌃⇧Tab: the open tabs of every connection by use, most recent first (see TabMRU).
     @ObservationIgnored var tabMRU = TabMRU<UUID>()
@@ -219,6 +222,18 @@ final class MainModel {
             self.tabMRU.touch(tab)
         }
         workspaces[id] = ws
+    }
+
+    /// Global SQL tabs belong to no connection: they are kept in the tabs of the connection on screen, so they stay
+    /// in the tab strip whichever connection or database is chosen. A tab of another connection's moves here, after
+    /// this one's own tabs; the one each connection had selected stays selected. Called when the connection on
+    /// screen changes, and from `disconnect` for the tabs of the one that goes.
+    func gatherGlobalTabs() {
+        guard let host = selectedWorkspace else { return }
+        for (_, ws) in connectedInOrder where ws !== host {
+            let moved = ws.takeGlobalTabs()
+            if !moved.isEmpty { host.adoptGlobalTabs(moved, select: host.selectedTab == nil) }
+        }
     }
 
     /// The connected connections in the sidebar's order.
@@ -543,6 +558,13 @@ final class MainModel {
 
     func disconnect(_ id: UUID) {
         guard let ws = workspaces[id] else { return }
+        // Its Global SQL tabs go on in another connected connection's tabs; with none left, they close.
+        let global = ws.takeGlobalTabs()
+        if let host = (selectedConnection != id ? selectedWorkspace : nil) ?? connectedInOrder.first(where: { $0.id != id })?.ws {
+            host.adoptGlobalTabs(global, select: false)
+        } else {
+            for t in global { if case .globalSQL(let m) = t.content { m.close() } }
+        }
         ws.closeAll()
         workspaces[id] = nil
         if case .item(let cid, _)? = sidebarSelection, cid == id { sidebarSelection = .connection(id) }

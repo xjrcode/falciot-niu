@@ -2290,7 +2290,6 @@
 "@%@ is not an open database. Open now: %@" = "@%@ no és una base de dades oberta. Obertes ara: %@";
 "A Global SQL query starts with WITH: a block for each database (name AT @alias AS ( … )), then the final SELECT." = "Una consulta Global SQL comença amb WITH: un bloc per base de dades (nom AT @alias AS ( … )) i després el SELECT final.";
 "A parenthesis is not closed." = "Hi ha un parèntesi sense tancar.";
-"After the WITH blocks there can be only one statement." = "Després dels blocs WITH només hi pot haver una sentència.";
 "An advanced feature of great value" = "Una característica avançada de gran valor";
 "An aggregation with $out or $merge writes: it cannot run here." = "Una agregació amb $out o $merge escriu: aquí no es pot executar.";
 "Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database." = "Cada bloc WITH s'executa a la base de dades indicada després d'AT @, amb l'SQL propi d'aquella base de dades (MongoDB: un find o aggregate que retorni documents plans). Les seves files esdevenen una taula amb el nom del bloc en una base de dades SQLite local, on s'executa el SELECT final: creua un CSV amb MySQL i PostgreSQL com si fossin una sola base de dades.";
@@ -2338,7 +2337,6 @@
 "Write the final SELECT after the WITH blocks." = "Escriu el SELECT final després dels blocs WITH.";
 "failed" = "ha fallat";
 "stopped" = "aturat";
-"⌘↩ reads the blocks and runs the final SELECT" = "⌘↩ llegeix els blocs i executa el SELECT final";
 "%@ rows · %@ · %@" = "%@ files · %@ · %@";
 "%@ rows · %@ · already read" = "%@ files · %@ · ja llegides";
 "Total: %@ rows read · %@ · %@" = "Total: %@ files llegides · %@ · %@";
@@ -2350,8 +2348,6 @@
 "Forget Data" = "Oblida les dades";
 "Other ways to run" = "Altres maneres d'executar";
 "Run Again on Every Source" = "Torna a executar contra tots els orígens";
-"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Llegeix els blocs que han canviat, reaprofita les files dels altres i executa la sentència final (⌘↩)";
-"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Els blocs només llegeixen. Executa només llegeix els blocs que han canviat i reaprofita les files dels altres; Torna a executar contra tots els orígens, al menú del costat, els torna a llegir tots.";
 "Read-only: a Global SQL result is not a table's rows." = "Només lectura: un resultat de Global SQL no són les files d'una taula.";
 /* Change History */
 "%@ is now %@ (the change left %@)." = "%@ ara val %@ (el canvi va deixar %@).";
@@ -2428,3 +2424,11 @@
 "GRANT %@ ON SCHEMA %@" = "GRANT %@ ON SCHEMA %@";
 "Grants on a schema, its tables and default privileges belong to one database: picking another opens it beside the others, and its changes wait in Review Changes" = "Els permisos d'un esquema, de les seves taules i els privilegis per defecte són d'una sola base de dades: si en tries una altra, s'obre al costat de les altres i els seus canvis esperen a Revisa els canvis";
 "Opening the database…" = "S'està obrint la base de dades…";
+"A part could not be formatted without changing it: it was left as it is." = "Una part no es podia formatar sense canviar-la: s'ha deixat tal com era.";
+"Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Els blocs només llegeixen. Executa executa la selecció o la sentència on hi ha el cursor; les sentències després d'un WITH, cadascuna acabada en ;, en comparteixen els blocs. Només llegeix els blocs que han canviat i reaprofita les files dels altres; Torna a executar contra tots els orígens, al menú del costat, els torna a llegir tots.";
+"Format the selection or the statement under the cursor, each block in its database's SQL (⌘I; ⇧⌘I: on one line)" = "Formata la selecció o la sentència on hi ha el cursor, cada bloc en l'SQL de la seva base de dades (⌘I; ⇧⌘I: en una línia)";
+"Run the selection or the statement under the cursor: read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Executa la selecció o la sentència on hi ha el cursor: llegeix els blocs que han canviat, reaprofita les files dels altres i executa la sentència final (⌘↩)";
+"The selection can't run on its own: it holds only part of a WITH's blocks. Select the whole WITH with its statements, or only statements below it." = "La selecció no es pot executar sola: només té una part dels blocs d'un WITH. Selecciona el WITH sencer amb les seves sentències, o només sentències de sota.";
+"The selection can't run on its own: there is no WITH above it with the blocks its statements read." = "La selecció no es pot executar sola: no hi ha cap WITH a sobre amb els blocs que llegeixen les seves sentències.";
+"The selection holds more than one WITH: select one WITH with the statements after it." = "La selecció té més d'un WITH: selecciona'n un amb les sentències que el segueixen.";
+"⌘↩ runs the statement under the cursor, reading its WITH's blocks" = "⌘↩ executa la sentència on hi ha el cursor i llegeix els blocs del seu WITH";

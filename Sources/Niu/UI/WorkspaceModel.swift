@@ -59,6 +59,9 @@ struct WorkspaceTab: Identifiable {
         return (id, String(key[key.index(after: bar)...]))
     }
 
+    /// A Global SQL tab: it belongs to no connection (`MainModel.gatherGlobalTabs`).
+    var isGlobalSQL: Bool { if case .globalSQL = content { return true }; return false }
+
     /// A queue tab's or the queue board's auto refresh stops (the tab is leaving the window).
     @MainActor func stopAutoRefresh() {
         switch content {
@@ -836,6 +839,25 @@ final class WorkspaceModel {
         if case .globalSQL(let m) = tabs[i].content { m.close() }
         tabs.remove(at: i)   // a queue tab's auto refresh stops in `tabs`' didSet
         if selectedTab == id { selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+    }
+
+    /// Removes the Global SQL tabs, without closing them, to put them in another connection's tabs
+    /// (`MainModel.gatherGlobalTabs`). The tab selected instead of one of them is its neighbour, as when it closes.
+    func takeGlobalTabs() -> [WorkspaceTab] {
+        let out = tabs.filter(\.isGlobalSQL)
+        guard !out.isEmpty else { return [] }
+        let was = selectedTab.flatMap { id in tabs.firstIndex { $0.id == id } }
+        let selectedGoes = out.contains { $0.id == selectedTab }
+        tabs.removeAll(where: \.isGlobalSQL)
+        if selectedGoes { selectedTab = tabs.isEmpty ? nil : tabs[min(was ?? 0, tabs.count - 1)].id }
+        return out
+    }
+
+    /// Takes Global SQL tabs of another connection, after its own; `select`: the first becomes the selected tab.
+    func adoptGlobalTabs(_ moved: [WorkspaceTab], select: Bool) {
+        guard !moved.isEmpty else { return }
+        tabs.append(contentsOf: moved)
+        if select { selectedTab = moved[0].id }
     }
 
     /// Drag in the tab bar: `id` goes to `index` of the list (before the tab there).

@@ -11,7 +11,12 @@ import Foundation
 // in shell syntax); its rows become a table of a local SQLite database named after the block. The blocks without an
 // alias and the final statement run there, as plain SQLite.
 
-/// One parsed Global SQL text. Offsets are UTF-16 offsets into the text (the editor's `NSRange` units).
+/// One runnable Global SQL statement: the WITH blocks of its group and one final statement. Offsets are UTF-16 offsets
+/// into the text (the editor's `NSRange` units).
+///
+/// The editor holds statements separated by `;`, as the SQL editor does. A `WITH` whose blocks name databases starts a
+/// group; the statement after its blocks and every statement after it, up to the next such `WITH`, are the group's
+/// final statements and share its blocks (`GlobalSQLScript`).
 struct GlobalSQLQuery: Equatable {
     struct Block: Equatable {
         /// The block's name as written, without quotes: the local table's name.
@@ -25,21 +30,51 @@ struct GlobalSQLQuery: Equatable {
         var bodyStart: Int
         /// Local CTEs: the whole definition as written (`name (cols) AS MATERIALIZED ( … )`), kept for the local SQL.
         var definition: String
+        /// Where its name starts.
+        var start = 0
     }
 
     var recursive: Bool
     var blocks: [Block]
-    /// The statement after the blocks, without a trailing `;`.
+    /// The final statement, without its `;`.
     var final: String
+    /// Where the final statement's text starts (after the blocks, for the group's first statement).
     var finalStart: Int
+    /// Where the statement starts: its group's `WITH` for the group's first statement, else `finalStart`.
+    var start = 0
+    /// Just after the final statement's last character (its `;` not counted).
+    var end = 0
+    /// The group's `WITH`, just after `WITH` (or `WITH RECURSIVE`), and just after its last block's `)`.
+    var withStart = 0
+    var withEnd = 0
+    var blocksEnd = 0
 
     var sources: [Block] { blocks.filter { $0.alias != nil } }
+    /// The first statement of its group: the one that holds the blocks.
+    var holdsBlocks: Bool { start == withStart }
 
     /// What runs on the local database: the local CTEs (if any), then the final statement.
-    var localSQL: String {
+    var localSQL: String { localSQL(final) }
+
+    /// The local CTEs (if any), then `final`.
+    func localSQL(_ final: String) -> String {
         let local = blocks.filter { $0.alias == nil }
         guard !local.isEmpty else { return final }
         return "WITH " + (recursive ? "RECURSIVE " : "") + local.map(\.definition).joined(separator: ",\n") + "\n" + final
+    }
+}
+
+/// Every statement of a Global SQL editor, in order, and where reading stopped when part of it could not be read (the
+/// statements before that are still runnable).
+struct GlobalSQLScript: Equatable {
+    var statements: [GlobalSQLQuery]
+    var error: GlobalSQLError?
+
+    /// The statement the cursor is in or just after (its `;`), as the SQL editor picks one; past the last, the last
+    /// (nil when the text after it could not be read).
+    func statement(at cursor: Int) -> GlobalSQLQuery? {
+        for q in statements where cursor <= q.end + 1 { return q }
+        return error == nil ? statements.last : nil
     }
 }
 
@@ -50,29 +85,121 @@ struct GlobalSQLError: Error, LocalizedError, Equatable {
     var errorDescription: String? { message }
 }
 
-/// Reads a Global SQL text: the blocks, which database each runs on, and the final statement. Pure (the self-test
-/// checks it). Each block's body is read with the quoting and comment rules of the database it runs on (backticks
-/// and `#` comments for MySQL, `$$` strings for PostgreSQL, `[…]` for SQL Server, `//` comments for MongoDB), so a
-/// parenthesis inside a string or comment never closes it.
+/// Reads a Global SQL text: the groups of blocks, which database each runs on, and the final statements. Pure (the
+/// self-test checks it). Each block's body is read with the quoting and comment rules of the database it runs on
+/// (backticks and `#` comments for MySQL, `$$` strings for PostgreSQL, `[…]` for SQL Server, `//` comments for
+/// MongoDB), so a parenthesis inside a string or comment never closes it; the final statements are SQLite.
 enum GlobalSQLParser {
     enum Rules: Equatable {
         case sql(SQLDialect)
         case mongo
     }
 
+    static var startsWithWITH: String {
+        L("A Global SQL query starts with WITH: a block for each database (name AT @alias AS ( … )), then the final SELECT.")
+    }
+
+    /// The statement under `cursor` (nil: the first one). Throws where the text could not be read, when that is
+    /// before or at the statement asked for.
     /// `rules`: how the body of a block that runs on `alias` is read (nil: the alias is unknown; read as SQLite and
     /// reported by the caller).
-    static func parse(_ text: String, rules: (String) -> Rules?) throws -> GlobalSQLQuery {
+    static func parse(_ text: String, cursor: Int? = nil, rules: (String) -> Rules?) throws -> GlobalSQLQuery {
+        let s = script(text, rules: rules)
+        if let q = cursor.map({ s.statement(at: $0) }) ?? s.statements.first { return q }
+        throw s.error ?? GlobalSQLError(message: startsWithWITH, offset: 0)
+    }
+
+    /// Every statement of the text (`GlobalSQLScript`).
+    static func script(_ text: String, rules: (String) -> Rules?) -> GlobalSQLScript {
         var s = Scanner(Array(text.utf16))
         let outer = Rules.sql(.sqlite)
-        s.skipTrivia(outer)
-        guard s.word() == "WITH" else {
-            throw GlobalSQLError(message: L("A Global SQL query starts with WITH: a block for each database (name AT @alias AS ( … )), then the final SELECT."), offset: s.i)
+        var out: [GlobalSQLQuery] = []
+        var group: GlobalSQLQuery?
+        while true {
+            s.skipTrivia(outer)
+            while s.peek(";") { s.i += 1; s.skipTrivia(outer) }
+            guard s.i < s.u.count else { break }
+            let start = s.i
+            do {
+                if var q = try header(&s, rules: rules, inGroup: group != nil) {
+                    s.skipTrivia(outer)
+                    q.finalStart = min(s.i, s.u.count)
+                    let e = s.statementEnd(outer)
+                    q.final = s.string(q.finalStart, e).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !q.final.isEmpty else {
+                        throw GlobalSQLError(message: L("Write the final SELECT after the WITH blocks."), offset: q.finalStart)
+                    }
+                    q.end = q.finalStart + q.final.utf16.count
+                    group = q
+                    out.append(q)
+                } else {
+                    guard var q = group else { throw GlobalSQLError(message: startsWithWITH, offset: start) }
+                    let e = s.statementEnd(outer)
+                    q.final = s.string(start, e).trimmingCharacters(in: .whitespacesAndNewlines)
+                    q.start = start
+                    q.finalStart = start
+                    q.end = start + q.final.utf16.count
+                    out.append(q)
+                }
+            } catch let e as GlobalSQLError {
+                return GlobalSQLScript(statements: out, error: e)
+            } catch {
+                return GlobalSQLScript(statements: out, error: GlobalSQLError(message: error.localizedDescription, offset: start))
+            }
+            if s.peek(";") { s.i += 1 }
         }
+        if out.isEmpty { return GlobalSQLScript(statements: [], error: GlobalSQLError(message: startsWithWITH, offset: 0)) }
+        return GlobalSQLScript(statements: out, error: nil)
+    }
+
+    /// The final statements of a text that holds no blocks (a selection below a WITH), split at their `;`.
+    static func localStatements(_ text: String) -> [String] {
+        var s = Scanner(Array(text.utf16))
+        var out: [String] = []
+        while true {
+            s.skipTrivia(.sql(.sqlite))
+            while s.peek(";") { s.i += 1; s.skipTrivia(.sql(.sqlite)) }
+            guard s.i < s.u.count else { break }
+            let a = s.i
+            let e = s.statementEnd(.sql(.sqlite))
+            let t = s.string(a, e).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { out.append(t) }
+            if s.peek(";") { s.i += 1 }
+        }
+        return out
+    }
+
+    /// A `WITH` and its blocks, at `s.i` (left just after the last block). Nil, with `s.i` where it was, when the
+    /// statement there is not one: it does not start with `WITH`, or (`inGroup`) it is a plain SQLite `WITH` whose
+    /// blocks name no database, a final statement of the group above.
+    private static func header(_ s: inout Scanner, rules: (String) -> Rules?, inGroup: Bool) throws -> GlobalSQLQuery? {
+        let withStart = s.i
+        guard s.word() == "WITH" else { s.i = withStart; return nil }
+        var sawAlias = false
+        do {
+            var q = try blocks(&s, rules: rules, withStart: withStart, sawAlias: &sawAlias)
+            if !q.blocks.contains(where: { $0.alias != nil }) {
+                if inGroup { s.i = withStart; return nil }
+                throw GlobalSQLError(message: noBlocksMessage, offset: withStart)
+            }
+            q.start = withStart
+            q.withStart = withStart
+            q.blocksEnd = s.i
+            return q
+        } catch where inGroup && !sawAlias {
+            // A WITH of the final statement's own that SQLite reads (or rejects) itself.
+            s.i = withStart
+            return nil
+        }
+    }
+
+    private static func blocks(_ s: inout Scanner, rules: (String) -> Rules?, withStart: Int, sawAlias: inout Bool) throws -> GlobalSQLQuery {
+        let outer = Rules.sql(.sqlite)
         s.skipTrivia(outer)
         var recursive = false
         let mark = s.i
         if s.word() == "RECURSIVE" { recursive = true } else { s.i = mark }
+        let withEnd = recursive ? s.i : withStart + 4
         var blocks: [GlobalSQLQuery.Block] = []
         var names = Set<String>()
         while true {
@@ -103,8 +230,9 @@ enum GlobalSQLParser {
             }
             var alias: String?
             let beforeAt = s.i
-            if s.word() == "AT" { s.skipTrivia(outer) } else { s.i = beforeAt }
+            if s.word() == "AT" { s.skipTrivia(outer); sawAlias = true } else { s.i = beforeAt }
             if s.peek("@") {
+                sawAlias = true
                 let at = s.i
                 s.i += 1
                 let a = s.aliasName()
@@ -144,25 +272,15 @@ enum GlobalSQLParser {
                 throw GlobalSQLError(message: String(format: L("The block %@ is empty."), name), offset: open)
             }
             blocks.append(.init(name: name, columns: columns, alias: alias, body: body, bodyStart: open + 1,
-                                definition: alias == nil ? s.string(start, close + 1) : ""))
+                                definition: alias == nil ? s.string(start, close + 1) : "", start: start))
             s.i = close + 1
+            let afterBlock = s.i
             s.skipTrivia(outer)
             if s.peek(",") { s.i += 1; continue }
+            s.i = afterBlock
             break
         }
-        let finalStart = s.i
-        var final = s.string(finalStart, s.u.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        while final.hasSuffix(";") { final = String(final.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard !final.isEmpty else {
-            throw GlobalSQLError(message: L("Write the final SELECT after the WITH blocks."), offset: finalStart)
-        }
-        guard SQLSplitter.split(final).count == 1 else {
-            throw GlobalSQLError(message: L("After the WITH blocks there can be only one statement."), offset: finalStart)
-        }
-        guard blocks.contains(where: { $0.alias != nil }) else {
-            throw GlobalSQLError(message: L("No block names a database: write AT @alias after a block's name."), offset: 0)
-        }
-        return GlobalSQLQuery(recursive: recursive, blocks: blocks, final: final, finalStart: finalStart)
+        return GlobalSQLQuery(recursive: recursive, blocks: blocks, final: "", finalStart: 0, withEnd: withEnd)
     }
 
     /// The 1-based line of a UTF-16 offset, for messages.
@@ -331,6 +449,27 @@ enum GlobalSQLParser {
             return nil
         }
 
+        /// From `i`: the offset of the `;` that ends the statement there, read with `rules` (strings, quoted names
+        /// and comments skipped), or the end of the text. `i` is left there.
+        mutating func statementEnd(_ rules: Rules) -> Int {
+            let o = Self.options(rules)
+            while i < u.count {
+                let before = i
+                skipTrivia(rules)
+                if i >= u.count { i = u.count; break }
+                if i != before { continue }
+                switch u[i] {
+                case 59: return i
+                case 39: if !skipQuoted(close: 39, backslash: false) { i = u.count }
+                case 34: if !skipQuoted(close: 34, backslash: false) { i = u.count }
+                case 96: if !skipQuoted(close: 96, backslash: false) { i = u.count }
+                case 91 where o.bracketIdentifiers: if !skipQuoted(close: 93, backslash: false) { i = u.count }
+                default: i += 1
+                }
+            }
+            return u.count
+        }
+
         /// From an opening quote at `i` to just after its closing one; false when it is never closed.
         private mutating func skipQuoted(close: UInt16, backslash: Bool) -> Bool {
             var k = i + 1
@@ -355,6 +494,71 @@ enum GlobalSQLParser {
                                                  strictDashComments: false, dollarQuotes: false, bracketIdentifiers: false)
             }
         }
+    }
+}
+
+// MARK: - What Run runs
+
+/// What one Run runs: the blocks to read (`query.blocks`) and the final statements, in order, on the local database.
+struct GlobalSQLRunTarget: Equatable {
+    var query: GlobalSQLQuery
+    var finals: [String]
+    /// What the query history keeps: the WITH and the final statements that ran.
+    var history = ""
+    /// Each final statement after the local CTEs, one after another.
+    var localSQL: String { finals.map { query.localSQL($0) }.joined(separator: ";\n") }
+}
+
+extension GlobalSQLParser {
+    static var noBlocksMessage: String { L("No block names a database: write AT @alias after a block's name.") }
+
+    /// What Run runs, as the SQL editor picks it: the selection, else the statement under the cursor (nil: the first).
+    /// A selection that starts with a WITH runs that WITH and the statements after it in the selection (one WITH
+    /// only); any other selection is final statements, run with the blocks of the WITH above it (reused when already
+    /// read). Nil: nothing to run. Errors carry offsets into `text`.
+    static func target(_ text: String, selection: NSRange?, cursor: Int?, rules: (String) -> Rules?) throws -> GlobalSQLRunTarget? {
+        guard let sel = selection, sel.length > 0, NSMaxRange(sel) <= (text as NSString).length else {
+            let q = try parse(text, cursor: cursor, rules: rules)
+            let history = q.holdsBlocks ? slice(text, q.start, q.end) : slice(text, q.withStart, q.blocksEnd) + "\n" + q.final
+            return GlobalSQLRunTarget(query: q, finals: [q.final], history: history)
+        }
+        let picked = (text as NSString).substring(with: sel)
+        guard !picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        var probe = Scanner(Array(picked.utf16))
+        probe.skipTrivia(.sql(.sqlite))
+        if probe.word() == "WITH" {
+            let sc = script(picked, rules: rules)
+            if !sc.statements.isEmpty || sc.error?.message != noBlocksMessage {
+                if let e = sc.error { throw GlobalSQLError(message: e.message, offset: e.offset.map { $0 + sel.location }) }
+                guard let first = sc.statements.first else { return nil }
+                guard Set(sc.statements.map(\.withStart)).count == 1 else {
+                    throw GlobalSQLError(message: L("The selection holds more than one WITH: select one WITH with the statements after it."), offset: nil)
+                }
+                return GlobalSQLRunTarget(query: first, finals: sc.statements.map(\.final),
+                                          history: picked.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            // A WITH of SQLite's own (no block names a database): a final statement like any other.
+        }
+        let full = script(text, rules: rules)
+        let selEnd = NSMaxRange(sel)
+        for q in full.statements where q.holdsBlocks && sel.location < q.blocksEnd && selEnd > q.withStart {
+            throw GlobalSQLError(message: L("The selection can't run on its own: it holds only part of a WITH's blocks. Select the whole WITH with its statements, or only statements below it."), offset: nil)
+        }
+        guard let group = full.statements.last(where: { $0.holdsBlocks && $0.blocksEnd <= sel.location }) else {
+            // A WITH above that could not be read says why; otherwise there is none.
+            if let e = full.error, let o = e.offset, o < sel.location, e.message != startsWithWITH { throw e }
+            throw GlobalSQLError(message: L("The selection can't run on its own: there is no WITH above it with the blocks its statements read."), offset: nil)
+        }
+        let finals = localStatements(picked)
+        let history = slice(text, group.withStart, group.blocksEnd) + "\n" + picked.trimmingCharacters(in: .whitespacesAndNewlines)
+        return finals.isEmpty ? nil : GlobalSQLRunTarget(query: group, finals: finals, history: history)
+    }
+
+    /// The text between two UTF-16 offsets.
+    static func slice(_ text: String, _ a: Int, _ b: Int) -> String {
+        let ns = text as NSString
+        let lo = max(0, min(a, ns.length)), hi = max(lo, min(b, ns.length))
+        return ns.substring(with: NSRange(location: lo, length: hi - lo))
     }
 }
 

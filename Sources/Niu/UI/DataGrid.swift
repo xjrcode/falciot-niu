@@ -222,7 +222,7 @@ struct GridCallbacks {
 struct DataGrid: NSViewRepresentable {
     /// Copy All Column Values (and Copy Column Values, the selected rows only, offered instead when several rows are
     /// selected): one line per row in the grid's order, a NULL as "NULL" (as Copy writes a cell), no header.
-    /// Where Copy All Column Values writes: the general pasteboard; the self-test puts a private one here.
+    /// Where Copy (⌘C) and Copy All Column Values write: the general pasteboard; the self-test puts a private one here.
     @MainActor static var copyPasteboard = NSPasteboard.general
 
     nonisolated static func columnText(_ rows: [[Cell]], column: Int) -> String {
@@ -231,6 +231,9 @@ struct DataGrid: NSViewRepresentable {
 
     var data: GridData
     var editable = false
+    /// A read-only grid whose cells a double-click (or Return) opens read-only: the value's text can be selected,
+    /// in part, and copied (Global SQL's result).
+    var selectableCells = false
     var showRowNumbers = true
     /// When given, the table's selected rows follow it (for instance, cleared when the model reloads).
     var selection: IndexSet? = nil
@@ -933,6 +936,21 @@ struct DataGrid: NSViewRepresentable {
             return true
         }
 
+        /// Opens the cell at (row, table column) read-only (`DataGrid.selectableCells`): a field over it holding the whole
+        /// value, its text selected, that can be selected in part and copied but not changed. It goes as an edit does.
+        @discardableResult func look(row: Int, column: Int) -> Bool {
+            guard let table, row >= 0, row < data.rows.count, column >= 0, column < table.tableColumns.count else { return false }
+            let id = table.tableColumns[column].identifier.rawValue
+            guard id != "#", let ci = Int(id.dropFirst()), ci < data.rows[row].count else { return false }
+            editing = GridCellKey(row: row, id: id)
+            updateLive()
+            guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: true) as? GridCell else { endEdit(); return false }
+            cell.beginEditing(readOnly: data.rows[row][ci] ?? "NULL")
+            guard let f = cell.editor, table.window?.makeFirstResponder(f) == true else { cell.endEditing(); endEdit(); return false }
+            f.selectText(nil)
+            return true
+        }
+
         func endEdit() {
             guard editing != nil else { return }
             editing = nil
@@ -1017,6 +1035,8 @@ struct DataGrid: NSViewRepresentable {
                 if cell.editor === field { cell.endEditing() }
                 self?.endEdit()
             }
+            // A cell opened read-only (`look`) changes nothing.
+            guard field.isEditable else { return }
             let row = cell.row, col = cell.col
             // The rows changed while the cell was being edited (another page, a reload): the text was typed for a
             // row that is not at this index any more, so it is dropped rather than written into whatever row is.
@@ -1103,6 +1123,17 @@ struct DataGrid: NSViewRepresentable {
             }
         }
 
+        /// The table column that shows data column `dataColumn`.
+        func tableColumn(of dataColumn: Int) -> Int? { tableColumnIndex(dataColumn) }
+
+        /// A cell opened read-only: Escape or Return gives the focus back to the grid (which ends it).
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            guard let f = control as? NSTextField, !f.isEditable,
+                  sel == #selector(NSResponder.cancelOperation(_:)) || sel == #selector(NSResponder.insertNewline(_:)) else { return false }
+            if let table { table.window?.makeFirstResponder(table) }
+            return true
+        }
+
         private func tableColumnIndex(_ dataColumn: Int) -> Int? {
             table?.tableColumns.firstIndex { $0.identifier.rawValue == "c\(dataColumn)" }
         }
@@ -1181,6 +1212,7 @@ struct DataGrid: NSViewRepresentable {
         @objc func doubleClicked(_ sender: Any?) {
             guard let table, table.clickedRow >= 0 else { return }
             if let f = parent.callbacks.onDoubleClickCell { f(table.clickedRow, clickedColumnIndex); return }
+            if !parent.editable, parent.selectableCells { look(row: table.clickedRow, column: table.clickedColumn); return }
             if !parent.editable { parent.callbacks.onDoubleClick?(table.clickedRow); return }
             let col = table.clickedColumn
             guard col >= 0 else { return }
@@ -1323,8 +1355,8 @@ struct DataGrid: NSViewRepresentable {
             } else {
                 lines = rows.filter { $0 < data.rows.count }.map { r in data.rows[r].map { $0 ?? "NULL" }.joined(separator: "\t") }
             }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+            DataGrid.copyPasteboard.clearContents()
+            DataGrid.copyPasteboard.setString(lines.joined(separator: "\n"), forType: .string)
         }
 
         /// The clicked column's value in every row the grid holds (the loaded page), top to bottom, whatever is selected.
@@ -1598,6 +1630,13 @@ final class GridTableView: NSTableView {
                 if c.openChoices(row: row, col: col) { return }
             }
         }
+        // Return on a grid whose cells open read-only: the focused cell opens.
+        if event.keyCode == 36 || event.keyCode == 76, let c = coordinator, !c.parent.editable, c.parent.selectableCells,
+           selectedRowIndexes.count == 1, let row = selectedRowIndexes.first, let col = c.focusedColumn ?? (c.data.columns.isEmpty ? nil : 0),
+           let tc = c.tableColumn(of: col) {
+            c.look(row: row, column: tc)
+            return
+        }
         // Return on a read-only grid with a cell action (MongoDB): what a double-click on the focused cell does.
         if event.keyCode == 36 || event.keyCode == 76, let c = coordinator, !c.parent.editable,
            let f = c.parent.callbacks.onDoubleClickCell, selectedRowIndexes.count == 1, let row = selectedRowIndexes.first {
@@ -1830,7 +1869,8 @@ final class GridCell: NSTableCellView {
     }
 
     /// Puts a text field over the cell, holding what it shows, for the table to edit (`GridTableView.editColumn`).
-    func beginEditing() {
+    /// `readOnly`: the text to show, selectable and not editable (`DataGrid.selectableCells`); nil: an edit.
+    func beginEditing(readOnly: String? = nil) {
         guard editor == nil else { return }
         let f = NSTextField()
         f.isBordered = false
@@ -1840,9 +1880,10 @@ final class GridCell: NSTableCellView {
         f.font = font
         f.alignment = alignment
         f.textColor = color
-        f.stringValue = string
+        f.stringValue = readOnly ?? string
         f.placeholderAttributedString = placeholder
-        f.isEditable = true
+        f.isEditable = readOnly == nil
+        f.isSelectable = true
         f.delegate = editDelegate
         f.frame = textFrame
         addSubview(f)

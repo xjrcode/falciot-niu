@@ -2427,6 +2427,10 @@ struct FieldEditor: View {
                                heightKey: heightKey, column: name) {
                     if text != (value ?? "") || value == nil { onChange(text) }
                 }
+            } else if !editable {
+                // Read-only (a query's or Global SQL's result, a read-only table): the value as text that can be
+                // selected and copied, where a disabled text field would let nothing be selected.
+                FieldSummary.textBox(value: value, mixed: mixed, editable: false, selectable: true)
             } else {
                 TextField("", text: $text, prompt: Text(verbatim: mixed ? L("Multiple values") : (value == "" ? L("empty string") : "")), axis: .vertical)
                     .font(Theme.tableMono)
