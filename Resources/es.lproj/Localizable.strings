@@ -2349,9 +2349,10 @@
 "failed: %@" = "ha fallado: %@";
 "Rows read from the databases, the size of their values, and the whole run's time" = "Filas leídas de las bases de datos, el tamaño de sus valores y el tiempo de toda la ejecución";
 "Forget Data" = "Olvidar los datos";
-"Forget Data and Run" = "Olvidar los datos y ejecutar";
-"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again" = "Lee los bloques que han cambiado, reutiliza las filas de los demás y ejecuta la sentencia final (⌘↩). Su menú: olvidar las filas leídas y ejecutar, leyendo de nuevo todos los bloques";
-"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again." = "Los bloques solo leen. Ejecutar lee solo los bloques que han cambiado y reutiliza las filas de los demás; Olvidar los datos y ejecutar, en su menú, los vuelve a leer todos.";
+"Other ways to run" = "Otras formas de ejecutar";
+"Run Again on Every Source" = "Volver a ejecutar contra todos los orígenes";
+"Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)" = "Lee los bloques que han cambiado, reutiliza las filas de los demás y ejecuta la sentencia final (⌘↩)";
+"Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again." = "Los bloques solo leen. Ejecutar lee solo los bloques que han cambiado y reutiliza las filas de los demás; Volver a ejecutar contra todos los orígenes, en el menú de al lado, los vuelve a leer todos.";
 "Read-only: a Global SQL result is not a table's rows." = "Solo lectura: un resultado de Global SQL no son las filas de una tabla.";
 /* Change History */
 "%@ is now %@ (the change left %@)." = "%@ ahora vale %@ (el cambio dejó %@).";

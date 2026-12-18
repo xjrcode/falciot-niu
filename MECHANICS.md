@@ -2016,8 +2016,9 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   says "On disk". Closing the tab or Forget Data removes it; files left by a Niu that is no longer running are removed
   the next time a database moves to disk.
 - **Run.** Run (⌘↩) reads the blocks that changed since they were read (body, column list, alias or database) or
-  were never read, then runs the final statement; the others reuse their table. Run is a split button: its menu has
-  Forget Data and Run, which reads every block again. ⌘↩ is a window shortcut of the tab (a hidden button), so it
+  were never read, then runs the final statement; the others reuse their table. Run is a split button
+  (`SplitActionButton`: the button, and a chevron menu beside it): its menu has Run Again on Every Source, which
+  forgets the rows read and reads every block again from its database. ⌘↩ is a window shortcut of the tab (a hidden button), so it
   runs wherever the focus is in the tab. Stop drops the rows being read (the blocks' connections stop at their next
   batch) and interrupts the final statement. Forget Data (bottom bar) forgets every table.
 - **Progress.** In the editor, after the line of each block's `(`, a note shows its state: reading (with the seconds

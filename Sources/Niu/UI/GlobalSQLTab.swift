@@ -710,15 +710,12 @@ struct GlobalSQLTabView: View {
                     .help("Save this Global SQL query under a name")
                 // Run, with the other ways to run in its menu. ⌘↩ is the window's shortcut, so it runs wherever the
                 // focus is in the tab (the editor's own ⌘↩ is not relied on).
-                Menu {
-                    Button("Forget Data and Run") { model.clearData(); model.run() }
-                } label: {
+                SplitActionButton(action: { model.run() }, menuLabel: L("Other ways to run")) {
                     Label("Run", systemImage: "play.fill")
-                } primaryAction: {
-                    model.run()
+                } items: {
+                    Button("Run Again on Every Source") { model.clearData(); model.run() }
                 }
-                .menuStyle(.button).menuIndicator(.visible).fixedSize()
-                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again")
+                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩)")
                 .disabled(model.running)
                 Button("") { model.run() }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -849,7 +846,7 @@ private struct GlobalSQLGuide: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database.")
                     .font(.callout).lineLimit(1...4)
-                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again.")
+                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again.")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
                 let s = model.sources()
                 if !s.isEmpty {

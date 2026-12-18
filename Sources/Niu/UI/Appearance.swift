@@ -287,6 +287,38 @@ private struct PushButtonBody: View {
     }
 }
 
+/// A primary button with a menu of other ways to do it: the button itself, and beside it a chevron that opens the
+/// menu, both in the primary style (`PrimaryButtonStyle`), as one control. The chevron is a menu of its own, so the
+/// button keeps its plain click.
+struct SplitActionButton<Label: View, Items: View>: View {
+    let action: () -> Void
+    let menuLabel: String
+    @ViewBuilder let label: () -> Label
+    @ViewBuilder let items: () -> Items
+
+    init(action: @escaping () -> Void, menuLabel: String, @ViewBuilder label: @escaping () -> Label, @ViewBuilder items: @escaping () -> Items) {
+        self.action = action
+        self.menuLabel = menuLabel
+        self.label = label
+        self.items = items
+    }
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Button(action: action, label: label)
+                .primaryButton()
+            Menu(content: items) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .menuStyle(.button).menuIndicator(.hidden)
+            .buttonStyle(PrimaryButtonStyle())
+            .accessibilityLabel(Text(verbatim: menuLabel))
+            .help(menuLabel)
+        }
+        .fixedSize()
+    }
+}
+
 /// The row view of Niu's own tables and outlines (the document tree, the data grid): the selection is the
 /// grey band of `Palette.selection` drawn by this class, and the row never takes the emphasised style, so the cells
 /// keep their own text colours, focused or not, whatever the system accent. Only this subclass is changed; AppKit's

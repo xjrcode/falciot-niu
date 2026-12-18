@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Global SQL without servers: the parser (blocks, aliases, each source's quoting), the aliases, how values are
 /// kept in the local database, MongoDB documents as rows, the local database (load, final statement, spill to disk),
@@ -85,6 +85,31 @@ enum SelfTestGlobalSQL {
         let typed = m.text + "\nWHERE c."
         let items = m.complete(typed, (typed as NSString).length)?.items.map(\.text) ?? []
         check(items.contains("name") && items.contains("code"), "globalsql e2e: the final statement completes a block's columns (\(items))")
+        // The editor: choosing a column after `x.` closes the list, also when other columns contain the word chosen;
+        // typing on reopens it.
+        do {
+            let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let tv = CompletingTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+            window.contentView = tv
+            window.makeFirstResponder(tv)
+            defer { tv.close(); window.close() }
+            tv.completer = { m.complete($0, $1) }
+            tv.string = "WITH o AT @shop AS (SELECT customer_code, total FROM orders), x AS (SELECT 1 AS no, 2 AS ref_no, 3 AS batch_no)\nSELECT * FROM o JOIN x ON o.total = "
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            func type(_ t: String) { for ch in t { tv.insertText(String(ch), replacementRange: tv.selectedRange()) } }
+            type("x.")
+            let offered = tv.listItems.map(\.text)
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { tv.keyDown(with: e) }
+            _ = SelfTestForeignKeys.spin(0.3, until: { false })
+            check(offered.first == "no" && tv.string.hasSuffix("= x.no") && !tv.listOpen,
+                  "globalsql editor: choosing a column closes the list (\(offered) \(tv.string.suffix(8)) open: \(tv.listOpen))")
+            tv.string = String(tv.string.dropLast(2))
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            type("r")
+            check(tv.listItems.map(\.text).contains("ref_no"), "globalsql editor: typing after a choice opens the list again")
+        }
         // A block that reads `*`: after it is read, its real columns (not taken for a CTE with no known columns).
         m.text = "WITH o AT @shop AS (SELECT * FROM orders)\nSELECT * FROM o"
         m.run()
