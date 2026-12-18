@@ -6,6 +6,7 @@ let package = Package(
     // macOS 26 so the binary is linked as a macOS 26 app (Liquid Glass, current AppKit behaviour).
     platforms: [.macOS("26.0")],
     dependencies: [
+        .package(path: "../falciot-core"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         // Automatic updates (MECHANICS.md, "Updates"). An exact release: the framework embedded in the app and the
         // signing tool the release workflow uses both come from this one binary artifact.
@@ -16,7 +17,10 @@ let package = Package(
         .target(name: "NiuSQLiteShim", path: "Sources/NiuSQLiteShim", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(
             name: "Niu",
-            dependencies: ["Yams", "NiuSQLiteShim", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: [
+                .product(name: "FalciotDates", package: "falciot-core"),
+                "Yams", "NiuSQLiteShim", .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/Niu",
             swiftSettings: [.swiftLanguageMode(.v6),
                             // Approachable Concurrency (the upcoming features Xcode's setting turns on in Swift 6 mode).

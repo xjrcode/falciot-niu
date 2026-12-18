@@ -460,7 +460,7 @@ enum SelfTestMongoStaging {
               && at2("2023-11-14 22:13:20.5") == .init(ms: 1_700_000_000_500, zoned: false)
               && at2("2023-11-15T00:13:20.123+02:00") == .init(ms: 1_700_000_000_123, zoned: true)
               && at2("2023-11-14 17:13:20-05") == .init(ms: 1_700_000_000_000, zoned: true)
-              && at2("1970-01-01") == .init(ms: 0, zoned: false) && at2("1969-12-31T23:59:59Z")?.ms == -1000
+              && at2("1970-01-01") == .init(ms: 0, zoned: false, dayOnly: true) && at2("1969-12-31T23:59:59Z")?.ms == -1000
               && at2("2024-02-29")?.ms == 1_709_164_800_000,
               "date hint: a text that is a date is read, with its zone or as UTC")
         check(at2("2023-02-29") == nil && at2("2023-13-01") == nil && at2("2023-11-14T25:00:00Z") == nil && at2("2023-11-14 x") == nil
