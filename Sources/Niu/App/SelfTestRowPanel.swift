@@ -16,6 +16,30 @@ enum SelfTestRowPanel {
     static func run(_ root: URL, _ check: (Bool, String) -> Void) {
         heights(check)
         panel(root, check)
+        // Last: measuring selectable text off screen changes how later text fields measure there.
+        readOnly(check)
+    }
+
+    /// The Row panel of a read-only result (a query's, Global SQL's): a field's editor shows its value as selectable
+    /// text, as tall as the field drawn before it is live.
+    @MainActor
+    private static func readOnly(_ check: (Bool, String) -> Void) {
+        // The Row panel of a read-only result: a field's editor shows its value as selectable text (a disabled text
+        // field would let nothing be selected), as tall as the field drawn before it is live.
+        func height<V: View>(_ v: V) -> CGFloat {
+            NSHostingView(rootView: v.frame(width: 252).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        var off: [String] = []
+        // Short values only: a line break or a long text goes to the tall field (`TallValueField`), the same editor
+        // as an editable field's, whose heights `heights` checks; its content height is measured asynchronously, so
+        // off screen it depends on what was measured before.
+        for value: Cell in ["invented value", String(repeating: "invented ", count: 12), "", nil] {
+            let summary = height(FieldSummary(name: "field", type: "text", value: value, editable: false) { _ in })
+            let editor = height(FieldEditor(name: "field", type: "text", value: value, isDefault: false, mixed: false, row: 0, editable: false,
+                                            choices: nil, heightKey: nil, menu: { [] }, onChange: { _ in }))
+            if abs(summary - editor) > 0.5 { off.append(String(format: "%@ %.1f vs %.1f", (value ?? "NULL").prefix(12).description, summary, editor)) }
+        }
+        check(off.isEmpty, "row panel: a read-only field's selectable text is as tall as its summary (\(off))")
     }
 
     // MARK: Heights

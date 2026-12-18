@@ -351,7 +351,9 @@ enum SelfTestGlobalSQL {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: GlobalSQLTabView(model: m, title: "Global SQL").environment(MainModel(store: store))
             .environment(store).frame(width: 900, height: 700))
-        defer { window.contentView = nil; window.close() }
+        // The window gives up its first responder and field editor before it goes: left behind, they changed how
+        // later tests' text fields measure off screen (the Row panel's heights).
+        defer { window.makeFirstResponder(nil); window.endEditing(for: nil); window.contentView = nil; window.close() }
         var table: GridTableView?
         let end = Date().addingTimeInterval(5)
         while table == nil || (table?.numberOfRows ?? 0) == 0, Date() < end {
@@ -405,19 +407,6 @@ enum SelfTestGlobalSQL {
             _ = SelfTestForeignKeys.spin(0.3, until: { cellView?.editor == nil })
             check(cellView?.editor == nil && window.firstResponder === table, "globalsql grid: Escape closes the opened cell, the grid keeps the focus")
         }
-        // The Row panel of a read-only result: a field's editor shows its value as selectable text (a disabled text
-        // field would let nothing be selected), as tall as the field drawn before it is live.
-        func height<V: View>(_ v: V) -> CGFloat {
-            NSHostingView(rootView: v.frame(width: 252).fixedSize(horizontal: false, vertical: true)).fittingSize.height
-        }
-        var off: [String] = []
-        for value: Cell in ["invented value", "first\nsecond\nthird", String(repeating: "invented words ", count: 30), "", nil] {
-            let summary = height(FieldSummary(name: "field", type: "text", value: value, editable: false) { _ in })
-            let editor = height(FieldEditor(name: "field", type: "text", value: value, isDefault: false, mixed: false, row: 0, editable: false,
-                                            choices: nil, heightKey: nil, menu: { [] }, onChange: { _ in }))
-            if abs(summary - editor) > 0.5 { off.append(String(format: "%@ %.1f vs %.1f", (value ?? "NULL").prefix(12).description, summary, editor)) }
-        }
-        check(off.isEmpty, "globalsql grid: a read-only field's selectable text is as tall as its summary (\(off))")
         if let copy = menu?.items.first(where: { $0.title == L("Copy") }), let action = copy.action {
             pb.clearContents()
             NSApp.sendAction(action, to: copy.target, from: copy)

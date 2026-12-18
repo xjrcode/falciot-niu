@@ -2570,7 +2570,11 @@ struct TallValueField: View {
     /// The content heights the editor measured, per column and text: the summary of a field and its editor made
     /// again later start at the height the editor settled on.
     @MainActor private static var contentHeights: [String: CGFloat] = [:]
-    private static func contentKey(_ column: String, _ text: String) -> String { "\(column)\u{1}\(text.utf16.count)\u{1}\(text.hashValue)" }
+    /// Per font too: a height measured in one font is wrong in another (the tables' font changed in Settings).
+    @MainActor private static func contentKey(_ column: String, _ text: String) -> String {
+        let f = Theme.nsTableMono
+        return "\(column)\u{1}\(f.fontName)\u{1}\(f.pointSize)\u{1}\(text.utf16.count)\u{1}\(text.hashValue)"
+    }
 
     /// The height a field of `text` is shown at, editor or summary.
     @MainActor static func shownHeight(text: String, heightKey: String?, column: String) -> CGFloat {
