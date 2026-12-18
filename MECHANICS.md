@@ -1208,7 +1208,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   row outside the selection first selects that row alone, so the menu is about the row under the pointer; inside the
   selection it keeps it (before, the menu acted on the clicked row while another stayed selected).
 - Filtering from the grid (table and view tabs of every SQL engine, CSV and BigQuery; MongoDB has its own Filter by
-  This Value, Redis none): a cell's menu has Filter by This Value, in a group of its own after the copy items. It
+  This Value, which adds `'path': value` to the find's filter as typed, before its closing brace, a field already
+  there taking the new value and a filter that doesn't parse being replaced (`MongoCollectionModel.addingCondition`);
+  Redis none): a cell's menu has Filter by This Value, in a group of its own after the copy items. It
   puts one row in the filter bar as a followed link does (`ForeignKeyCatalog.merge`: a row that already says the same
   is reused, every other row is unticked and kept, none removed), shows the bar and runs Apply All, so only that row
   runs; it asks first about unsaved changes, and is remembered as any change of the filter. The row: `=` the cell's

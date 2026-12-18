@@ -736,9 +736,32 @@ final class MongoCollectionModel: PendingSource {
     func filter(path: [String], value: BSON) {
         guarded { [weak self] in
             guard let self else { return }
-            self.filterText = "{ \(MongoJSON.quote(path.joined(separator: "."))): \(MongoJSON.format(value, pretty: false)) }"
+            self.filterText = Self.addingCondition(to: self.filterText, path.joined(separator: "."), value)
             self.find(resetPage: true)
         }
+    }
+
+    /// Filter by This Value adds its condition to the filter already there (the find then wants both), as the SQL
+    /// filter bar keeps its rows: the text stays as typed and the condition goes before its closing brace. A field the
+    /// filter already names takes the new value instead (the document is written out again); a filter that doesn't
+    /// parse is replaced, since it couldn't run anyway.
+    nonisolated static func addingCondition(to filter: String, _ key: String, _ value: BSON) -> String {
+        let cond = "\(MongoJSON.quote(key)): \(MongoJSON.format(value, pretty: false))"
+        let t = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var doc = try? MongoJSON.parseDocument(t), !doc.isEmpty else { return "{ \(cond) }" }
+        if doc[key] != nil {
+            guard doc[key] != value else { return filter }
+            doc[key] = value
+            return MongoJSON.format(doc, pretty: t.contains("\n"))
+        }
+        guard t.hasSuffix("}") else { return "{ \(cond) }" }
+        var head = String(t.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        if head.hasSuffix(",") { head.removeLast() }
+        guard t.contains("\n") else { return head + ", " + cond + " }" }
+        // A filter on several lines gets the condition on a line of its own, indented as the one before it.
+        let last = head.split(separator: "\n").last.map(String.init) ?? ""
+        let indent = String(last.prefix { $0 == " " || $0 == "\t" })
+        return head + ",\n" + (indent.isEmpty ? "  " : indent) + cond + "\n}"
     }
 
     /// The sheet that sets one value: a string is edited as its own text (real line breaks, no quotes or escapes),
