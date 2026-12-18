@@ -173,9 +173,9 @@ extension ScreenshotRunner {
         }
         page(0) { page(1) { page(2) { page(1) {
             let g = heights[0] ?? 0
-            print("chrome: Settings window heights: General \(Int(g)), Appearance \(Int(heights[1] ?? 0)), MCP \(Int(heights[2] ?? 0)) pt (General's page measured \(Int(SettingsPageHeight.general ?? -1)) pt)")
-            check(g > 0 && (heights[1] ?? .infinity) <= g + 0.5 && (heights[2] ?? .infinity) <= g + 0.5,
-                  "no Settings page makes the window taller than General (\(Int(g)) pt)")
+            print("chrome: Settings window heights: General \(Int(g)), Appearance \(Int(heights[1] ?? 0)), MCP \(Int(heights[2] ?? 0)) pt (page cap \(Int(SettingsPageHeight.preferred)) pt)")
+            check(g > 0 && abs((heights[1] ?? 0) - g) <= 0.5 && (heights[2] ?? .infinity) <= g + 0.5,
+                  "General and Appearance keep one window height, scrolling, and MCP is no taller (\(Int(g)) pt)")
             done()
         } } } }
     }

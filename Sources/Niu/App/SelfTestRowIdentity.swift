@@ -17,6 +17,9 @@ enum SelfTestRowIdentity {
         check(H.cap(screen: 1000, override: "420") == 420 && H.cap(screen: 1000, override: "0") == 880
               && H.cap(screen: 1000, override: "-5") == 880 && H.cap(screen: 1000, override: "tall") == 880 && H.cap(screen: 1000, override: "inf") == 880,
               "settings page: a positive override wins, anything else in it is ignored")
+        check(H.pageCap(screen: 1400, override: nil) == H.preferred && H.pageCap(screen: 500, override: nil) == 380
+              && H.pageCap(screen: 1400, override: "900") == 900,
+              "settings page: never taller than \(Int(H.preferred)) pt on a large screen, the screen's cap on a small one")
     }
 
     @MainActor
