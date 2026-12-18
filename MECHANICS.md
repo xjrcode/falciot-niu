@@ -2059,7 +2059,10 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   below its bottom edge.
 - **Results** are read-only (no editing back, no foreign-key links), but can be selected and copied as any grid's:
   rows selected by click, ⌘C (the cell, or the selected rows as tab-separated lines) and the cell's menu (Copy, Copy
-  All Column Values, Copy Rows as CSV / JSON). The Row panel shows the selected row, as in the SQL tab (`RowDetail` on
+  All Column Values, Copy Rows as CSV / JSON). A double-click on a cell, or Return on the selected row, opens it
+  read-only (`DataGrid.selectableCells`, `Coordinator.look`): a field over it holds the whole value, selected, whose
+  text can be selected in part and copied but not changed; Escape, Return or a click elsewhere closes it. In the Row
+  panel the values are selectable text too. The Row panel shows the selected row, as in the SQL tab (`RowDetail` on
   a `TableTabModel` given the result, over a session that is never connected); the bottom bar's button shows or hides
   it. A click on a column title puts the column in the final statement's ORDER BY, in the
   editor (`QueryRewrite.orderBy`, one change Undo takes back, in the final statement that gave the result), and runs

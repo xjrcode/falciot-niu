@@ -846,7 +846,7 @@ struct GlobalSQLTabView: View {
                 } main: {
                     DataGrid(data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
                                                         numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite)),
-                             selection: ed?.selection,
+                             selectableCells: true, selection: ed?.selection,
                              callbacks: GridCallbacks(onSelect: { ed?.selection = $0 },
                                                       onSort: { c, asc in model.sort(column: c, ascending: asc) }),
                              actions: model.gridActions)

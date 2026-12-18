@@ -381,6 +381,30 @@ enum SelfTestGlobalSQL {
         let titles = menu?.items.map(\.title) ?? []
         check(titles.contains(L("Copy")) && titles.contains(L("Copy Rows as CSV")) && titles.contains(L("Copy Rows as JSON")),
               "globalsql grid: the cell's menu has the Copy items (\(titles))")
+        // A double-click (here: Return on the selected row) opens a cell read-only: its whole value, selected, can be
+        // selected in part and copied; typing changes nothing; Escape gives the grid the focus back and closes it.
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        window.makeFirstResponder(table)
+        let opened = table.coordinator?.look(row: 1, column: table.column(withIdentifier: .init("c0"))) ?? false
+        let cellView = table.view(atColumn: table.column(withIdentifier: .init("c0")), row: 1, makeIfNecessary: false) as? GridCell
+        let field = cellView?.editor
+        let fe = field?.currentEditor() as? NSTextView
+        check(opened && field?.isEditable == false && field?.isSelectable == true && field?.stringValue == (r.rows[1][0] ?? "NULL")
+              && fe?.selectedRange().length == (r.rows[1][0] ?? "NULL").utf16.count,
+              "globalsql grid: a cell opens read-only with its value selected (\(field?.stringValue ?? "no field"))")
+        if let fe {
+            fe.setSelectedRange(NSRange(location: 0, length: 1))
+            pb.clearContents()
+            // What Copy writes: the text view's own pasteboard types (NSTextView.copy writes these).
+            let wrote = fe.writeSelection(to: pb, types: fe.writablePasteboardTypes)
+            check(wrote && pb.string(forType: .string) == String((r.rows[1][0] ?? "NULL").prefix(1)),
+                  "globalsql grid: part of a cell's text can be selected and copied (\(wrote) \(pb.string(forType: .string) ?? "nothing"))")
+            fe.insertText("x", replacementRange: fe.selectedRange())
+            check(field?.stringValue == (r.rows[1][0] ?? "NULL"), "globalsql grid: typing in the opened cell changes nothing")
+            fe.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            _ = SelfTestForeignKeys.spin(0.3, until: { cellView?.editor == nil })
+            check(cellView?.editor == nil && window.firstResponder === table, "globalsql grid: Escape closes the opened cell, the grid keeps the focus")
+        }
         // The Row panel of a read-only result: a field's editor shows its value as selectable text (a disabled text
         // field would let nothing be selected), as tall as the field drawn before it is live.
         func height<V: View>(_ v: V) -> CGFloat {
