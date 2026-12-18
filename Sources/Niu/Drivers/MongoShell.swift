@@ -22,15 +22,22 @@ enum MongoShell {
         var args: [BSON]
     }
 
+    static var readOnlyRefusal: String {
+        L("Only commands that read can run here: db.<collection>.find(), findOne(), aggregate(), countDocuments() or distinct().")
+    }
+
     /// Points at the help instead of repeating the whole list in every error.
     static var helpHint: String { L("Run help for the supported commands.") }
 
     /// One command. Comments are ignored (`//`, `/* */`); a trailing `;` and a `()` after `show …` / `use …` too.
-    static func run(_ text: String, driver: MongoDriver, db: inout String, defaultLimit: Int) throws -> MongoShellResult {
+    /// `readOnly` (Global SQL blocks): only a collection's find, findOne, aggregate without $out or $merge,
+    /// countDocuments, estimatedDocumentCount and distinct.
+    static func run(_ text: String, driver: MongoDriver, db: inout String, defaultLimit: Int, readOnly: Bool = false) throws -> MongoShellResult {
         var src = MongoScript.blankComments(text).trimmingCharacters(in: .whitespacesAndNewlines)
         while src.hasSuffix(";") { src = String(src.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !src.isEmpty else { throw DBError(L("Type a command.") + " " + helpHint) }
         if src == "help" || src == "help()" { return .message(supported) }
+        if readOnly && (src.hasPrefix("show") || src.hasPrefix("use")) { throw DBError(readOnlyRefusal) }
 
         // show / use
         var words = src.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
@@ -105,6 +112,16 @@ enum MongoShell {
         }
         guard let method = calls.first else { throw DBError(L("Add a method, such as .find().") + " " + helpHint) }
         let modifiers = Array(calls.dropFirst())
+        if readOnly {
+            let reads: Set<String> = ["find", "findOne", "aggregate", "countDocuments", "count", "estimatedDocumentCount", "distinct"]
+            guard collection != nil, reads.contains(method.name) else { throw DBError(readOnlyRefusal) }
+            var stages = method.args
+            if case .array(let p)? = method.args.first { stages = p }
+            if method.name == "aggregate",
+               stages.contains(where: { if case .document(let d) = $0 { return d["$out"] != nil || d["$merge"] != nil }; return false }) {
+                throw DBError(L("An aggregation with $out or $merge writes: it cannot run here."))
+            }
+        }
 
         guard let coll = collection else {
             return try runDatabaseMethod(method, driver: driver, db: targetDB)

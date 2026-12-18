@@ -151,6 +151,8 @@ struct AppSettings: Codable, Equatable {
     var formatUseTabs = false
     /// MongoDB collection tabs: pinned tree columns per collection, and the review panel's state.
     var mongo = MongoSettings()
+    /// Global SQL: the guide's state and the one-time thank-you note (`GlobalSQLSettings`).
+    var globalSQL = GlobalSQLSettings()
 
     var verticalTabs: Bool { tabLayout == "vertical" }
     /// One level of indentation for Format.
@@ -210,6 +212,7 @@ struct AppSettings: Codable, Equatable {
         formatIndentWidth = value(.formatIndentWidth, 2)
         formatUseTabs = value(.formatUseTabs, false)
         mongo = value(.mongo, MongoSettings())
+        globalSQL = value(.globalSQL, GlobalSQLSettings())
     }
 
     /// Decoder `userInfo` values must be Sendable; the list sits behind a lock.

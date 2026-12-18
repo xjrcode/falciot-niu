@@ -111,6 +111,10 @@ struct CodeEditor: NSViewRepresentable {
     /// Which font setting the text is in: code (the default), or the tables' for a value edited in the Row panel
     /// (its summary and its editor must be the same height).
     var fontRole: FontRole = .code
+    /// The Global SQL tab's editor: `AT` before an `@alias` is a keyword and the alias has a colour of its own.
+    var globalSQL = false
+    /// Notes after the end of some lines (`CompletingTextView.LineNote`).
+    var lineNotes: [CompletingTextView.LineNote] = []
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -168,6 +172,7 @@ struct CodeEditor: NSViewRepresentable {
         handle?.textView = tv
         (tv as? CompletingTextView)?.completer = completion
         (tv as? CompletingTextView)?.onFormat = onFormat
+        (tv as? CompletingTextView)?.lineNotes = lineNotes
         tv.isEditable = editable
         if tv.string != text {
             tv.string = text
@@ -342,6 +347,14 @@ struct CodeEditor: NSViewRepresentable {
                 let re = try! NSRegularExpression(pattern: #"\b[A-Za-z_]+\b"#)
                 for m in re.matches(in: text, range: full) where Self.sqlKeywords.contains(ns.substring(with: m.range).lowercased()) {
                     out.append((m.range, JSONColors.keyword, true))
+                }
+                if parent.globalSQL {
+                    if let at = try? NSRegularExpression(pattern: #"(?i)\bAT(?=\s+@)"#) {
+                        for m in at.matches(in: text, range: full) { out.append((m.range, JSONColors.keyword, true)) }
+                    }
+                    if let alias = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_@])@[A-Za-z0-9_]+"#) {
+                        for m in alias.matches(in: text, range: full) { out.append((m.range, NSColor.systemTeal, true)) }
+                    }
                 }
             } else {
                 paint(#"\b(db|true|false|null|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|UUID|Long|Decimal128|Timestamp|BinData|new|Date)\b"#, JSONColors.keyword)

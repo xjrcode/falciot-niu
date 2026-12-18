@@ -39,8 +39,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - `--profile <folder>` runs the app with its settings, key and default data folder in that folder; screenshot runs
   always use a throwaway folder with the demo data (a SQLite "Demo shop" and an "Orders CSV"), `niu-shot-<pid>`
   in the temporary folder, removed by the run itself when it exits (after the history and saved queries are flushed).
-- `history.json` (the query history) and `saved-queries.json` (saved queries) live in the app's folder (so they follow
-  `--profile`), never in the data folder. Both are written owner-only (0600), atomically (a temporary file renamed
+- `history.json` (the query history), `saved-queries.json` (saved queries) and `global-queries.json` (saved Global SQL
+  queries) live in the app's folder (so they follow `--profile`), never in the data folder. All three are written owner-only (0600), atomically (a temporary file renamed
   over the old one) on a serial background queue, never on the main thread; quitting waits for the last write. A file
   that does not read (not JSON, or JSON of the wrong shape) is moved aside to `<name>.corrupt-<timestamp>.json` (then
   `-2`, `-3`… if taken), the store starts empty and the window says so once at launch. A write that fails is said in
@@ -1914,6 +1914,100 @@ structure, the sidebar and the completion catalog.
   and they run database by database, in the order each first appears in the list, each on its own connection and in
   its own transaction where the engine has them; if one database fails, the ones before it stay saved, the ones after
   it are not run, and the message says which.
+
+## Global SQL
+
+One query over several open databases, of any engine Niu reads with SQL (PostgreSQL, MySQL, MariaDB, SQL Server,
+SQLite, CSV, BigQuery) and MongoDB; Redis has no tables and is left out. Files: `Core/GlobalSQL.swift` (parser,
+aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each block), `UI/GlobalSQLTab.swift`.
+
+- **Button.** Before the SQL button of the tab strip, a "Global SQL" button shows while two or more databases are
+  open in any connected window (every open, ready database of every connected connection counts). Until it is used
+  once (`globalSQL.buttonUsed` in the settings), light flows through it: a gradient slides across its icon, text and
+  border every 2.4 s, the border glows on the same beat, and the two small stars of its sparkles twinkle, each on its
+  own beat, while the big one stays still (the icon is drawn as three `sparkle` symbols for that); never with Reduce
+  Motion. After that it looks like the SQL button, with a coloured icon. It opens a Global SQL tab in that window.
+- **Syntax.** A `WITH` whose blocks name the database they run on:
+
+  ```sql
+  WITH clients AT @shop AS ( SELECT id, name FROM customers ),
+       orders  @erp      AS ( SELECT customer_id, total FROM orders ),
+       events  AT @logs  AS ( db.events.find({ kind: "signup" }, { _id: 0, user: 1, at: 1 }) ),
+       totals AS ( SELECT customer_id, SUM(total) AS total FROM orders GROUP BY customer_id )
+  SELECT c.name, t.total FROM clients c JOIN totals t ON t.customer_id = c.id
+  ```
+
+  `name AT @alias AS ( … )` (or `name @alias AS ( … )`) runs its body on that database, in that database's own SQL
+  (MongoDB: a `find`, `findOne`, `aggregate`, `countDocuments` or `distinct` in shell syntax). A block without an alias
+  is a plain CTE run locally. `name (a, b) AT @alias AS …` renames the columns; `MATERIALIZED` / `NOT MATERIALIZED`
+  and `WITH RECURSIVE` are kept for the local blocks. After the blocks comes exactly one final statement (a trailing
+  `;` is fine). At least one block must name a database; block names are unique (case ignored).
+- **Aliases.** Each open database's alias is its connection's name folded to `a–z0-9_` (accents dropped), plus
+  `_<database>` when that connection has more than one database open, plus `_2`, `_3`… for a name already taken;
+  `db_` goes before one that starts with a digit. The guide at the top of the tab lists them; a block naming one that
+  is not open is refused with the list of the open ones.
+- **Parsing.** Each block's body is read with the quoting and comment rules of the database it runs on (the MCP
+  read-only lexer's options): backticks and `#` comments for MySQL, `$tag$` strings and `E''` for PostgreSQL, `[…]` for
+  SQL Server, `//` comments and backslash escapes for MongoDB. A parenthesis inside a string or comment never closes a
+  block. Errors say the line.
+- **Reading a block.** Each block runs on a connection of its own, opened beside its database's (same settings,
+  same SSH tunnel) and closed afterwards; blocks run in parallel. SQL is checked by the read-only check first
+  (`SQLReadOnly.check`, as for MCP clients) and then runs inside the engine's read-only guard: PostgreSQL
+  `BEGIN READ ONLY` … `ROLLBACK`; MySQL/MariaDB `sql_select_limit` and `START TRANSACTION READ ONLY` … `ROLLBACK`;
+  SQLite and CSV `PRAGMA query_only = 1`; SQL Server `SET ROWCOUNT` and a transaction that is always rolled back;
+  BigQuery the check alone. MongoDB runs through the shell reader in read-only mode (`MongoShell.run(readOnly:)`):
+  only the commands above on a collection, and an `aggregate` with `$out` or `$merge` is refused.
+- **Row limit.** A block may return at most the tab's row limit (10,000, 100,000, 200,000 — the default — or
+  1,000,000); one more stops the run with a message naming the block. Rows are held in memory until the block ends,
+  then written to the local database.
+- **MongoDB rows.** A block's documents must be flat: each top-level field becomes a column, in the order first met;
+  a missing or null field is NULL. A field holding a non-empty document or an array is an error naming the field
+  (`$project` or `$unwind` makes them flat). A column's type comes from its first non-null value (int → integer,
+  double → float, decimal128 → decimal, bool → boolean, date → timestamp, anything else → text).
+- **Local database.** An SQLite database in memory per tab, one table per block (named after the block, its columns
+  made unique as CSV headers are). Tables are `STRICT`: numbers and booleans in `ANY` columns, bound as an integer, as
+  a real only when the decimal has at most 15 significant digits, else as text, so a long decimal or an unsigned
+  64-bit number never loses digits; everything else in `TEXT` columns, so `007` stays `007`. Booleans are 1 and 0.
+  A time zone offset written `+01` becomes `+01:00` so SQLite's date functions read it. The local blocks and the
+  final statement run there, as SQLite. Past 256 MB the database is copied to a file (SQLite's backup API) and goes
+  on there: `niu-global-sql/<pid>-<uuid>.sqlite` in the temporary folder, folder 0700 and file 0600; the bottom bar
+  says "On disk". Closing the tab or Forget Data removes it; files left by a Niu that is no longer running are removed
+  the next time a database moves to disk.
+- **Run.** Run (⌘↩) reads the blocks that changed since they were read (body, column list, alias or database) or
+  were never read, then runs the final statement; the others reuse their table. Run is a split button: its menu has
+  Forget Data and Run, which reads every block again. ⌘↩ is a window shortcut of the tab (a hidden button), so it
+  runs wherever the focus is in the tab. Stop drops the rows being read (the blocks' connections stop at their next
+  batch) and interrupts the final statement. Forget Data (bottom bar) forgets every table.
+- **Progress.** In the editor, after the line of each block's `(`, a note shows its state: reading (with the seconds
+  so far), read (rows, size of the values read in UTF-8 bytes, time), already read (rows, size), failed (the first
+  line of the reason) or stopped; after the final statement's first line, its own (waiting for the blocks, running,
+  rows and time). The notes are drawn by the text view (`CompletingTextView.lineNotes`) and placed by the text as it
+  is now, so a block renamed or removed loses its note. Once the final statement is done, the bottom bar adds the
+  totals: rows read, their size and the run's time. A failing block ends the run at once: it is named with its alias
+  and database, and the blocks still reading are stopped.
+- **Guide.** Its lines are capped (no `fixedSize`): a text that may grow to its full height makes SwiftUI's minimum
+  height, measured at no width, thousands of points tall, and the window then lays the editor and the results out
+  below its bottom edge.
+- **Results** are read-only in this version (no editing back, no foreign-key links). Runs go to the query history as
+  connection "Global SQL".
+- **Completion.** Inside a block that runs on a database: that database's tables and columns, in its dialect (none
+  for MongoDB). Elsewhere (the final statement, local blocks): SQLite's, on the text with the `AT @alias` parts
+  blanked so the `WITH` reads as plain SQL, with the blocks as tables; in the final statement the whole `WITH` before
+  it is blanked too, or SQL completion would take the blocks for CTEs and look for their columns in their bodies. A block's columns are the ones it returned when
+  last read as it is now; before that, a guess from its select list (`GlobalSQLColumns`: the names and aliases it
+  lists, `*` and `t.*` from its database's catalog; an expression without an alias is left out). A column list after
+  the block's name wins over both.
+- **Colours.** Only in this editor, `AT` before an `@alias` is a keyword and the `@alias` has a colour of its own.
+- **Saved Global SQL queries** are a list of their own, `global-queries.json` in the app's folder (same format and
+  writing rules as `saved-queries.json`), shown in the tab's side pane (the bookmark button). Save Query… saves the
+  tab's text under a name; with the name it was opened with, it saves over it. Double-click opens one in the tab.
+- **Guide.** A new tab starts with a short explanation and the open databases' aliases, and a query made from the
+  first three open databases (a table and up to four columns each). Closing the explanation hides it in every later
+  tab (`globalSQL.guideHidden` in the settings).
+- **Thank-you note.** The third run that read at least one database and succeeded shows, once, a note ("An advanced
+  feature of great value") with Make a Donation (opens the project's donation page in the browser) and Not Now. It
+  never shows again (`globalSQL.runs` and `globalSQL.thanksShown` in the settings), and never in the self-test,
+  screenshot runs or the read-only performance probe.
 
 ## MongoDB
 

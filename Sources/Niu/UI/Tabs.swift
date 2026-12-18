@@ -72,6 +72,7 @@ struct TabStripButtons: View {
                 .help("Review the changes waiting to be saved (⇧⌘S)")
                 .padding(.trailing, 4)
             }
+            GlobalSQLButton(model: model)
             Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
                 .iconControl(newTabLabel, help: newTabHelp)
             Button { model.refreshAll() } label: { Image(systemName: "arrow.clockwise") }

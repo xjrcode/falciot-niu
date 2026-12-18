@@ -263,7 +263,7 @@ final class SavedQueryStore {
         return s
     }
     private static var sharedStore: SavedQueryStore?
-    static func flushIfOpen() { sharedStore?.flush() }
+    static func flushIfOpen() { sharedStore?.flush(); flushGlobalIfOpen() }
 
     enum Problem: Error, Equatable, LocalizedError {
         case emptyName

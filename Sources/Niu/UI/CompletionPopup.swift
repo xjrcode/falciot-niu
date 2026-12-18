@@ -50,6 +50,58 @@ final class CompletingTextView: NSTextView {
         return r.insetBy(dx: 0, dy: -2)
     }
 
+    /// A note drawn after the end of the line holding `offset` (Global SQL: each block's state beside its WITH line
+    /// and the final SELECT's beside it): an optional SF Symbol and a short text, on a faint capsule of its colour.
+    struct LineNote: Equatable {
+        var offset: Int
+        var text: String
+        var symbol: String?
+        var color: NSColor
+    }
+
+    var lineNotes: [LineNote] = [] { didSet { if lineNotes != oldValue { needsDisplay = true } } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawLineNotes(dirtyRect)
+    }
+
+    private func drawLineNotes(_ dirty: NSRect) {
+        guard !lineNotes.isEmpty, let lm = layoutManager, let tc = textContainer else { return }
+        let length = (string as NSString).length
+        guard length > 0 else { return }
+        let size = max(9, (font?.pointSize ?? 13) - 2)
+        let textFont = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
+        for n in lineNotes {
+            let ch = min(max(0, n.offset), length - 1)
+            let glyph = lm.glyphIndexForCharacter(at: ch)
+            guard glyph < lm.numberOfGlyphs else { continue }
+            let used = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let text = NSAttributedString(string: n.text, attributes: [.font: textFont, .foregroundColor: n.color])
+            let ts = text.size()
+            var image: NSImage?
+            if let name = n.symbol {
+                let config = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
+                    .applying(NSImage.SymbolConfiguration(hierarchicalColor: n.color))
+                image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            }
+            let imageWidth = image.map { $0.size.width + 4 } ?? 0
+            let h = min(line.height, ts.height + 4)
+            let x = textContainerOrigin.x + used.maxX + 16
+            let y = textContainerOrigin.y + line.minY + (line.height - h) / 2
+            let pill = NSRect(x: x, y: y, width: imageWidth + ts.width + 14, height: h)
+            guard pill.intersects(dirty) else { continue }
+            n.color.withAlphaComponent(0.13).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: h / 2, yRadius: h / 2).fill()
+            if let image {
+                let r = NSRect(x: x + 7, y: y + (h - image.size.height) / 2, width: image.size.width, height: image.size.height)
+                image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+            text.draw(at: NSPoint(x: x + 7 + imageWidth, y: y + (h - ts.height) / 2))
+        }
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let r = statementBandRect, r.intersects(rect) else { return }

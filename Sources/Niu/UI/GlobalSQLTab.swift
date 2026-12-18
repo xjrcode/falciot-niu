@@ -1,0 +1,854 @@
+import SwiftUI
+import AppKit
+
+// Global SQL (MECHANICS.md, "Global SQL"): the tab, its button beside the SQL button, the guide, the saved global
+// queries and the one-time thank-you note.
+
+/// What Global SQL keeps in the settings: the guide's state and the thank-you note's counter.
+struct GlobalSQLSettings: Codable, Equatable {
+    /// The explanation at the top of a new tab was closed.
+    var guideHidden = false
+    /// Runs that read at least one database and succeeded.
+    var runs = 0
+    /// The thank-you note was shown (it never shows again).
+    var thanksShown = false
+    /// The Global SQL button was used once: it stops glowing.
+    var buttonUsed = false
+
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        guideHidden = (try? c.decodeIfPresent(Bool.self, forKey: .guideHidden)) ?? false
+        runs = (try? c.decodeIfPresent(Int.self, forKey: .runs)) ?? 0
+        thanksShown = (try? c.decodeIfPresent(Bool.self, forKey: .thanksShown)) ?? false
+        buttonUsed = (try? c.decodeIfPresent(Bool.self, forKey: .buttonUsed)) ?? false
+    }
+}
+
+extension SavedQueryStore {
+    /// The saved Global SQL queries: a list of their own, in `global-queries.json` of the app's folder.
+    static var globalFile: URL { Paths.support.appendingPathComponent("global-queries.json") }
+    nonisolated(unsafe) private static var globalStore: SavedQueryStore?
+    static var global: SavedQueryStore {
+        if let s = globalStore { return s }
+        let s = SavedQueryStore(file: globalFile)
+        globalStore = s
+        return s
+    }
+    static func flushGlobalIfOpen() { globalStore?.flush() }
+}
+
+// MARK: - Open databases
+
+extension MainModel {
+    /// Every open database of every connected connection that Global SQL can read, with its alias, in the
+    /// sidebar's order.
+    func globalSQLSources() -> [GlobalSQLSource] {
+        var found: [(DatabaseSpace, ConnectionConfig, Bool)] = []
+        for (_, ws) in connectedInOrder where ws.state == .ready {
+            let open = ws.spaces.filter { $0.isOpen && $0.state == .ready && $0.kind != .redis }
+            for s in open { found.append((s, ws.session.config, open.count > 1)) }
+        }
+        let aliases = GlobalSQLAlias.make(found.map { ($0.1.name, $0.0.name, $0.2) })
+        return zip(found, aliases).map { f, a in
+            GlobalSQLSource(alias: a, connectionName: f.1.name, database: f.0.name, kind: f.0.kind, tag: f.1.tag,
+                            session: f.0.session, catalog: f.0.catalog)
+        }
+    }
+}
+
+extension WorkspaceModel {
+    /// A new Global SQL tab in this window (its databases come from every connected connection).
+    func openGlobalSQL(main: MainModel, store: ConnectionStore, text: String = "", savedID: SavedQuery.ID? = nil) {
+        let m = GlobalSQLModel(sources: { [weak main] in main?.globalSQLSources() ?? [] }, store: store)
+        m.text = text.isEmpty ? m.template() : text
+        m.savedQueryID = savedID
+        let n = tabs.filter { if case .globalSQL = $0.content { return true }; return false }.count + 1
+        let t = WorkspaceTab(title: n == 1 ? L("Global SQL") : String(format: L("Global SQL %d"), n), icon: "sparkles",
+                             content: .globalSQL(m), key: UUID().uuidString)
+        tabs.append(t)
+        selectedTab = t.id
+    }
+}
+
+// MARK: - Model
+
+@Observable @MainActor
+final class GlobalSQLModel {
+    struct BlockStatus: Identifiable, Equatable {
+        enum State: Equatable {
+            case reading(since: Date), loaded(rows: Int, bytes: Int, seconds: Double), reused(rows: Int, bytes: Int), failed(String), stopped
+        }
+        var id: String { name.lowercased() }
+        var name: String
+        var alias: String
+        var label: String
+        var tag: EnvTag?
+        var state: State
+    }
+
+    /// The final statement's state, after the blocks'.
+    enum FinalState: Equatable { case waiting, running(since: Date), done(rows: Int, seconds: Double), failed }
+
+    /// What a block was read with: the same block on the same database is not read again by Run.
+    private struct Loaded: Equatable {
+        var alias: String
+        var connection: UUID
+        var database: String
+        var body: String
+        var columns: [String]
+        var rows: Int
+        var bytes = 0
+        /// The columns it returned (completion in the final statement).
+        var readColumns: [String] = []
+
+        func same(as o: Loaded) -> Bool {
+            alias == o.alias && connection == o.connection && database == o.database && body == o.body && columns == o.columns
+        }
+    }
+
+    let editor = EditorHandle()
+    @ObservationIgnored let gridActions = GridActions()
+    var text = ""
+    var result: ResultSet?
+    var error: String?
+    var running = false
+    var elapsed: TimeInterval = 0
+    var gridVersion = 0
+    var blocks: [BlockStatus] = []
+    var finalState: FinalState?
+    /// Rows a block may return before the run stops (`GlobalSQLReader.LimitExceeded`).
+    var rowLimit = 200_000
+    var showSaved = false
+    /// The Save sheet is open.
+    var saving = false
+    var savedQueryID: SavedQuery.ID?
+    var showThanks = false
+    var onDisk = false
+
+    @ObservationIgnored let sources: () -> [GlobalSQLSource]
+    @ObservationIgnored let store: ConnectionStore
+    @ObservationIgnored private var local: GlobalSQLStore?
+    @ObservationIgnored private var loaded: [String: Loaded] = [:]
+    @ObservationIgnored private var stopFlag = LockedValue(false)
+    @ObservationIgnored private var runID = 0
+
+    init(sources: @escaping () -> [GlobalSQLSource], store: ConnectionStore) {
+        self.sources = sources
+        self.store = store
+    }
+
+    var guideHidden: Bool { store.settings.globalSQL.guideHidden }
+
+    func hideGuide() {
+        store.settings.globalSQL.guideHidden = true
+        store.saveSettings()
+    }
+
+    /// A first query made of the open databases: one block per database (up to three), the final SELECT below.
+    func template() -> String {
+        let s = sources()
+        guard s.count >= 2 else {
+            return "WITH\n  a AT @first AS (\n    SELECT id, name FROM customers\n  ),\n  b AT @second AS (\n    SELECT customer_id, total FROM orders\n  )\nSELECT a.name, b.total\nFROM a JOIN b ON b.customer_id = a.id"
+        }
+        var lines = ["WITH"]
+        let picked = Array(s.prefix(3))
+        for (i, src) in picked.enumerated() {
+            let d = GlobalSQLSource.dialect(src.kind)
+            let body: String
+            if src.kind == .mongo {
+                body = "db.collection.find({}, { _id: 1, name: 1 })"
+            } else if let t = src.catalog.tables.first(where: { !$0.isView }) {
+                let table = (t.schema.map { d.quoteIdent($0) + "." } ?? "") + d.quoteIdent(t.name)
+                let cols = t.columns.prefix(4).map { d.quoteIdent($0) }.joined(separator: ", ")
+                body = "SELECT \(cols.isEmpty ? "*" : cols) FROM \(table)"
+            } else {
+                body = "SELECT * FROM my_table"
+            }
+            lines.append("  b\(i + 1) AT @\(src.alias) AS (\n    \(body)\n  )" + (i < picked.count - 1 ? "," : ""))
+        }
+        lines.append("SELECT *\nFROM b1\n-- JOIN b2 ON b2.… = b1.…")
+        return lines.joined(separator: "\n")
+    }
+
+    private func byAlias() -> [String: GlobalSQLSource] {
+        var out: [String: GlobalSQLSource] = [:]
+        for s in sources() where out[s.alias.lowercased()] == nil { out[s.alias.lowercased()] = s }
+        return out
+    }
+
+    // MARK: running
+
+    /// Run: reads the blocks that changed (or were never read), reuses the rest, and runs the final statement.
+    /// `reloadAll`: reads every block again (Run All).
+    func run(reloadAll: Bool = false) {
+        guard !running else { return }
+        let text = self.text
+        let open = byAlias()
+        let q: GlobalSQLQuery
+        do {
+            q = try GlobalSQLParser.parse(text) { open[$0.lowercased()]?.rules }
+        } catch let e as GlobalSQLError {
+            fail(e.offset.map { String(format: L("Line %d: %@"), GlobalSQLParser.line(of: $0, in: text), e.message) } ?? e.message)
+            return
+        } catch {
+            fail(error.localizedDescription); return
+        }
+        for b in q.sources where open[(b.alias ?? "").lowercased()] == nil {
+            let names = sources().map { "@" + $0.alias }.joined(separator: ", ")
+            fail(String(format: L("@%@ is not an open database. Open now: %@"), b.alias ?? "", names.isEmpty ? "—" : names))
+            return
+        }
+        // What each block needs: read it, or use what was read.
+        var plan: [(block: GlobalSQLQuery.Block, source: GlobalSQLSource, read: Bool)] = []
+        for b in q.sources {
+            guard let src = open[(b.alias ?? "").lowercased()] else { continue }
+            let key = Loaded(alias: src.alias, connection: src.session.config.id, database: src.database, body: b.body, columns: b.columns, rows: 0)
+            let same = loaded[b.name.lowercased()]?.same(as: key) ?? false
+            plan.append((b, src, reloadAll || !same))
+        }
+        runID += 1
+        let id = runID
+        let stop = LockedValue(false)
+        stopFlag = stop
+        running = true
+        error = nil
+        let start = Date()
+        blocks = plan.map { p in
+            let l = loaded[p.block.name.lowercased()]
+            return BlockStatus(name: p.block.name, alias: p.source.alias, label: p.source.label, tag: p.source.tag,
+                               state: p.read ? .reading(since: start) : .reused(rows: l?.rows ?? 0, bytes: l?.bytes ?? 0))
+        }
+        finalState = .waiting
+        let limit = rowLimit
+        let toRead = plan.filter(\.read)
+        let sql = q.localSQL
+        Task {
+            let local: GlobalSQLStore
+            do { local = try self.local ?? GlobalSQLStore() } catch { fail(error.localizedDescription); return }
+            self.local = local
+            // Every block on its own connection, at once. The first one that fails ends the run there and then: the
+            // others are told to stop and what they read is dropped.
+            let failed: Bool = await withTaskGroup(of: (Int, Result<(GlobalSQLRead, Double), Error>).self) { group in
+                for (i, p) in toRead.enumerated() {
+                    let body = p.block.body, src = p.source
+                    group.addTask {
+                        let t0 = Date()
+                        do {
+                            let r = try await GlobalSQLReader.read(body, on: src, limit: limit, cancelled: { stop.get() })
+                            return (i, .success((r, Date().timeIntervalSince(t0))))
+                        } catch {
+                            return (i, .failure(error))
+                        }
+                    }
+                }
+                for await (i, outcome) in group {
+                    guard id == self.runID, !stop.get() else { group.cancelAll(); return true }
+                    let p = toRead[i]
+                    do {
+                        let (r, secs) = try outcome.get()
+                        let columns = try Self.columns(of: r, block: p.block)
+                        let table = p.block.name, rows = r.rows
+                        try await local.perform { d in
+                            try GlobalSQLStore.load(d, table: table, columns: columns, rows: rows, cancelled: { stop.get() })
+                            try local.spillIfLarge()
+                        }
+                        self.loaded[p.block.name.lowercased()] = Loaded(alias: p.source.alias, connection: p.source.session.config.id,
+                                                                        database: p.source.database, body: p.block.body,
+                                                                        columns: p.block.columns, rows: rows.count, bytes: r.bytes,
+                                                                        readColumns: columns.map(\.name))
+                        self.setState(p.block.name, .loaded(rows: rows.count, bytes: r.bytes, seconds: secs), run: id)
+                    } catch {
+                        stop.set(true)
+                        group.cancelAll()
+                        self.blockFailed(p.block.name, p.source, error.localizedDescription, run: id)
+                        return true
+                    }
+                }
+                return false
+            }
+            guard !failed, id == runID, !stop.get() else { return }
+            let t1 = Date()
+            finalState = .running(since: t1)
+            do {
+                let rs = try await local.perform { d in try d.send(sql) }
+                guard id == runID else { return }
+                let r = rs.last(where: { !$0.columns.isEmpty }) ?? rs.last ?? ResultSet()
+                result = r
+                gridVersion += 1
+                finalState = .done(rows: r.rows.count, seconds: Date().timeIntervalSince(t1))
+                elapsed = Date().timeIntervalSince(start)
+                onDisk = local.isOnDisk
+                running = false
+                QueryHistoryStore.shared.record(sql: text, connection: L("Global SQL"), connectionID: nil, database: "",
+                                                millis: Int(elapsed * 1000), rows: r.rows.count, error: nil)
+                if !toRead.isEmpty { countRun() }
+            } catch {
+                guard id == runID else { return }
+                finalState = .failed
+                fail(String(format: L("Final statement: %@"), error.localizedDescription))
+            }
+        }
+    }
+
+    /// A block's columns as the local table gets them: renamed by the block's column list, made unique.
+    private static func columns(of r: GlobalSQLRead, block: GlobalSQLQuery.Block) throws -> [(name: String, type: SQLTypeClass)] {
+        var cols = r.columns
+        if !block.columns.isEmpty {
+            guard block.columns.count == cols.count else {
+                throw DBError(String(format: L("It lists %d columns after its name but returns %d."), block.columns.count, cols.count))
+            }
+            for k in cols.indices { cols[k].name = block.columns[k] }
+        }
+        let names = CSVParser.uniqueNames(cols.map(\.name), width: cols.count)
+        for k in cols.indices { cols[k].name = names[k] }
+        return cols
+    }
+
+    /// A block failed: the run ends now (the blocks still reading are marked stopped and their rows dropped).
+    private func blockFailed(_ name: String, _ source: GlobalSQLSource, _ message: String, run: Int) {
+        guard run == runID else { return }
+        setState(name, .failed(message), run: run)
+        for b in blocks { if case .reading = b.state { setState(b.name, .stopped, run: run) } }
+        finalState = nil
+        fail(String(format: L("%@ (@%@, %@): %@"), name, source.alias, source.label, message))
+        runID += 1
+    }
+
+    /// Each block's state beside its line in the editor (the line of its `(`), and the final statement's beside its
+    /// first line. Placed by the text as it is now: a block renamed or removed loses its note.
+    func lineNotes(now: Date) -> [CompletingTextView.LineNote] {
+        guard !blocks.isEmpty || finalState != nil else { return [] }
+        let open = byAlias()
+        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else { return [] }
+        let grey = NSColor.secondaryLabelColor, green = NSColor.systemGreen, orange = NSColor.systemOrange
+        var out: [CompletingTextView.LineNote] = []
+        for b in q.blocks {
+            guard let st = blocks.first(where: { $0.name.lowercased() == b.name.lowercased() }) else { continue }
+            let note: (String, String, NSColor)
+            switch st.state {
+            case .reading(let since):
+                note = ("hourglass", String(format: L("reading… %@"), GlobalChipText.seconds(now.timeIntervalSince(since))), grey)
+            case .loaded(let n, let bytes, let secs):
+                note = ("checkmark.circle.fill", String(format: L("%@ rows · %@ · %@"), n.formatted(), GlobalChipText.size(bytes),
+                                                        GlobalChipText.seconds(secs)), green)
+            case .reused(let n, let bytes):
+                note = ("checkmark.circle", String(format: L("%@ rows · %@ · already read"), n.formatted(), GlobalChipText.size(bytes)), green)
+            case .failed(let m):
+                let line = m.split(separator: "\n").first.map(String.init) ?? m
+                note = ("exclamationmark.triangle.fill", String(format: L("failed: %@"), line.count > 90 ? String(line.prefix(90)) + "…" : line), orange)
+            case .stopped:
+                note = ("stop.circle", L("stopped"), grey)
+            }
+            out.append(CompletingTextView.LineNote(offset: b.bodyStart - 1, text: note.1, symbol: note.0, color: note.2))
+        }
+        if let f = finalState {
+            let note: (String, String, NSColor)
+            switch f {
+            case .waiting: note = ("clock", L("waiting for the blocks"), grey)
+            case .running(let since):
+                note = ("hourglass", String(format: L("running… %@"), GlobalChipText.seconds(now.timeIntervalSince(since))), grey)
+            case .done(let n, let secs):
+                note = ("checkmark.circle.fill", String(format: L("%@ rows · %@"), n.formatted(), GlobalChipText.seconds(secs)), green)
+            case .failed: note = ("exclamationmark.triangle.fill", L("failed"), orange)
+            }
+            // On the final statement's first line, not on the `)` before it.
+            let u = Array(text.utf16)
+            var at = q.finalStart
+            while at < u.count, [9, 10, 13, 32].contains(u[at]) { at += 1 }
+            out.append(CompletingTextView.LineNote(offset: at, text: note.1, symbol: note.0, color: note.2))
+        }
+        return out
+    }
+
+    /// The rows and bytes the blocks hold (read now or before), for the totals.
+    var totals: (rows: Int, bytes: Int) {
+        blocks.reduce((0, 0)) { t, b in
+            switch b.state {
+            case .loaded(let r, let n, _), .reused(let r, let n): return (t.0 + r, t.1 + n)
+            default: return t
+            }
+        }
+    }
+
+    private func setState(_ name: String, _ s: BlockStatus.State, run: Int) {
+        guard run == runID, let i = blocks.firstIndex(where: { $0.name == name }) else { return }
+        blocks[i].state = s
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        result = nil
+        running = false
+    }
+
+    /// Stop: the blocks still reading are left to finish on their own connections and their rows are dropped; the
+    /// final statement is interrupted.
+    func stop() {
+        guard running else { return }
+        stopFlag.set(true)
+        local?.interrupt()
+        runID += 1
+        running = false
+        for i in blocks.indices { if case .reading = blocks[i].state { blocks[i].state = .stopped } }
+        finalState = nil
+        error = L("Stopped.")
+    }
+
+    /// The tab closes: stops the run and removes the local database (and its file).
+    func close() {
+        stop()
+        clearData()
+    }
+
+    /// Clear Data: forgets every block's rows (the next run reads them all).
+    func clearData() {
+        guard !running else { return }
+        local?.close()
+        local = nil
+        loaded = [:]
+        onDisk = false
+        blocks = []
+        finalState = nil
+        result = nil
+    }
+
+    private func countRun() {
+        var g = store.settings.globalSQL
+        g.runs += 1
+        let show = g.runs >= 3 && !g.thanksShown && GlobalSQLThanks.allowed
+        if show { g.thanksShown = true }
+        store.settings.globalSQL = g
+        store.saveSettings()
+        if show { showThanks = true }
+    }
+
+    // MARK: completion
+
+    /// Inside a block that runs on a database: that database's tables and columns, in its dialect. Elsewhere (the
+    /// final statement, a local block): the blocks as tables, with the columns they returned when read, else the
+    /// ones their SELECT names (`GlobalSQLColumns`), in SQLite.
+    func complete(_ text: String, _ cursor: Int) -> SQLCompletion.Result? {
+        let open = byAlias()
+        if let (body, start, alias) = Self.block(at: cursor, in: text, rules: { open[$0.lowercased()]?.rules }) {
+            guard let src = open[alias.lowercased()], src.kind != .mongo else { return nil }
+            guard var r = SQLCompletion.suggest(text: body, cursor: cursor - start, catalog: src.catalog,
+                                                dialect: GlobalSQLSource.dialect(src.kind)) else { return nil }
+            r.range.location += start
+            return r
+        }
+        var plain = GlobalSQLParser.plainForCompletion(text)
+        // In the final statement, the WITH before it is blanked (its length kept): read as SQL, it would declare the
+        // blocks as CTEs whose columns come from their bodies, and a body like `SELECT * FROM t` names no columns
+        // here. Blanked, the blocks are the local catalog's tables, with the columns `localCatalog` found.
+        if let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }), cursor >= q.finalStart {
+            let u = Array(plain.utf16)
+            let blank = u.prefix(q.finalStart).map { $0 == 10 ? UInt16(10) : UInt16(32) }
+            plain = String(decoding: blank + u.dropFirst(q.finalStart), as: UTF16.self)
+        }
+        return SQLCompletion.suggest(text: plain, cursor: cursor, catalog: localCatalog(text, open), dialect: .sqlite)
+    }
+
+    /// The blocks as the local database's tables, for completion in the final statement.
+    func localCatalog(_ text: String, _ open: [String: GlobalSQLSource]) -> SchemaCatalog {
+        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else { return .empty }
+        var cat = SchemaCatalog()
+        for b in q.blocks {
+            var cols = b.columns
+            if cols.isEmpty, let l = loaded[b.name.lowercased()], l.body == b.body { cols = l.readColumns }
+            if cols.isEmpty {
+                if let a = b.alias {
+                    if let src = open[a.lowercased()], src.kind != .mongo { cols = GlobalSQLColumns.guess(b.body, catalog: src.catalog) }
+                } else {
+                    cols = GlobalSQLColumns.guess(b.body, catalog: cat)
+                }
+            }
+            cat.tables.append(SchemaCatalog.Table(schema: nil, name: b.name, isView: false, columns: cols))
+        }
+        return cat
+    }
+
+    /// The body of the database block the cursor is in (its text, start and alias), also while the text does not
+    /// parse yet (the block being typed: from its `(` to the end of the text).
+    nonisolated static func block(at cursor: Int, in text: String, rules: (String) -> GlobalSQLParser.Rules?) -> (String, Int, String)? {
+        if let q = try? GlobalSQLParser.parse(text, rules: rules) {
+            for b in q.blocks where b.alias != nil && cursor >= b.bodyStart && cursor <= b.bodyStart + b.body.utf16.count {
+                return (b.body, b.bodyStart, b.alias ?? "")
+            }
+            return nil
+        }
+        let ns = text as NSString
+        guard let re = try? NSRegularExpression(pattern: #"(?i)@([A-Za-z0-9_]+)\s+AS\s*(?:NOT\s+)?(?:MATERIALIZED\s*)?\("#) else { return nil }
+        let before = NSRange(location: 0, length: min(cursor, ns.length))
+        guard let m = re.matches(in: text, range: before).last else { return nil }
+        let start = m.range.location + m.range.length
+        // A block closed before the cursor: the cursor is not in it.
+        var depth = 1
+        let u = Array(text.utf16)
+        var k = start
+        while k < min(cursor, u.count) {
+            if u[k] == 40 { depth += 1 } else if u[k] == 41 { depth -= 1; if depth == 0 { return nil } }
+            k += 1
+        }
+        return (ns.substring(from: start), start, ns.substring(with: m.range(at: 1)))
+    }
+
+    // MARK: saving
+
+    /// Saves the text under `name`: over the saved query this tab came from when the name is the same, else as a new one.
+    func save(name: String) throws {
+        let s = SavedQueryStore.global
+        if let id = savedQueryID, s.queries.contains(where: { $0.id == id && $0.name == name }) {
+            try s.setSQL(id, text)
+        } else {
+            savedQueryID = try s.add(name: name, sql: text).id
+        }
+    }
+}
+
+/// The thank-you note on the third run: never in self-tests, screenshots or the read-only probe.
+enum GlobalSQLThanks {
+    static var allowed: Bool {
+        !ReadOnlyRun.active && !CommandLine.arguments.contains { ["--selftest", "--screenshot"].contains($0) }
+    }
+    static let url = URL(string: "https://buymeacoffee.com/xjrcode")!
+}
+
+// MARK: - Button
+
+/// Before the SQL button: shown while two or more databases are open. Until it is used once, light flows through it
+/// (a slow gradient across its icon, text and border, the sparkles twinkling); after that it is a plain button with a
+/// coloured icon. Reduce Motion: never animated.
+struct GlobalSQLButton: View {
+    let model: WorkspaceModel
+    @Environment(MainModel.self) private var main
+    @Environment(ConnectionStore.self) private var store
+
+    var body: some View {
+        if main.globalSQLSources().count >= 2 {
+            Button {
+                if !store.settings.globalSQL.buttonUsed {
+                    store.settings.globalSQL.buttonUsed = true
+                    store.saveSettings()
+                }
+                model.openGlobalSQL(main: main, store: store)
+            } label: {
+                GlobalSQLButtonLabel(alive: !store.settings.globalSQL.buttonUsed)
+            }
+            .iconControl(L("New Global SQL Tab"), help: L("One query over several open databases"))
+        }
+    }
+}
+
+struct GlobalSQLButtonLabel: View {
+    /// Not used yet: animated.
+    let alive: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if alive && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { t in
+                content(phase: t.date.timeIntervalSinceReferenceDate)
+            }
+        } else {
+            content(phase: nil)
+        }
+    }
+
+    /// `phase`: seconds, for the flow; nil: still.
+    private func content(phase: Double?) -> some View {
+        let flow: AnyShapeStyle
+        let glow: Double
+        if let phase {
+            // The gradient slides across the button every 2.4 s; it starts and ends on the same colour, so the loop
+            // has no seam. The glow breathes on the same beat.
+            let x = (phase / 2.4).truncatingRemainder(dividingBy: 1) * 2 - 1
+            flow = AnyShapeStyle(LinearGradient(colors: [.purple, .blue, .teal, .pink, .purple],
+                                                startPoint: UnitPoint(x: x, y: 0.5), endPoint: UnitPoint(x: x + 1, y: 0.5)))
+            glow = 0.25 + 0.25 * (1 + sin(phase * 2 * .pi / 2.4)) / 2
+        } else {
+            flow = AnyShapeStyle(GlobalSQLStyle.gradient)
+            glow = 0
+        }
+        return HStack(spacing: 4) {
+            GlobalSparkles(phase: phase).foregroundStyle(flow)
+            Text("Global SQL").font(.callout.weight(.medium))
+                .foregroundStyle(phase != nil ? flow : AnyShapeStyle(Color.paletteIcon))
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(phase != nil ? flow : AnyShapeStyle(Color.primary.opacity(0.18))))
+        .shadow(color: .purple.opacity(glow), radius: 4)
+        .contentShape(Rectangle())
+        .fixedSize()
+    }
+}
+
+/// The sparkles drawn as three stars, placed as the `sparkles` symbol has them (measured on it: one layer, so its
+/// small stars cannot move on their own): the big one stays still, the two small ones twinkle, each on its own beat,
+/// while `phase` runs.
+struct GlobalSparkles: View {
+    let phase: Double?
+    var height: CGFloat = 13
+
+    var body: some View {
+        // The symbol's stars in a 108 × 133 box: centre and size of each.
+        let k = height / 133
+        ZStack {
+            star(cx: 63, cy: 86, d: 91, k: k, beat: nil)
+            star(cx: 23, cy: 46, d: 46, k: k, beat: 0)
+            star(cx: 51, cy: 13, d: 28, k: k, beat: 0.45)
+        }
+        .frame(width: 108 * k, height: height)
+    }
+
+    /// A star; a small one (`beat` set) breathes in size and light on a 1.6 s beat, offset by `beat` of a turn.
+    private func star(cx: CGFloat, cy: CGFloat, d: CGFloat, k: CGFloat, beat: Double?) -> some View {
+        let t = beat.flatMap { b in phase.map { (1 + sin(($0 / 1.6 + b) * 2 * .pi)) / 2 } } ?? 1
+        return Image(systemName: "sparkle").resizable().scaledToFit()
+            .frame(width: d * k, height: d * k)
+            .scaleEffect(beat == nil ? 1 : 0.55 + 0.45 * t)
+            .opacity(beat == nil ? 1 : 0.35 + 0.65 * t)
+            .position(x: cx * k, y: cy * k)
+    }
+}
+
+enum GlobalSQLStyle {
+    static let gradient = LinearGradient(colors: [.purple, .blue, .teal], startPoint: .topLeading, endPoint: .bottomTrailing)
+}
+
+// MARK: - View
+
+struct GlobalSQLTabView: View {
+    @Bindable var model: GlobalSQLModel
+    let title: String
+    @State private var saveName = ""
+    @State private var saveError: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TabHeader(title: title, subtitle: L("One query over several open databases")) {
+                if model.running {
+                    ProgressView().controlSize(.small)
+                    Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
+                        .help("Stop the run (the rows read so far are dropped)")
+                }
+                Menu {
+                    ForEach([10_000, 100_000, 200_000, 1_000_000], id: \.self) { n in
+                        Button { model.rowLimit = n } label: {
+                            if n == model.rowLimit { Label(n.formatted(), systemImage: "checkmark") } else { Text(verbatim: n.formatted()) }
+                        }
+                    }
+                } label: {
+                    Label(String(format: L("%@ rows per block"), model.rowLimit.formatted()), systemImage: "line.3.horizontal.decrease")
+                }
+                .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+                .help("The most rows a block may return")
+                Button { model.showSaved.toggle() } label: { Image(systemName: "bookmark") }
+                    .iconControl(L("Saved Global Queries"), help: L("Show or hide the saved Global SQL queries"))
+                Button {
+                    saveName = SavedQueryStore.global.queries.first { $0.id == model.savedQueryID }?.name ?? ""
+                    saveError = nil
+                    model.saving = true
+                } label: { Label("Save Query…", systemImage: "bookmark.circle") }
+                    .help("Save this Global SQL query under a name")
+                // Run, with the other ways to run in its menu. ⌘↩ is the window's shortcut, so it runs wherever the
+                // focus is in the tab (the editor's own ⌘↩ is not relied on).
+                Menu {
+                    Button("Forget Data and Run") { model.clearData(); model.run() }
+                } label: {
+                    Label("Run", systemImage: "play.fill")
+                } primaryAction: {
+                    model.run()
+                }
+                .menuStyle(.button).fixedSize()
+                .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again")
+                .disabled(model.running)
+                Button("") { model.run() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+                    .disabled(model.running)
+            }
+            Divider()
+            if !model.guideHidden { GlobalSQLGuide(model: model); Divider() }
+            SidePaneSplit(edge: .trailing, width: 300, minWidth: 240, maxWidth: 560, showSide: model.showSaved) {
+                GlobalSavedList(model: model)
+            } main: {
+                VSplitView {
+                    // While it runs, the notes beside the blocks count the seconds.
+                    TimelineView(.periodic(from: .now, by: model.running ? 0.2 : 60)) { t in
+                        CodeEditor(text: $model.text, language: .sql, handle: model.editor, onRun: { model.run() },
+                                   completion: { model.complete($0, $1) }, globalSQL: true, lineNotes: model.lineNotes(now: t.date))
+                    }
+                    .frame(minHeight: 140, idealHeight: 260)
+                    results.frame(minHeight: 160)
+                }
+            }
+        }
+        .appSheet(isPresented: $model.saving) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Save Global SQL Query").font(.headline)
+                TextField("Name", text: $saveName).frame(width: 320)
+                if let e = saveError { Text(verbatim: e).font(.callout).foregroundStyle(.red) }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { model.saving = false }.keyboardShortcut(.cancelAction)
+                    Button("Save") {
+                        do { try model.save(name: saveName.trimmingCharacters(in: .whitespaces)); model.saving = false }
+                        catch { saveError = error.localizedDescription }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saveName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(20)
+            .environment(\.locale, Localization.locale)
+        }
+        .appSheet(isPresented: $model.showThanks) { GlobalSQLThanksSheet { model.showThanks = false } }
+    }
+
+    private var results: some View {
+        VStack(spacing: 0) {
+            if let e = model.error {
+                ErrorBanner(text: e) { model.error = nil }
+                Spacer()
+            } else if let r = model.result, !r.columns.isEmpty {
+                DataGrid(data: GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
+                                        numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite)),
+                         callbacks: GridCallbacks(), actions: model.gridActions)
+                    .widths("globalsql|\(ObjectIdentifier(model).hashValue)", persist: false)
+            } else if model.result != nil {
+                Text("The final statement returned no rows.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 6) {
+                    Text("Results show here").foregroundStyle(.tertiary)
+                    Text(verbatim: L("⌘↩ reads the blocks and runs the final SELECT")).font(.caption).foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Divider()
+            BottomBar {
+                if let r = model.result, !r.columns.isEmpty {
+                    Text(verbatim: String(format: L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
+                }
+                if case .done = model.finalState {
+                    let t = model.totals
+                    Text(verbatim: String(format: L("Total: %@ rows read · %@ · %@"), t.rows.formatted(),
+                                          GlobalChipText.size(t.bytes), GlobalChipText.seconds(model.elapsed)))
+                        .foregroundStyle(.secondary).monospacedDigit()
+                        .help("Rows read from the databases, the size of their values, and the whole run's time")
+                }
+                if model.onDisk {
+                    Label("On disk", systemImage: "internaldrive").foregroundStyle(.secondary)
+                        .help("The rows read grew past 256 MB and were moved to a temporary file, removed when the tab closes")
+                }
+                Spacer()
+                if !model.blocks.isEmpty && !model.running {
+                    Button("Forget Data") { model.clearData() }.help("Forget the rows read (the next run reads every block)")
+                }
+                ElapsedText(seconds: model.elapsed)
+            }
+        }
+    }
+}
+
+enum GlobalChipText {
+    static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+    static func seconds(_ s: Double) -> String {
+        s < 1 ? String(format: "%d ms", Int((s * 1000).rounded())) : s < 10 ? String(format: "%.2f s", s) : String(format: "%.1f s", s)
+    }
+}
+
+/// The short explanation at the top of the tab, with the open databases' aliases.
+private struct GlobalSQLGuide: View {
+    let model: GlobalSQLModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "sparkles").font(.title3).foregroundStyle(GlobalSQLStyle.gradient)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database.")
+                    .font(.callout).lineLimit(1...4)
+                Text("Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again.")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
+                let s = model.sources()
+                if !s.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("Open databases:").font(.caption).foregroundStyle(.secondary)
+                        ForEach(s, id: \.alias) { src in
+                            Text(verbatim: "@" + src.alias).font(.caption.monospaced())
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                                .help(src.label)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Button { model.hideGuide() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).iconControl(L("Hide this explanation"))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+}
+
+/// The saved Global SQL queries: a list of their own, apart from each connection's saved queries.
+private struct GlobalSavedList: View {
+    let model: GlobalSQLModel
+    private var store: SavedQueryStore { SavedQueryStore.global }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Saved Global Queries").font(.headline)
+                Spacer()
+                Button { model.showSaved = false } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).iconControl(L("Hide this pane"))
+            }
+            .padding(10)
+            Divider()
+            let list = store.list()
+            if list.isEmpty {
+                Text("Save Query… keeps this tab's text here.").font(.callout).foregroundStyle(.secondary).padding(12)
+                Spacer()
+            } else {
+                List(list) { q in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: q.name).fontWeight(q.id == model.savedQueryID ? .bold : .regular)
+                        Text(verbatim: q.sql.replacingOccurrences(of: "\n", with: " ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { model.text = q.sql; model.savedQueryID = q.id }
+                    .contextMenu {
+                        Button("Open") { model.text = q.sql; model.savedQueryID = q.id }
+                        Divider()
+                        Button("Delete", role: .destructive) {
+                            store.delete(q.id)
+                            if model.savedQueryID == q.id { model.savedQueryID = nil }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+}
+
+/// Shown once, on the third run that read databases.
+private struct GlobalSQLThanksSheet: View {
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "sparkles").font(.system(size: 34)).foregroundStyle(GlobalSQLStyle.gradient)
+            Text("An advanced feature of great value").font(.title3.weight(.semibold))
+            Text("Global SQL joins databases of different kinds in one query, something few tools do. Niu is free and made by one person: if it saves you time, a donation helps it keep growing.")
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(width: 360)
+            Text("This note is shown only once.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Not Now") { close() }.keyboardShortcut(.cancelAction)
+                Button("Make a Donation") { NSWorkspace.shared.open(GlobalSQLThanks.url); close() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .environment(\.locale, Localization.locale)
+    }
+}

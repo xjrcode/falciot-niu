@@ -132,6 +132,7 @@ struct WorkspaceView: View {
         case .slots(let m): SlotsTabView(model: m)
         case .sequences(let m): SequencesTabView(model: m)
         case .enumTypes(let m): EnumTypesTabView(model: m)
+        case .globalSQL(let m): GlobalSQLTabView(model: m, title: tab.title)
         }
     }
 }

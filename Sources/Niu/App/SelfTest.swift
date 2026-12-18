@@ -19,6 +19,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=globalsql: Global SQL's parser, values and local database alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "globalsql" {
+            SelfTestGlobalSQL.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=grid: the grid's checks alone (a quick run while working on the grid).
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "grid" {
             SelfTestGrid.run(check)
@@ -451,6 +457,7 @@ enum SelfTest {
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
         SelfTestHistory.run(root, check)
+        SelfTestGlobalSQL.run(check)
         SelfTestStructure.run(root, check)
         SelfTestStructureLive.run(check)
         SelfTestTableInfo.run(root, check)

@@ -15,6 +15,8 @@ enum TabContent {
     case slots(SlotsTabModel)
     case sequences(SequencesTabModel)
     case enumTypes(EnumTypesTabModel)
+    /// Global SQL: one query over several open databases (`GlobalSQLTab.swift`).
+    case globalSQL(GlobalSQLModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -804,6 +806,7 @@ final class WorkspaceModel {
 
     private func forceCloseTab(_ id: UUID) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if case .globalSQL(let m) = tabs[i].content { m.close() }
         tabs.remove(at: i)   // a queue tab's auto refresh stops in `tabs`' didSet
         if selectedTab == id { selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
     }
