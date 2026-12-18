@@ -12,6 +12,7 @@ files in a folder you choose: no account, no cloud, no telemetry.
 
 ## Contents
 
+- [Global SQL™: one query, every database](#global-sql-one-query-every-database)
 - [Careful with your data](#careful-with-your-data)
 - [Engines](#engines)
 - [Rows](#rows)
@@ -26,6 +27,39 @@ files in a folder you choose: no account, no cloud, no telemetry.
 - [Install](#install) · [Build it yourself](#build-it-yourself) · [Privacy](#privacy)
 
 The [website](https://xjrcode.github.io/falciot-niu/) shows all of it with screenshots.
+
+## Global SQL™: one query, every database
+
+With two or more databases open, a Global SQL™ tab joins them in one query, whatever their engine: PostgreSQL, MySQL,
+MariaDB, SQL Server, SQLite, CSV, BigQuery and MongoDB. Each block of a `WITH` runs on its own database, in that
+database's own SQL, and the final `SELECT` joins the results on your Mac. Nothing to export, nothing to import.
+
+<!-- Screenshot placeholder: the Global SQL tab. When the capture exists, add it here, e.g.
+     ![Global SQL](docs/img/global-sql-light.png) -->
+
+```sql
+WITH
+  clients AT @shop AS (      -- PostgreSQL
+    SELECT id, name, country FROM customers
+  ),
+  invoices AT @billing AS (   -- MySQL
+    SELECT customer_id, total FROM invoices
+  ),
+  signups AT @events AS (    // MongoDB
+    db.events.find({ kind: "signup" }, { _id: 0, user_id: 1, signed_at: 1 })
+  )
+SELECT c.name, c.country, s.signed_at, SUM(i.total) AS spent
+FROM clients c
+JOIN signups s ON s.user_id = c.id
+LEFT JOIN invoices i ON i.customer_id = c.id
+GROUP BY c.id
+ORDER BY spent DESC
+```
+
+- **Name the database.** `name AT @alias AS ( … )` runs the block on that open database, in its own dialect. Aliases
+  come from the connections' names and the tab's guide lists them; a block without one is a plain CTE.
+- **MongoDB in shell syntax.** A block can be a `find`, `findOne`, `aggregate`, `countDocuments` or `distinct`,
+  written as in the shell. Each top-level field becomes a column.
 
 ## Careful with your data
 
@@ -206,3 +240,7 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of Sparkle, Yams and LibYAML. Falciot Niu is an independent project, not affiliated with any of the database engines
 or products it works with.
+
+Global SQL™ was designed by xjrcode for Falciot Niu.\
+Technical specification © 2026 xjrcode.\
+[Safe Creative #2612187984264](https://www.safecreative.org/work/2612187984264-global-sql) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

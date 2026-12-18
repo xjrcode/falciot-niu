@@ -8,6 +8,7 @@
 
 ## Features
 
+- Global SQL: with two or more databases open, one query joins them whatever their engine (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, MongoDB). Each `WITH name AT @alias AS ( … )` block runs read-only on its database in that database's own SQL (MongoDB in shell syntax); the final SELECT joins the results on the Mac.
 - Engines: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV and TSV files queried with SQL, BigQuery, Redis (and Valkey), MongoDB. Niu's own drivers; nothing else to install.
 - Rows: a grid with a row panel, filters without SQL, sorting, paging, foreign keys followed in both directions, column order and chosen columns remembered per table. Export CSV, JSON and SQL INSERT; import CSV with a dry run.
 - Safety: every row edit and structure change is staged and shown as the exact statements in Review Changes before it is saved; saves run in one transaction where the engine allows it.
