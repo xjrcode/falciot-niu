@@ -125,6 +125,20 @@ final class GlobalSQLModel {
     var savedQueryID: SavedQuery.ID?
     var showThanks = false
     var onDisk = false
+    /// The final result as the Row panel and the grid show it (read-only: the rows are in the local database).
+    var rows: TableTabModel?
+    var showRowPanel = true
+    @ObservationIgnored var rowPanelWidth: CGFloat = 280
+    /// The note above the results after a sort that could not be done (as the SQL tab's).
+    var note: String?
+    /// The sort a click on a column title asked for: shown in the header once the result has that column.
+    @ObservationIgnored private var sortAsked: (name: String, ascending: Bool)?
+    /// A session that is never connected, for the Row panel's model (it reads nothing: the rows are given to it).
+    @ObservationIgnored private lazy var panelSession: DBSession = {
+        var c = ConnectionConfig()
+        c.name = "Global SQL"; c.kind = .sqlite; c.filePath = ":memory:"
+        return DBSession(config: c)
+    }()
 
     @ObservationIgnored let sources: () -> [GlobalSQLSource]
     @ObservationIgnored let store: ConnectionStore
@@ -276,6 +290,7 @@ final class GlobalSQLModel {
                 let r = rs.last(where: { !$0.columns.isEmpty }) ?? rs.last ?? ResultSet()
                 result = r
                 gridVersion += 1
+                showRows(r)
                 finalState = .done(rows: r.rows.count, seconds: Date().timeIntervalSince(t1))
                 elapsed = Date().timeIntervalSince(start)
                 onDisk = local.isOnDisk
@@ -402,12 +417,54 @@ final class GlobalSQLModel {
     }
 
     /// Clear Data: forgets every block's rows (the next run reads them all).
+    /// The Row panel's model for the final result, with the sort asked for shown in the header.
+    private func showRows(_ r: ResultSet) {
+        guard !r.columns.isEmpty, let d = panelSession.sql else { rows = nil; return }
+        let m = TableTabModel(session: panelSession, driver: d, result: r, table: nil,
+                              note: L("Read-only: a Global SQL result is not a table's rows."))
+        m.grid.version = gridVersion << 24
+        if let s = sortAsked, let i = r.columns.firstIndex(where: { $0.name == s.name }) {
+            m.grid.sorted = GridSort(column: i, ascending: s.ascending)
+        }
+        rows = m
+    }
+
+    /// A click on a column title: the column goes into the final statement's ORDER BY, in the editor (one change Undo
+    /// takes back), and the query runs again; the blocks are not read again. Refused, with a note, when the final
+    /// statement can't be rewritten (`QueryRewrite`, as the SQL tab).
+    func sort(column c: Int, ascending: Bool) {
+        rows?.grid.sortToken += 1
+        guard !running, let r = result, c < r.columns.count else { return }
+        let open = byAlias()
+        guard let q = try? GlobalSQLParser.parse(text, rules: { open[$0.lowercased()]?.rules }) else {
+            note = L("The query was not changed: the statement that gave this result is not known."); return
+        }
+        let u = Array(text.utf16)
+        var start = q.finalStart
+        while start < u.count, [9, 10, 13, 32].contains(u[start]) { start += 1 }
+        let range = NSRange(location: start, length: q.final.utf16.count)
+        guard NSMaxRange(range) <= u.count, (text as NSString).substring(with: range) == q.final else {
+            note = L("The query was not changed: the statement that gave this result is not known."); return
+        }
+        switch QueryRewrite.orderBy(q.final, column: c, names: r.columns.map(\.name), ascending: ascending, ordinal: true, dialect: .sqlite) {
+        case .refused(let why): note = why
+        case .rewritten(let new):
+            if !editor.replace(range, with: new, action: L("Change Query")) {
+                text = (text as NSString).replacingCharacters(in: range, with: new)
+            }
+            note = nil
+            sortAsked = (r.columns[c].name, ascending)
+            run()
+        }
+    }
+
     func clearData() {
         guard !running else { return }
         local?.close()
         local = nil
         loaded = [:]
         onDisk = false
+        rows = nil
         blocks = []
         finalState = nil
         result = nil
@@ -660,7 +717,7 @@ struct GlobalSQLTabView: View {
                 } primaryAction: {
                     model.run()
                 }
-                .menuStyle(.button).fixedSize()
+                .menuStyle(.button).menuIndicator(.visible).fixedSize()
                 .help("Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again")
                 .disabled(model.running)
                 Button("") { model.run() }
@@ -712,10 +769,30 @@ struct GlobalSQLTabView: View {
                 ErrorBanner(text: e) { model.error = nil }
                 Spacer()
             } else if let r = model.result, !r.columns.isEmpty {
-                DataGrid(data: GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
-                                        numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite)),
-                         callbacks: GridCallbacks(), actions: model.gridActions)
-                    .widths("globalsql|\(ObjectIdentifier(model).hashValue)", persist: false)
+                if let n = model.note {
+                    HStack(spacing: 8) {
+                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                        Text(verbatim: n).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        Spacer(minLength: 0)
+                        Button { model.note = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                            .iconControl(L("Dismiss"))
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    Divider()
+                }
+                let ed = model.rows
+                SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
+                              showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
+                    if let ed { RowDetail(model: ed, shown: model.showRowPanel).id(ObjectIdentifier(ed)) }
+                } main: {
+                    DataGrid(data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
+                                                        numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite)),
+                             selection: ed?.selection,
+                             callbacks: GridCallbacks(onSelect: { ed?.selection = $0 },
+                                                      onSort: { c, asc in model.sort(column: c, ascending: asc) }),
+                             actions: model.gridActions)
+                        .widths("globalsql|\(ObjectIdentifier(model).hashValue)", persist: false)
+                }
             } else if model.result != nil {
                 Text("The final statement returned no rows.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -746,6 +823,10 @@ struct GlobalSQLTabView: View {
                     Button("Forget Data") { model.clearData() }.help("Forget the rows read (the next run reads every block)")
                 }
                 ElapsedText(seconds: model.elapsed)
+                if model.result.map({ !$0.columns.isEmpty }) == true {
+                    Button { model.showRowPanel.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
+                        .accessibilityAddTraits(model.showRowPanel ? .isSelected : [])
+                }
             }
         }
     }

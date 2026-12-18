@@ -73,6 +73,14 @@ enum SelfTestGlobalSQL {
         _ = SelfTestForeignKeys.spin(10, until: { !m.running })
         let reused = m.blocks.allSatisfy { if case .reused = $0.state { return true }; return false }
         check(m.error == nil && reused && m.result?.rows.first?.first == "Bo", "globalsql e2e: a second Run reuses the rows read (\(m.error ?? ""))")
+        // The Row panel has the result; a click on a column title sorts by it through the final statement.
+        check(m.rows?.grid.rows.count == 2, "globalsql e2e: the Row panel's model holds the result")
+        m.sort(column: 1, ascending: true)
+        _ = SelfTestForeignKeys.spin(10, until: { !m.running })
+        check(m.note == nil && m.result?.rows.first?.first == "Bo" && m.rows?.grid.sorted == GridSort(column: 1, ascending: true),
+              "globalsql e2e: sorting by a column rewrites the final ORDER BY and runs (\(m.note ?? m.text))")
+        let reusedAgain = m.blocks.allSatisfy { if case .reused = $0.state { return true }; return false }
+        check(reusedAgain, "globalsql e2e: sorting does not read the blocks again")
         // Completion in the final statement: the blocks' columns, as read.
         let typed = m.text + "\nWHERE c."
         let items = m.complete(typed, (typed as NSString).length)?.items.map(\.text) ?? []

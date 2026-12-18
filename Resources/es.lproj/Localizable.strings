@@ -2352,3 +2352,4 @@
 "Forget Data and Run" = "Olvidar los datos y ejecutar";
 "Read the blocks that changed, reuse the rows of the others, then run the final statement (⌘↩). Its menu: forget the rows read and run, reading every block again" = "Lee los bloques que han cambiado, reutiliza las filas de los demás y ejecuta la sentencia final (⌘↩). Su menú: olvidar las filas leídas y ejecutar, leyendo de nuevo todos los bloques";
 "Blocks only read. Run reads only the blocks that changed and reuses the rows of the others; Forget Data and Run, in its menu, reads them all again." = "Los bloques solo leen. Ejecutar lee solo los bloques que han cambiado y reutiliza las filas de los demás; Olvidar los datos y ejecutar, en su menú, los vuelve a leer todos.";
+"Read-only: a Global SQL result is not a table's rows." = "Solo lectura: un resultado de Global SQL no son las filas de una tabla.";

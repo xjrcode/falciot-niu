@@ -1988,8 +1988,12 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - **Guide.** Its lines are capped (no `fixedSize`): a text that may grow to its full height makes SwiftUI's minimum
   height, measured at no width, thousands of points tall, and the window then lays the editor and the results out
   below its bottom edge.
-- **Results** are read-only in this version (no editing back, no foreign-key links). Runs go to the query history as
-  connection "Global SQL".
+- **Results** are read-only (no editing back, no foreign-key links). The Row panel shows the selected row, as in the
+  SQL tab (`RowDetail` on a `TableTabModel` given the result, over a session that is never connected); the bottom
+  bar's button shows or hides it. A click on a column title puts the column in the final statement's ORDER BY, in the
+  editor (`QueryRewrite.orderBy`, one change Undo takes back), and runs again: the blocks are reused, not read again;
+  the header shows the sort once the rows are in. A final statement it cannot rewrite gets a note instead.
+- **History.** Runs go to the query history as connection "Global SQL".
 - **Completion.** Inside a block that runs on a database: that database's tables and columns, in its dialect (none
   for MongoDB). Elsewhere (the final statement, local blocks): SQLite's, on the text with the `AT @alias` parts
   blanked so the `WITH` reads as plain SQL, with the blocks as tables; in the final statement the whole `WITH` before
