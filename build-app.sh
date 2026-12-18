@@ -150,8 +150,8 @@ FW="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$APP/Contents/Frameworks"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE" "$FW"
-# Sparkle's licence asks for its notice in every copy: NOTICE carries it, in the app's Resources.
-cp NOTICE "$APP/Contents/Resources/NOTICE"
+# Include the project licence and third-party notices before code signing.
+cp LICENSE NOTICE "$APP/Contents/Resources/"
 FWV="$FW/Versions/$(readlink "$FW/Versions/Current")"
 rm -rf "$FWV/XPCServices" "$FW/XPCServices"
 # Signed from the inside out as Sparkle's documentation does it, ad hoc like the app (no Developer ID), then the app.

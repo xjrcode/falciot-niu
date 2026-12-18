@@ -204,5 +204,5 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 ## Licence
 
-[Apache License 2.0](LICENSE). Niu.app includes Sparkle, under the MIT licence: see [NOTICE](NOTICE). Falciot Niu is an independent project, not affiliated with any of the database engines
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of Sparkle, Yams and LibYAML. Falciot Niu is an independent project, not affiliated with any of the database engines
 or products it works with.
