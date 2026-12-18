@@ -141,6 +141,13 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=changes: Change History and undo in a table tab alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "changes" {
+            try? SecretKey.save("selftest-key-ABCDE-12345")
+            SelfTestChangeHistory.run(root, check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sealed: the checks of sealed values alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sealed" {
             SelfTestSealed.run(root, check)
@@ -432,6 +439,7 @@ enum SelfTest {
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)
         SelfTestMongoStaging.run(check)
+        SelfTestChangeHistory.run(root, check)
         SelfTestMultiDB.run(check)
         SelfTestFonts.run(check)
         SelfTestImport.run(root, check)

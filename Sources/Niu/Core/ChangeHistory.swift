@@ -183,11 +183,15 @@ final class ChangeHistoryStore {
         folder.appendingPathComponent("\(Int(e.date.timeIntervalSince1970 * 1000))-\(e.id.uuidString).enc")
     }
 
+    /// The files are found by the entry's id: a date read back from a file has lost its milliseconds, so the name
+    /// `file(_:)` would give it now is not the one it was written under.
     func remove(_ ids: Set<UUID>) {
-        let gone = entries.filter { ids.contains($0.id) }
         entries.removeAll { ids.contains($0.id) }
-        let urls = gone.map(file)
-        queue.async { for u in urls { try? FileManager.default.removeItem(at: u) } }
+        let folder = folder, suffixes = Set(ids.map { "-\($0.uuidString).enc" })
+        queue.async {
+            for u in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            where suffixes.contains { u.lastPathComponent.hasSuffix($0) } { try? FileManager.default.removeItem(at: u) }
+        }
     }
 
     /// Every entry, and every file of the folder (those the key does not open too).

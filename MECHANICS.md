@@ -47,7 +47,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   document-editor changes carry a draft (`PendingChange.history`); query tabs, imports and structure changes do not.
   Each entry is one file `ChangeHistory/<ms>-<uuid>.enc` in the app's folder, AES-GCM sealed with the secrets key
   (random nonce), written owner-only on a serial queue; with no key in use nothing is recorded or read, and files the
-  key does not open are counted and left alone. Settings: `changeHistoryEnabled` (true), `changeHistoryDays` (90; 0 =
+  key does not open are counted and left alone; a removed or pruned entry's file is found by its id (a date read back
+  from the file has lost its milliseconds). `--selftest` (`SelfTestChangeHistory`, alone with
+  `NIU_SELFTEST_ONLY=changes`) checks the restore statements, the conflict check, the sealed files and pruning, and
+  undo in a table tab. Settings: `changeHistoryEnabled` (true), `changeHistoryDays` (90; 0 =
   for ever, pruned at load and on change), `changeHistoryOff` (connection ids not recorded).
   The tab (one per database: the row `changes` first in each database of the sidebar, or a table's Show Change
   History, which filters on it; its Database filter can widen it to the connection) restores only entries
