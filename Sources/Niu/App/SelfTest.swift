@@ -158,6 +158,13 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=mcp: the MCP server's checks alone (live with NIU_MCP_TEST and the NIU_MCP_*_URL servers).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "mcp" {
+            try? SecretKey.save("selftest-key-ABCDE-12345")
+            SelfTestMCP.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sealed: the checks of sealed values alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sealed" {
             SelfTestSealed.run(root, check)
