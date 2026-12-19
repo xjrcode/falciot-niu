@@ -285,13 +285,15 @@ data and another for code, and optional **Liquid Glass** panels (Settings › Ap
 Download the `.dmg` (or the `.zip`) from the [latest release](https://github.com/xjrcode/falciot-niu/releases/latest),
 open it and drag Niu to Applications. Requires macOS 26 or later on Apple silicon.
 
-Check the release notes for Apple notarisation status. Local builds use an ad hoc signature.
+Niu is signed with a Developer ID and notarised by Apple, so macOS opens it without a warning. Builds you make
+yourself are signed ad hoc unless you pass a signing identity ([MECHANICS.md](MECHANICS.md), "Signing and notarization").
 
 ### Updates
 
 Niu can update itself, with [Sparkle](https://sparkle-project.org): Niu › Check for Updates…, or once a day if you say
 yes when Niu asks on its second launch (Settings › General changes it). Only a new version is offered, never a rebuild
-of the one you have, and only a download signed with Niu's own update key is installed.
+of the one you have, and only a download signed with Niu's own update key is installed. Each
+update is signed and notarised like the first download.
 The update window lists what changed in that version and in every version since the one you have.
 
 ## Build it yourself

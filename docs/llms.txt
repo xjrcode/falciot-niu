@@ -2,7 +2,7 @@
 
 > Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV files, BigQuery, Redis, MongoDB, Steampipe and Pawrly, and for Business Central, OData and GraphQL APIs. Connections are plain YAML files in a folder the user chooses. No Niu account or Niu telemetry.
 
-- Platform: macOS 26 or later, Apple silicon. Check the release notes for signing and notarisation status. Optional updates via Sparkle.
+- Platform: macOS 26 or later, Apple silicon. Signed with a Developer ID and notarised by Apple. Optional updates via Sparkle.
 - Price and licence: free, Apache License 2.0. Bundled component licences (Falciot Core, Sparkle, Yams, LibYAML, DuckDB and its libraries, including Apache Thrift, OpenSSL and curl) in NOTICE.
 - Languages: English, Spanish, Catalan.
 

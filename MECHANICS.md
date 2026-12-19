@@ -3551,12 +3551,13 @@ Sparkle's standard windows. Code: `Sources/Niu/App/Updates.swift`; build: `build
   (`tools/update-key.swift verify`). Without the secret (forks, pull requests, a repository without it) the app is
   built and published as before, with no appcast, and an `appcast.xml` an earlier run left on that release is removed.
 - In the app: `SUVerifyUpdateBeforeExtraction` makes Sparkle check the EdDSA signature of the zip before unzipping
-  it. A zip changed after signing, or signed with another key, is refused (end-to-end test below). Niu is signed ad
-  hoc, so Sparkle cannot compare a Developer ID; from its source (`SUUpdateValidator.m`), a valid EdDSA signature is
-  required and the new app's own code signature must be valid.
+  it. A zip changed after signing, or signed with another key, is refused (end-to-end test below). From Sparkle's
+  source (`SUUpdateValidator.m`), a valid EdDSA signature is required and the new app's own code signature must be
+  valid; releases are signed with a Developer ID and notarised by CI ("Signing and notarization"), a local or fork
+  build ad hoc.
 - The Sparkle framework is copied by `build-app.sh` from the SwiftPM artifact into `Contents/Frameworks` with
   `ditto` (symlinks kept), without its XPC services (only sandboxed apps need them, per Sparkle's documentation),
-  and signed ad hoc from the inside out as that documentation shows (`Autoupdate`, `Updater.app`, the framework,
+  and signed (ad hoc, or with `SIGN_IDENTITY`) from the inside out as that documentation shows (`Autoupdate`, `Updater.app`, the framework,
   then the app; `codesign --verify --deep --strict` must pass). The rpath `@executable_path/../Frameworks` comes from
   `Package.swift`. Sparkle's English, Spanish and Catalan texts ship with it (`CFBundleLocalizations` lists all three).
 
@@ -3583,10 +3584,11 @@ one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip 
 (4005); the real 0.3 → downloaded, "installed on quit"; after quitting, the copy in place was 0.3 (build 102), passed
 `codesign --verify --deep --strict`, and started again reporting 0.3.
 
-### What a person sees (ad-hoc signed, not notarised)
+### What a person sees
 
-- First install: the downloaded app is quarantined, and Gatekeeper blocks it until "Open Anyway" (or
-  `xattr -dr com.apple.quarantine`), as before.
+- First install: a release is signed with a Developer ID and notarised with its ticket stapled, so Gatekeeper opens
+  it after the usual first-launch question. A build signed ad hoc (a fork, a local build) is blocked until
+  "Open Anyway" (or `xattr -dr com.apple.quarantine`).
 - An update: Sparkle downloads the zip itself and removes the quarantine attribute from the new app before moving it
   into place (`SUPlainInstaller.m`, `releaseItemFromQuarantineAtRootURL`), so the updated app opens without that
   prompt. Seen in the test: the installed copy had no quarantine attribute (the copy it replaced had none either, so
@@ -3623,9 +3625,9 @@ one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip 
   - Sealing is deterministic (the nonce comes from a keyed hash of the place and the value): the same value in the same
     place gives the same text, so someone who sees two versions of a file can tell whether a password changed, never
     what it is.
-  - The app is signed ad hoc, not with a Developer ID, and not notarized: macOS can't tell a rebuilt or modified copy
-    from the original, and the key and connections are open to any binary run as this user.
-  - Updates are trusted by their EdDSA signature alone (there is no Developer ID to compare): whoever holds the
+  - Releases are signed with a Developer ID and notarised, but the key and connections are files open to any binary
+    run as this user, signed or not.
+  - Sparkle trusts an update by its EdDSA signature (and the new app's valid code signature): whoever holds the
     `SPARKLE_PRIVATE_KEY` secret can publish a version every copy with automatic updates installs ("Updates").
 
 ## Identifier
