@@ -775,6 +775,7 @@ private struct SpaceItems: View {
             case .sql: sql
             case .mongo: mongo
             case .redis: redis
+            case .api: api
             }
         }
     }
@@ -864,6 +865,14 @@ private struct SpaceItems: View {
         }
         .help(r.kind.title + " " + r.signature + (r.result.isEmpty ? "" : " → " + r.result))
         .sidebarRow(tag("routine:\(r.id)"))
+    }
+
+    /// An API (Business Central): the company picker (its schemas), then the entity sets of the family as tables.
+    @ViewBuilder private var api: some View {
+        let tables = filtered(space.items)
+        if !space.schemas.isEmpty { SchemaSwitcherRow(space: space).sidebarLeveled() }
+        if space.itemsError != nil || space.items.isEmpty { listState(empty: L("No tables")) }
+        ForEach(tables) { t in tableRow(t) }
     }
 
     @ViewBuilder private var mongo: some View {
@@ -961,6 +970,7 @@ private struct SpaceItems: View {
         case .sql: return space.items.count + space.routines.count
         case .mongo: return space.items.count
         case .redis: return space.queues.count
+        case .api: return space.items.count
         }
     }
 }
@@ -1066,7 +1076,7 @@ private struct ItemMenu: View {
         } else if local.hasPrefix("table:"), let t = space.items.first(where: { "table:\($0.id)" == local }) {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Copy Name") { copyToPasteboard(t.name) }
-            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
+            if !space.kind.isAPI { Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) } }
             if let d = space.session.sql {
                 Button("New Query: SELECT") {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)
@@ -1089,7 +1099,7 @@ private struct ItemMenu: View {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Open in Shell") { model.openMongoShell("db.getCollection('\(t.name)').find({})", in: space) }
             Button("Copy Name") { copyToPasteboard(t.name) }
-            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
+            if !space.kind.isAPI { Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) } }
             Divider()
             // Views and system collections have nothing of their own to copy: the items say why instead.
             if let why = Self.copyRefusal(t) {
@@ -1455,6 +1465,8 @@ private struct NewObjectMenu: View {
                 Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
             case .redis:
                 Button { model.openQueryTab(in: space) } label: { Label(L("New Query Tab"), systemImage: "terminal") }
+            case .api:
+                Button { space.refreshObjects() } label: { Label(L("Reload the Tables"), systemImage: "arrow.clockwise") }
             }
         } label: { Image(systemName: "plus") }
         .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize()

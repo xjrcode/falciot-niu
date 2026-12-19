@@ -1,8 +1,8 @@
 import Foundation
 
-/// Every kind of database the app can open.
+/// Every kind of connection the app can open: the databases, then the APIs shown as one (Business Central).
 enum DBKind: String, Codable, CaseIterable, Identifiable {
-    case postgres, mysql, mariadb, sqlserver, sqlite, csv, bigquery, redis, mongo
+    case postgres, mysql, mariadb, sqlserver, sqlite, csv, bigquery, redis, mongo, businesscentral
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
         case .bigquery: return "BigQuery"
         case .redis: return "Redis"
         case .mongo: return "MongoDB"
+        case .businesscentral: return "Business Central"
         }
     }
 
@@ -35,6 +36,7 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
         case .bigquery: return "Bq"
         case .redis: return "Re"
         case .mongo: return "Mg"
+        case .businesscentral: return "BC"
         }
     }
 
@@ -51,7 +53,13 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
 
     /// Databases reached through a file on this Mac.
     var isFileBased: Bool { self == .sqlite || self == .csv }
-    var isSQL: Bool { self != .redis && self != .mongo }
+    var isSQL: Bool { self != .redis && self != .mongo && !isAPI }
+    /// An API read as a database (Business Central: its API families are the databases, its companies the schemas,
+    /// its entity sets the tables), listed apart from the databases in the connection editor.
+    var isAPI: Bool { self == .businesscentral }
+    /// The kinds of the editor's first row, and of its second.
+    static var databaseKinds: [DBKind] { allCases.filter { !$0.isAPI } }
+    static var apiKinds: [DBKind] { allCases.filter(\.isAPI) }
 }
 
 /// Colour tag shown on a connection.
@@ -111,6 +119,10 @@ struct ConnectionConfig: Identifiable, Hashable {
         switch kind {
         case .sqlite, .csv: return (filePath as NSString).abbreviatingWithTildeInPath
         case .bigquery: return opt("bigquery.project", "project")
+        case .businesscentral:
+            let env = opt(BusinessCentralDriver.environmentOption, "production")
+            return opt(BusinessCentralDriver.rootOption).isEmpty ? opt(BusinessCentralDriver.tenantOption, "tenant") + " / " + env
+                : opt(BusinessCentralDriver.rootOption)
         case .mongo where !opt("mongo.uri").isEmpty: return MongoURIRedactor.redact(opt("mongo.uri"))
         default:
             let db = database.isEmpty ? "" : " : \(database)"

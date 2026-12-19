@@ -18,6 +18,8 @@ enum TabContent {
     /// Global SQL: one query over several open databases (`GlobalSQLTab.swift`).
     case globalSQL(GlobalSQLModel)
     case changes(ChangeHistoryTabModel)
+    /// A table of an API connection (Business Central), read with OData's options (`ODataTableTab.swift`).
+    case odata(ODataTableModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -294,6 +296,8 @@ final class WorkspaceModel {
             }
         case .mongo:
             if screenshotScript, let c = s.items.first(where: { $0.kind == .collection }) { openCollection(c.name, in: s) }
+        case .api:
+            if screenshotScript, let t = s.items.first(where: { $0.name == "customers" }) ?? s.items.first { openTable(t, in: s) }
         }
     }
 
@@ -327,8 +331,8 @@ final class WorkspaceModel {
                     await s.load()
                 } catch { s.state = .failed(error.localizedDescription) }
             }
-        } else if kind == .mongo {
-            // Every MongoDB command names its database: the one connection serves them all.
+        } else if kind == .mongo || kind.isAPI {
+            // Every MongoDB command names its database, every API request its family: the one connection serves them all.
             s = DatabaseSpace(name: name, session: session, ownsSession: false, isPrimary: false, isOpen: true, workspace: self)
             spaces.append(s)
             Task { await s.connect() }
@@ -426,6 +430,10 @@ final class WorkspaceModel {
                 }
                 primary.rename(name)
             }
+        case .api(let d):
+            // The API families are the databases; the primary space is the standard API.
+            databases = ((try? await session.perform { try d.families() }) ?? [.standard("v2.0"), .webServices]).map(\.path)
+            if primary.name.isEmpty { primary.rename(databases.first ?? "api/v2.0") }
         case .redis(let d):
             redisDBs = (try? await session.perform { try d.databases() }) ?? []
             databases = redisDBs.map { "db\($0.index)" }
@@ -573,6 +581,16 @@ final class WorkspaceModel {
     /// tab opened by following a foreign key starts with that filter applied.
     func openTable(_ t: TableRef, link: [LinkFilter.Condition]? = nil, in space: DatabaseSpace? = nil) {
         let s = target(space)
+        if let api = s.session.api {
+            // The tab follows the company picked in the sidebar (`DatabaseSpace.switchSchema`).
+            let company = s.currentSchema
+            open("table:\(t.id)", in: s, title: t.name, icon: SidebarObjectKind.of(t).symbol) {
+                let m = ODataTableModel(session: s.session, driver: api, database: s.name, company: company, table: t.name)
+                m.open()
+                return .odata(m)
+            }
+            return
+        }
         guard let d = s.session.sql else { return }
         open("table:\(t.id)", in: s, title: t.name, icon: SidebarObjectKind.of(t).symbol) {
             let m = TableTabModel(session: s.session, driver: d, table: t, link: link)
@@ -715,6 +733,8 @@ final class WorkspaceModel {
             tabs.append(t); selectedTab = t.id
         case .mongo: openMongoShell(initial, in: s)
         case .redis: openRedisConsole(in: s)
+        // An API has no console: its tables are read with their own options.
+        case .api: break
         }
     }
 
@@ -1144,7 +1164,7 @@ final class WorkspaceModel {
                 case .mongo(let d):
                     let db = s.name
                     try await s.session.perform(origin: .user) { try d.dropCollection(db: db, name: t.name) }
-                case .redis: break
+                case .redis, .api: break
                 }
                 tabs.removeAll { $0.key == s.key("table:\(t.id)") || $0.key == s.key("coll:\(t.name)") }
                 selectedTab = tabs.last?.id

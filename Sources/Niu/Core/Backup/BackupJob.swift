@@ -19,6 +19,7 @@ enum BackupSupport {
         case .bigquery: return L("Backups are not available for BigQuery.")
         case .csv: return L("A CSV connection is its files: copy them instead.")
         case .redis: return L("Backups are not available for Redis.")
+        case .businesscentral: return L("Backups are not available for Business Central.")
         }
     }
 
@@ -261,6 +262,8 @@ enum BackupJob {
                     }
                 case .redis:
                     throw DBError(BackupSupport.reason(.redis) ?? "")
+                case .api:
+                    throw DBError(BackupSupport.reason(.businesscentral) ?? "")
                 }
             case .tool:
                 guard let tool = r.tool else { throw DBError(L("No tool was chosen.")) }
@@ -358,6 +361,8 @@ enum BackupJob {
                     if o.cancelled { result.ending = .cancelled } else if let e = o.error { result.ending = .failed(e) }
                 case .redis:
                     throw DBError(BackupSupport.reason(.redis) ?? "")
+                case .api:
+                    throw DBError(BackupSupport.reason(.businesscentral) ?? "")
                 }
             case .tool:
                 guard let tool = r.tool else { throw DBError(L("No tool was chosen.")) }
@@ -417,6 +422,7 @@ extension DBSession {
         case .sql(let d): return d.tap
         case .mongo(let d): return d.tap
         case .redis(let d): return d.tap
+        case .api(let d): return d.tap
         }
     }
 }

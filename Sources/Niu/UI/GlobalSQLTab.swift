@@ -53,7 +53,7 @@ extension MainModel {
         let aliases = GlobalSQLAlias.make(found.map { ($0.1.name, $0.0.name, $0.2) })
         return zip(found, aliases).map { f, a in
             GlobalSQLSource(alias: a, connectionName: f.1.name, database: f.0.name, kind: f.0.kind, tag: f.1.tag,
-                            session: f.0.session, catalog: f.0.catalog)
+                            session: f.0.session, catalog: f.0.catalog, schema: f.0.kind.isAPI ? f.0.currentSchema : nil)
         }
     }
 }
@@ -179,6 +179,8 @@ final class GlobalSQLModel {
             let body: String
             if src.kind == .mongo {
                 body = "db.collection.find({}, { _id: 1, name: 1 })"
+            } else if src.kind.isAPI {
+                body = "GET customers?$select=number,displayName"
             } else if let t = src.catalog.tables.first(where: { !$0.isView }) {
                 let table = (t.schema.map { d.quoteIdent($0) + "." } ?? "") + d.quoteIdent(t.name)
                 let cols = t.columns.prefix(4).map { d.quoteIdent($0) }.joined(separator: ", ")

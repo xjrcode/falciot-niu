@@ -6,6 +6,8 @@ enum Backend {
     case sql(SQLDriver)
     case mongo(MongoDriver)
     case redis(RedisDriver)
+    /// An API read as a database (Business Central).
+    case api(BusinessCentralDriver)
 }
 
 /// One open connection. All database work runs on its own serial queue, one call at a time,
@@ -127,6 +129,7 @@ final class DBSession: @unchecked Sendable {
         case .bigquery: backend = .sql(BigQueryDriver(config: driverConfig))
         case .mongo: backend = .mongo(MongoDriver(config: driverConfig, proxyPort: plan?.socksPort))
         case .redis: backend = .redis(RedisDriver(config: driverConfig))
+        case .businesscentral: backend = .api(BusinessCentralDriver(config: driverConfig))
         }
         // Before any work is queued, so this happens before everything that runs on `queue`.
         tap.recorder = recorder
@@ -144,12 +147,13 @@ final class DBSession: @unchecked Sendable {
         case .sql(let d): return d.tap
         case .mongo(let d): return d.tap
         case .redis(let d): return d.tap
+        case .api(let d): return d.tap
         }
     }
 
     /// SSH applies to network servers only; files (SQLite, CSV) and BigQuery (web requests) ignore it.
     static func tunnels(_ c: ConnectionConfig) -> Bool {
-        c.ssh.enabled && !c.kind.isFileBased && c.kind != .bigquery
+        c.ssh.enabled && !c.kind.isFileBased && c.kind != .bigquery && !c.kind.isAPI
     }
 
     /// Local port the drivers use when tunnelled (for checks and display); for MongoDB, the -L port of the official
@@ -177,6 +181,7 @@ final class DBSession: @unchecked Sendable {
     var sql: SQLDriver? { if case .sql(let d) = backend { return d }; return nil }
     var mongo: MongoDriver? { if case .mongo(let d) = backend { return d }; return nil }
     var redis: RedisDriver? { if case .redis(let d) = backend { return d }; return nil }
+    var api: BusinessCentralDriver? { if case .api(let d) = backend { return d }; return nil }
 
     func connect() async throws {
         // A secret the key did not open is never sent in place of the real one: refused before any ssh or socket.
@@ -189,6 +194,7 @@ final class DBSession: @unchecked Sendable {
                 case .sql(let d): try d.connect()
                 case .mongo(let d): try d.connect()
                 case .redis(let d): try d.connect()
+                case .api(let d): try d.connect()
                 }
             } catch {
                 // The driver only sees a dropped connection when the SSH server can't reach the database.
@@ -236,7 +242,7 @@ final class DBSession: @unchecked Sendable {
     /// connection. Files (SQLite, CSV) and BigQuery (plain web requests) need nothing. Runs on `queue`.
     private func startKeepAlive() {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !closed, !config.kind.isFileBased, config.kind != .bigquery else { return }
+        guard !closed, !config.kind.isFileBased, config.kind != .bigquery, !config.kind.isAPI else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         let every = DispatchTimeInterval.seconds(Self.keepAliveSeconds)
         t.schedule(deadline: .now() + every, repeating: every, leeway: .seconds(2))
@@ -250,6 +256,7 @@ final class DBSession: @unchecked Sendable {
             case .sql(let d): _ = try? d.execute("SELECT 1")
             case .mongo(let d): _ = try? d.runCommand(BSONDocument([("ping", .int32(1))]), db: "admin")
             case .redis(let d): _ = try? d.command(["PING"])
+            case .api: break
             }
         }
         keepAlive?.cancel()
@@ -275,6 +282,7 @@ final class DBSession: @unchecked Sendable {
             case .sql(let d): d.close()
             case .mongo(let d): d.close()
             case .redis(let d): d.close()
+            case .api(let d): d.close()
             }
             // After the drivers so their goodbye still goes through; the last session of the connection to close
             // terminates ssh.

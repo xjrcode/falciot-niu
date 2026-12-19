@@ -496,6 +496,9 @@ enum SelfTestSSH {
                 let (info, on, primary) = try await session.perform { (try d.serverInfo(), d.connectedTo ?? "?", d.hello["isWritablePrimary"] == .bool(true)) }
                 print("mongo version: \(info["version"].map { "\($0)" } ?? "?")")
                 print("mongo server: \(on)\(primary ? " (primary)" : "")")
+            case .api(let d):
+                let n = try await session.perform { try d.companies().count }
+                print("business central companies: \(n)")
             }
         } catch {
             print("QUERY FAILED: \(error.localizedDescription)")

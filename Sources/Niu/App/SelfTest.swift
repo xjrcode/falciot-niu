@@ -52,6 +52,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=bc: the Business Central connection alone (a loopback fake server).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "bc" {
+            SelfTestBusinessCentral.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=updates: the updater's checks alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "updates" {
             SelfTestUpdates.run(check)
@@ -484,6 +490,7 @@ enum SelfTest {
         SelfTestForeignKeys.run(root, check)
         SelfTestHistory.run(root, check)
         SelfTestGlobalSQL.run(check)
+        SelfTestBusinessCentral.run(check)
         SelfTestStructure.run(root, check)
         SelfTestStructureLive.run(check)
         SelfTestTableInfo.run(root, check)

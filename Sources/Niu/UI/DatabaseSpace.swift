@@ -129,6 +129,16 @@ final class DatabaseSpace: Identifiable {
     // Driver state is written on the session queue, so it is read inside `session.perform` only.
 
     func loadSchemas() async {
+        if case .api(let d) = session.backend {
+            // The companies are the schemas of every API family; the connection's own company first, else the first.
+            let list = (try? await session.perform { try d.companies() }) ?? []
+            schemas = list.map(\.schema)
+            let preferred = session.config.opt(BusinessCentralDriver.companyOption)
+            if currentSchema == nil || !schemas.contains(currentSchema!) {
+                currentSchema = schemas.contains(preferred) ? preferred : schemas.first
+            }
+            return
+        }
         guard case .sql(let d) = session.backend else { return }
         if kind == .bigquery {
             // The dataset is the space: its tables, nothing else.
@@ -181,6 +191,10 @@ final class DatabaseSpace: Identifiable {
                 let cols = try await session.perform { try d.listCollections(db: db) }
                 applied(generation, .success(cols.map { TableRef(schema: db, name: $0.name, kind: $0.type == "view" ? .view : ($0.name.hasPrefix("system.") ? .system : .collection)) }))
             } catch { applied(generation, .failure(error)) }
+        case .api(let d):
+            let db = name
+            guard !db.isEmpty else { return }
+            do { applied(generation, .success(try await session.perform { try d.tables(db) })) } catch { applied(generation, .failure(error)) }
         case .redis(let d):
             let prefixes = workspace?.queuePrefixes ?? ["bull"]
             let service = BullService(redis: d)
@@ -212,6 +226,8 @@ final class DatabaseSpace: Identifiable {
             switch t.content {
             case .sequences(let m): m.reload()
             case .enumTypes(let m): m.reload()
+            // An API's tables are the company's: they read the new company's rows.
+            case .odata(let m): m.company = s; m.reload()
             default: break
             }
         }

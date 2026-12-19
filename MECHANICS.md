@@ -635,7 +635,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Connection editor
 
-- A sheet: kind (nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
+- A sheet: kind (two rows under the headings Databases and APIs; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
   secondary text under "Redis", `DBKind.alsoCovers`, since the kind connects to both: nothing else is named or stored
   for it; every tile is 64 pt tall with its badge and name at the same place from the top), then cards. Connection: name, group (free text with the groups in use as
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
@@ -2657,6 +2657,54 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   metadata through tables.get / tables.list, which take no location.
 - Checked offline only (the request bodies, paths, the location choice and the error recognition), not against
   BigQuery.
+
+## Business Central
+
+An API read as a database: the connection is under "APIs" in the connection editor (a second row of kinds, below
+the databases; `DBKind.apiKinds`), and the sidebar shows it with the shapes of a database. Code:
+`Drivers/BusinessCentralDriver.swift`, `UI/ODataTableTab.swift`; the OData and catalogue pieces it shares with Falciot
+Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `BusinessCentral`).
+
+- The shapes: each API family is a database (the standard API `api/v2.0` and its other versions, each extension's API
+  `api/<publisher>/<group>/<version>` as `apiRoutes` lists them, and the web services `ODataV4`); each company of the
+  environment is a schema (the sidebar's schema picker, which reads the same in every family); each entity set of the
+  family's `$metadata` is a table (in the web services: the published pages and queries under `Company`). The
+  family's columns are the entity type's properties, its key marked; navigation properties are not columns but
+  `$expand` choices. `$metadata` and the companies are read once per connection.
+- Sign-in: OAuth 2.0 client credentials of a Microsoft Entra app registration (client id in the User field, client
+  secret in the Password field, kept as every password is). Token from
+  `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token` with the scope
+  `https://api.businesscentral.dynamics.com/.default`, kept until a minute before it expires. Advanced: another root
+  (`bc.root`, for an on-premises server), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
+  (`bc.pageSize`, 500). Other options: `bc.tenant`, `bc.environment` (`production`), `bc.company` (the company shown
+  first). The token and the secret only go over https, or plain http to this Mac (`BusinessCentralDriver.secure`: a
+  local test server); a root or token URL elsewhere over http is refused before any request. A failed sign-in shows
+  Entra's own `error_description` (its first line), never the body sent.
+- Every read is a GET with `Data-Access-Intent: ReadOnly` and the bearer token; redirects are not followed (the token
+  would go with them). Failed answers are worded by status (401, 403, 404, a redirect) with the server's OData
+  `error.message`. The query log has a line per request (the path after the root; the token request as `POST` and its
+  address without query).
+- A table opens as an OData tab: `$filter`, `$orderby`, `$expand` and a `$select` menu of the entity's columns; Run
+  (⌘Return, or Return in a field) reads the first page with them. A click on a column title orders by it on the
+  server. Paging is the server's: the first read asks `Prefer: odata.maxpagesize=<rows per page>`, and Load More reads
+  the page `@odata.nextLink` names, Load All every page left (Stop stops it; the rows read stay). `$skip`/`$top` are
+  not used: OData recommends following the server's links. A next link is followed only on the server of the first
+  read, without credentials in it, not read before, and at most 2,000 pages (`OData.nextPage`); one that fails those
+  checks is an error. A later page with a key the earlier ones lacked (an expanded relation) widens the grid. Rows are
+  read only: each row's `@odata.etag` is kept for a later edit, not used yet.
+- Choosing another company in the sidebar reads the open tabs' rows again in that company.
+- Global SQL reads it: a block is `GET <table>?<options>` (`WITH c AT @bc AS (GET customers?$filter=balance gt 0)`),
+  read in the open family and company, every page up to the row limit; any other method is refused before a request.
+  The options are percent-encoded once (what is already encoded stays so). Column types come from `$metadata`
+  (`BusinessCentralDriver.typeClass`).
+- The MCP server's `list_tables` lists the families, companies and tables, `describe_table` an entity's columns, key
+  and relations; `run_query` does not read it.
+- Not offered: query tabs, backups, Change History, SSH tunnels.
+- Checked against a fake server on a loopback port (the self-test: invented companies, `$metadata` and rows), not
+  against a Business Central environment. Taken from Microsoft's documentation and not verified here: the
+  `apiRoutes` endpoint (`api/microsoft/runtime/beta/companies(<id>)/apiRoutes`; when it cannot be read, the standard
+  API and the web services are listed alone), the `Data-Access-Intent` header and the web services' `Company('<name>')`
+  addresses.
 
 ## Backup and restore
 

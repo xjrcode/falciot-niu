@@ -170,6 +170,8 @@ struct GlobalSQLSource {
     /// The open database's own session: the run opens one beside it (same settings, same SSH tunnel).
     var session: DBSession
     var catalog: SchemaCatalog
+    /// The open schema: an API connection's company (Business Central), which its blocks read.
+    var schema: String? = nil
 
     var rules: GlobalSQLParser.Rules {
         kind == .mongo ? .mongo : .sql(Self.dialect(kind))
@@ -232,6 +234,17 @@ enum GlobalSQLReader {
                 var db = database.isEmpty ? d.defaultDatabase : database
                 let r = try MongoShell.run(body, driver: d, db: &db, defaultLimit: limit + 1, readOnly: true)
                 return try flat(r, limit: limit)
+            }
+        }
+        if kind.isAPI {
+            // `GET <table>?<options>` in the open family and company, every page up to the row limit.
+            let company = source.schema
+            return try await session.perform(origin: .user) { () throws -> GlobalSQLRead in
+                guard case .api(let d) = session.backend else { throw DBError("Not an API connection") }
+                let (cols, rows) = try d.block(body, database: database, company: try d.company(named: company), maxRows: limit, cancelled: cancelled)
+                if rows.count > limit { throw LimitExceeded(limit: limit) }
+                guard !cols.isEmpty else { throw DBError(L("It returned no columns: a block must return rows (a SELECT).")) }
+                return GlobalSQLRead(columns: cols.map { ($0.name, BusinessCentralDriver.typeClass($0.typeName)) }, rows: rows)
             }
         }
         guard kind.isSQL else { throw DBError(String(format: L("%@ cannot be read by Global SQL yet."), kind.title)) }

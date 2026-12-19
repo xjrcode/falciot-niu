@@ -165,6 +165,13 @@ struct MCPTools {
                             "database": d.currentDB,
                             "databases": try d.databases().filter { $0.keys > 0 || $0.index == d.currentDB }.map { ["index": $0.index, "keys": $0.keys] },
                             "keys": info.map { ["key": $0.key, "type": $0.type, "ttl_ms": $0.ttlMs] as [String: Any] }] as [String: Any]
+                case .api(let d):
+                    // The API families are the databases, the companies the schemas, the entity sets the tables.
+                    let families = try d.families().map(\.path)
+                    let db = database ?? families.first ?? "api/v2.0"
+                    return ["note": "Business Central read as a database: each API family is a database, each company a schema, each entity set a table. Rows are read in Niu, not through run_query.",
+                            "database": db, "databases": families, "schemas": try d.companies().map(\.schema),
+                            "tables": try d.tables(db).map { ["name": $0.name, "type": "table"] }] as [String: Any]
                 }
             }
         }
@@ -230,6 +237,14 @@ struct MCPTools {
                     }
                     return ["key": name, "database": d.currentDB, "type": info.type, "ttl_ms": info.ttlMs,
                             "length": try d.length(key: name, type: info.type)] as [String: Any]
+                case .api(let d):
+                    let first = try d.families().first?.path ?? "api/v2.0"
+                    let db = database ?? first
+                    let e = try d.entity(db, name)
+                    return ["table": name, "database": db,
+                            "columns": try d.columns(db, name).map { ["name": $0.name, "type": $0.type, "nullable": $0.nullable, "primary_key": $0.isPrimaryKey] as [String: Any] },
+                            "primary_key": e.type.key,
+                            "relations": e.type.navigation.map { ["name": $0.name, "type": $0.type] }] as [String: Any]
                 }
             }
         }

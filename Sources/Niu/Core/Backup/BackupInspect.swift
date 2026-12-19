@@ -79,7 +79,7 @@ enum BackupInspect {
         case .mongo(let m):
             let infos = try await s.perform(origin: .app) { try m.listCollections(db: database) }
             return tally(infos.filter { !$0.name.hasPrefix("system.") }.map { ($0.type == "view" ? "v" : "t", $0.name) })
-        case .redis:
+        case .redis, .api:
             return Target()
         }
     }

@@ -19,6 +19,7 @@ let package = Package(
             name: "Niu",
             dependencies: [
                 .product(name: "FalciotDates", package: "falciot-core"),
+                .product(name: "FalciotBusinessCentral", package: "falciot-core"),
                 "Yams", "NiuSQLiteShim", .product(name: "Sparkle", package: "Sparkle")
             ],
             path: "Sources/Niu",

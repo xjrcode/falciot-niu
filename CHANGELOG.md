@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.4.0
+
+- **Business Central as a connection.** A new row of connection kinds, APIs, has Business Central: its API families show as databases, its companies as schemas and its entity sets as tables. A table opens with OData's `$filter`, `$orderby`, `$expand` and `$select`, and the rows come page by page as the server pages them: Load More reads the next page, Load All every page. It signs in with a Microsoft Entra app registration and only reads.
+- **Global SQL reads Business Central.** A block on a Business Central connection is a GET, `WITH c AT @bc AS (GET customers?$filter=balance gt 0)`, and its rows join those of any database.
+
 ## 0.3.9
 
 - **Global SQL: one query over several databases.** With two or more databases open, a Global SQL tab joins them in one query, whatever their engine: each `WITH name AT @alias AS ( … )` block runs on its database in that database's own SQL (MongoDB in shell syntax) and the final SELECT joins the results. Run's menu runs the query again reading every database afresh. The results have the Row panel and sort by a click on a column title.

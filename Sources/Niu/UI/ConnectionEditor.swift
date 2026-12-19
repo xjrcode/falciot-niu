@@ -42,7 +42,7 @@ struct ConnectionEditor: View {
                         }
                     }
                     fields
-                    if !config.kind.isFileBased && config.kind != .bigquery { sshCard.id("ssh") }
+                    if !config.kind.isFileBased && config.kind != .bigquery && !config.kind.isAPI { sshCard.id("ssh") }
                 }
                 .padding(20)
             }
@@ -105,7 +105,7 @@ struct ConnectionEditor: View {
         if c.name.isEmpty {
             c.name = c.kind.isFileBased ? (c.filePath as NSString).lastPathComponent : c.kind.title
         }
-        if c.kind.isFileBased || c.kind == .bigquery { c.ssh.enabled = false }
+        if c.kind.isFileBased || c.kind == .bigquery || c.kind.isAPI { c.ssh.enabled = false }
         return Self.movingConnectionString(c)
     }
 
@@ -121,9 +121,19 @@ struct ConnectionEditor: View {
         return c
     }
 
+    /// The databases on one row, the APIs read as a database (Business Central) on another, each under its heading.
     private var kindPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Databases").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            kindRow(DBKind.databaseKinds)
+            Text("APIs").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
+            kindRow(DBKind.apiKinds)
+        }
+    }
+
+    private func kindRow(_ kinds: [DBKind]) -> some View {
         HStack(spacing: 2) {
-            ForEach(DBKind.allCases) { k in
+            ForEach(kinds) { k in
                 let selected = config.kind == k
                 Button {
                     let oldDefault = config.kind.defaultPort
@@ -153,7 +163,7 @@ struct ConnectionEditor: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func option(_ key: String, _ fallback: String = "") -> Binding<String> {
@@ -225,6 +235,51 @@ struct ConnectionEditor: View {
                     Spacer()
                 }
                 Text("For TLS, from the server fields or the connection string (unless it sets tlsCAFile or tlsInsecure). Without a CA file the certificate must come from an authority this Mac trusts; its name is always checked against the server's.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
+            }
+        case .businesscentral:
+            EditorCard(title: L("Business Central")) {
+                FieldRow(L("Tenant")) {
+                    TextField("", text: option(BusinessCentralDriver.tenantOption), prompt: Text("Directory id or domain, e.g. contoso.onmicrosoft.com"))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Environment")) {
+                    TextField("", text: option(BusinessCentralDriver.environmentOption), prompt: Text(verbatim: "production")).textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Company")) {
+                    TextField("", text: option(BusinessCentralDriver.companyOption), prompt: Text("Optional: the company shown first (its name)"))
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            EditorCard(title: L("App registration (Microsoft Entra)")) {
+                FieldRow(L("Client ID")) {
+                    TextField("", text: $config.user, prompt: Text(verbatim: "00000000-0000-0000-0000-000000000000")).textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Client secret")) {
+                    SecureField("", text: $config.password, prompt: Text("Asked when connecting if empty")).textFieldStyle(.roundedBorder)
+                }
+                Text("Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Niu only reads.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
+            }
+            EditorCard(title: L("Advanced")) {
+                FieldRow(L("Root URL")) {
+                    TextField("", text: option(BusinessCentralDriver.rootOption), prompt: Text("Optional: another server than the online service"))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Token URL")) {
+                    TextField("", text: option(BusinessCentralDriver.tokenURLOption), prompt: Text(verbatim: "https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token"))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Scope")) {
+                    TextField("", text: option(BusinessCentralDriver.scopeOption), prompt: Text(verbatim: "https://api.businesscentral.dynamics.com/.default"))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Rows per page")) {
+                    TextField("", text: option(BusinessCentralDriver.pageSizeOption), prompt: Text(verbatim: String(BusinessCentralDriver.defaultPageSize)))
+                        .textFieldStyle(.roundedBorder).frame(width: 90)
+                    Spacer()
+                }
+                Text("Each API family is a database (the standard API, each extension's API, the web services), each company a schema and each entity set a table. Rows are read page by page as the server pages them.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
             }
         case .redis:
@@ -404,6 +459,9 @@ struct ConnectionEditor: View {
                     // Required: a server that accepts the connection and answers nothing is not "Connected".
                     let r = try await s.perform { try d.command(["PING"]) }
                     info += " · \(r.string ?? "PONG")"
+                case .api(let d):
+                    let companies = (try? await s.perform { try d.companies() }) ?? []
+                    info += " · " + String(format: L("%d companies"), companies.count)
                 }
                 s.close()
                 testState = .ok(info)
