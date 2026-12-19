@@ -180,6 +180,8 @@ final class TableTabModel: PendingSource {
     private(set) var apiPage = 0
     /// The size of the bodies the last load read.
     var bytes: Int?
+    /// The enum columns' members as the `$metadata` names them (the grid shows them decoded): filters send these.
+    @ObservationIgnored private var apiEnums: [String: [String]] = [:]
 
     init(session: DBSession, api: BusinessCentralDriver, company: String?, table: TableRef, link: [LinkFilter.Condition]? = nil,
          database: String) {
@@ -207,7 +209,7 @@ final class TableTabModel: PendingSource {
 
     /// The filter rows as the WHERE of a SQL table, or the `$filter` of a Business Central one.
     func buildFilter(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn], dialect: SQLDialect) throws -> String? {
-        if api != nil { return try FilterOData.build(rules, combine: combine, columns: columns) }
+        if api != nil { return try FilterOData.build(rules, combine: combine, columns: columns, enums: apiEnums) }
         return try FilterSQL.build(rules, combine: combine, columns: columns, dialect: dialect)
     }
 
@@ -237,7 +239,8 @@ final class TableTabModel: PendingSource {
                     let cols = try await session.perform { try d.columns(db, name) }
                     guard token == loadToken else { return }
                     columns = cols
-                    enumLabels = (try? await session.perform { try d.enumLabels(db, name) }) ?? [:]
+                    apiEnums = (try? await session.perform { try d.enumMembers(db, name) }) ?? [:]
+                    enumLabels = apiEnums.mapValues { $0.map(BusinessCentralDriver.decodeName) }
                     pagePhase = L("Reading the rows…")
                 }
                 if !filterMemoryOn { restoreFilters() }
@@ -339,7 +342,7 @@ final class TableTabModel: PendingSource {
         for (r, cols) in edits.sorted(by: { $0.key < $1.key }) where !grid.deleted.contains(r) && r < rowIDs.count {
             guard let path = place.rowPath(keyValues(r)) else { continue }
             let sorted = cols.sorted { $0.key < $1.key }
-            let body = BusinessCentralDriver.body(sorted.map { (grid.columns[$0.key].name, $0.value) }, types: place.types)
+            let body = BusinessCentralDriver.body(sorted.map { (grid.columns[$0.key].name, $0.value) }, types: place.types, enums: place.enums)
             let fields = sorted.map { c, v in
                 PendingField(name: grid.columns[c].name, before: (r < originals.count ? originals[r][c] : nil) ?? "null", after: v ?? "null")
             }
@@ -347,7 +350,7 @@ final class TableTabModel: PendingSource {
         }
         for r in grid.inserted.sorted() where r < grid.rows.count && r < rowIDs.count {
             let idx = (grid.edited[r] ?? []).sorted().filter { !isDefault(row: r, col: $0) }
-            let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types)
+            let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types, enums: place.enums)
             add(key("i", r), .init(method: .post, path: place.setPath, etag: nil, body: body))
         }
         return out.sorted { $0.seq < $1.seq }
@@ -1405,7 +1408,7 @@ final class TableTabModel: PendingSource {
                         let cols = try api.columns(db, target)
                         let fc = cols.map { FilterColumn(name: $0.name, type: $0.type) }
                         let rules = l.filter.conditions.map { FilterRule(target: .column($0.column), op: .equal, value: $0.value) }
-                        let f = try FilterOData.build(rules, combine: .and, columns: fc)
+                        let f = try FilterOData.build(rules, combine: .and, columns: fc, enums: try api.enumMembers(db, target))
                         return try api.count(db, company: try api.company(named: company), table: target, filter: f)
                     }
                     referenceCounts[key] = .count(min(n, ForeignKeyCatalog.countCap), capped: n > ForeignKeyCatalog.countCap)
@@ -2034,13 +2037,20 @@ struct TableTabView: View {
     }
 
     /// The tab's sections, in the header (`sectionsID` names it for accessibility checks).
-    private var sectionPicker: some View {
-        SegmentedPicker(selection: $model.mode, options: model.modes.map { ($0, L($0.rawValue)) })
-            .accessibilityIdentifier(Self.sectionsID)
+    /// Nothing when there is one section alone (a Business Central table: Data).
+    @ViewBuilder private var sectionPicker: some View {
+        if model.modes.count > 1 {
+            SegmentedPicker(selection: $model.mode, options: model.modes.map { ($0, L($0.rawValue)) })
+                .accessibilityIdentifier(Self.sectionsID)
+        }
     }
 
     /// The sections as a pop-up, for when the segmented control does not fit.
-    private var sectionMenu: some View {
+    @ViewBuilder private var sectionMenu: some View {
+        if model.modes.count > 1 { sectionPopUp }
+    }
+
+    private var sectionPopUp: some View {
         Picker("", selection: $model.mode) {
             ForEach(model.modes, id: \.self) { Text(verbatim: L($0.rawValue)).tag($0) }
         }.valuePopUp()

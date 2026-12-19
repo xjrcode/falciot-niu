@@ -94,10 +94,13 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var key: [(name: String, type: String)]
         /// Every property's Edm type.
         var types: [String: String]
+        /// The enum-typed properties' members, as the `$metadata` names them (`_x0020_` and all): what a write sends.
+        var enums: [String: [String]] = [:]
 
         static func == (a: Place, b: Place) -> Bool {
             a.family == b.family && a.webServices == b.webServices && a.scoped == b.scoped && a.companyID == b.companyID
                 && a.companyName == b.companyName && a.table == b.table && a.key.map(\.name) == b.key.map(\.name) && a.types == b.types
+                && a.enums == b.enums
         }
 
         /// The set's address under the family: `companies(<id>)/customers`, `Company('<name>')/Customer_Card`.
@@ -337,12 +340,70 @@ final class BusinessCentralDriver: @unchecked Sendable {
         }
     }
 
-    /// The members of the enum-typed columns of a table, by column: the values the grid offers.
+    /// The members of the enum-typed columns of a table, by column, as the grid shows and offers them (decoded:
+    /// `_x0020_` is a space).
     func enumLabels(_ database: String, _ name: String) throws -> [String: [String]] {
-        let e = try entity(database, name)
+        try enumMembers(database, name).mapValues { $0.map(Self.decodeName) }
+    }
+
+    /// The same members as the `$metadata` names them: what a filter or a write must send.
+    func enumMembers(_ database: String, _ name: String) throws -> [String: [String]] {
+        Self.enumMembers(try entity(database, name))
+    }
+
+    static func enumMembers(_ e: Entity) -> [String: [String]] {
         var out: [String: [String]] = [:]
         for p in e.type.properties {
             if let m = e.catalog.enumTypes[CSDL.elementType(p.type)], !m.isEmpty { out[p.name] = m }
+        }
+        return out
+    }
+
+    /// An enum member's name as people read it: Business Central writes the characters a name may not hold as
+    /// `_xHHHH_` (`_x0020_` a space, `_x0027_` an apostrophe), as XML names do. Pure: tested.
+    static func decodeName(_ s: String) -> String {
+        guard s.contains("_x") else { return s }
+        var out = ""
+        var i = s.startIndex
+        while i < s.endIndex {
+            if s[i] == "_", let r = escape(in: s, at: i) {
+                out.unicodeScalars.append(r.scalar)
+                i = r.end
+            } else {
+                out.append(s[i])
+                i = s.index(after: i)
+            }
+        }
+        return out
+    }
+
+    /// `_xHHHH_` or `_xHHHHHHHH_` at `i`: the character and where the escape ends.
+    private static func escape(in s: String, at i: String.Index) -> (scalar: Unicode.Scalar, end: String.Index)? {
+        let rest = s[i...]
+        guard rest.hasPrefix("_x") else { return nil }
+        for n in [4, 8] {
+            guard let hexEnd = rest.index(rest.startIndex, offsetBy: 2 + n, limitedBy: rest.endIndex), hexEnd < rest.endIndex,
+                  rest[hexEnd] == "_" else { continue }
+            let hex = rest[rest.index(rest.startIndex, offsetBy: 2)..<hexEnd]
+            guard hex.allSatisfy(\.isHexDigit), let v = UInt32(hex, radix: 16), let u = Unicode.Scalar(v) else { continue }
+            return (u, rest.index(after: hexEnd))
+        }
+        return nil
+    }
+
+    /// A value typed in the grid or a filter as the enum member to send: the member it reads as (from the
+    /// `$metadata`'s list), or, when none does, the text encoded the same way. Pure: tested.
+    static func encodeName(_ s: String, members: [String]) -> String {
+        if members.contains(s) { return s }
+        if let m = members.first(where: { decodeName($0) == s }) { return m }
+        var out = ""
+        for (n, u) in s.unicodeScalars.enumerated() {
+            let ok = u == "_" || (u.properties.isAlphabetic || (n > 0 && u.properties.numericType != nil)) && u.isASCII
+            if ok && !(u == "_" && escape(in: String(s.unicodeScalars.dropFirst(n)), at: String(s.unicodeScalars.dropFirst(n)).startIndex) != nil) {
+                out.unicodeScalars.append(u)
+            } else {
+                out += u.value > 0xFFFF ? String(format: "_x%08X_", u.value) : String(format: "_x%04X_", u.value)
+            }
         }
         return out
     }
@@ -451,7 +512,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
         let e = try entity(database, table)
         let types = Dictionary(e.type.properties.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
         return Place(family: f.path, webServices: f.isWebServices, scoped: e.target.scoped, companyID: company?.id,
-                     companyName: company?.name, table: table, key: e.type.key.map { ($0, types[$0] ?? "Edm.String") }, types: types)
+                     companyName: company?.name, table: table, key: e.type.key.map { ($0, types[$0] ?? "Edm.String") }, types: types,
+                     enums: Self.enumMembers(e))
     }
 
     /// A Global SQL block on this connection: `GET <table>?<query options>` (the `GET` may be left out), read in the
@@ -538,7 +600,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
         names += extra.sorted()
         let types = Dictionary(e.type.properties.map { ($0.name, typeLabel($0.type)) }, uniquingKeysWith: { a, _ in a })
         let columns = names.map { ColumnInfo(name: $0, typeName: types[$0] ?? "JSON") }
-        let rows = objects.map { o in names.map { cell(o[$0]) } }
+        let enumColumns = Set(enumMembers(e).keys)
+        let rows = objects.map { o in names.map { n in enumColumns.contains(n) ? cell(o[n]).map(decodeName) : cell(o[n]) } }
         let etags = objects.map { $0["@odata.etag"] as? String }
         return (columns, rows, etags)
     }
@@ -654,10 +717,11 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     /// The JSON body of a write: `fields` in their order. Pure: tested.
-    static func body(_ fields: [(name: String, value: Cell)], types: [String: String]) -> Data {
+    static func body(_ fields: [(name: String, value: Cell)], types: [String: String], enums: [String: [String]] = [:]) -> Data {
         var parts: [String] = []
         for f in fields {
-            let v = jsonValue(f.value, type: types[f.name] ?? "Edm.String")
+            let cell = enums[f.name].map { m in f.value.map { encodeName($0, members: m) } } ?? f.value
+            let v = jsonValue(cell, type: types[f.name] ?? "Edm.String")
             let name = (try? JSONSerialization.data(withJSONObject: f.name, options: [.fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
             let value = (try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed, .withoutEscapingSlashes]))
                 .map { String(decoding: $0, as: UTF8.self) } ?? "null"

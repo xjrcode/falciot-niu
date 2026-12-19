@@ -2689,7 +2689,8 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   carry it); redirects are not followed (the token would go with them). Failed answers are worded by status (401, 403, 404, a redirect) with the server's OData
   `error.message`. The query log has a line per request (the path after the root; the token request as `POST` and its
   address without query).
-- A table opens as a table tab, the one of a PostgreSQL table (Data mode only: no Structure or Info): the same
+- A table opens as a table tab, the one of a PostgreSQL table (Data mode only, so the header has no section picker):
+  the same
   filter bar, grid, Row panel, Review Changes and footer.
   - Filters: the rows of the bar (column, operator, value) are compiled to `$filter` (`FilterOData.build`), each value
     written as its column's Edm literal (`OData.literal`: text quoted with `''`, numbers, booleans, guids and dates
@@ -2714,6 +2715,10 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
     change is one request; several go in one JSON `$batch` (`POST <family>/$batch`, `Isolation: snapshot`, relative
     URLs), which Business Central keeps all or none of; the first failed answer is shown with its statement. Saved
     changes read the page again (new etags). Review Changes lists them as `METHOD path body`. Not in Change History.
+  - Enum columns: Business Central names members with the characters an identifier may not hold escaped as
+    `_xHHHH_` (the blank member is `_x0020_`). The grid, its value menu and the Row panel show them decoded
+    (`BusinessCentralDriver.decodeName`); a filter or a write sends the member of the `$metadata`'s list that reads as
+    the value typed, or the same escapes when none does (`encodeName`). Other text is shown as it comes.
   - Relations: a single-valued navigation property is a foreign key, its columns from its `ReferentialConstraint` or,
     without one, the `<navigation>Id` property of a one-column key (`BusinessCentralDriver.link`); outgoing keys are
     the table's own, incoming ones the other entity types' navigations to it. The Row panel's arrows follow them

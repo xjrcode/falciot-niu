@@ -644,11 +644,13 @@ enum FilterOData {
     /// are written as `_x0020_` and `_x002E_` there; the API's are plain).
     static func path(_ name: String) -> String { name }
 
-    static func columnClause(_ r: FilterRule, column c: FilterColumn) throws -> String {
+    static func columnClause(_ r: FilterRule, column c: FilterColumn, enums: [String: [String]] = [:]) throws -> String {
         let p = path(c.name)
         let type = edm(c.type)
         if c.type.hasPrefix("[") { throw ValueProblem(message: L("A list column can't be filtered.")) }
         func lit(_ v: String) throws -> String {
+            // An enum's value as the $metadata names its member (a space as _x0020_).
+            if let m = enums[c.name] { return OData.quoted(BusinessCentralDriver.encodeName(v, members: m)) }
             if let kind = SQLDateKind.ofLabel(c.type), let word = DateWord.named(v) { return word.odataText(kind) }
             let l = OData.literal(v, type: type)
             // A number or a key that does not read as one goes in quotes: say so here instead of sending it.
@@ -699,7 +701,7 @@ enum FilterOData {
         }
     }
 
-    static func clause(_ r: FilterRule, columns: [FilterColumn]) throws -> String {
+    static func clause(_ r: FilterRule, columns: [FilterColumn], enums: [String: [String]] = [:]) throws -> String {
         do {
             switch r.target {
             case .raw:
@@ -710,11 +712,11 @@ enum FilterOData {
                 guard let c = columns.first(where: { $0.name == name }) else {
                     throw ValueProblem(message: String(format: L("The column %@ is not in this table."), name))
                 }
-                return try columnClause(r, column: c)
+                return try columnClause(r, column: c, enums: enums)
             case .any:
                 var parts: [String] = []
                 for c in columns where !c.type.hasPrefix("[") && c.type != "JSON" {
-                    if let s = try? columnClause(r, column: c) { parts.append(s) }
+                    if let s = try? columnClause(r, column: c, enums: enums) { parts.append(s) }
                 }
                 if parts.isEmpty {
                     if r.op.needsValue && r.value.isEmpty { throw ValueProblem(message: L("Type a value.")) }
@@ -729,8 +731,9 @@ enum FilterOData {
     }
 
     /// The `$filter` of `rules`, joined with `combine`; nil when there is none. Pure: tested.
-    static func build(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn]) throws -> String? {
-        let parts = try rules.map { try clause($0, columns: columns) }
+    static func build(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn],
+                      enums: [String: [String]] = [:]) throws -> String? {
+        let parts = try rules.map { try clause($0, columns: columns, enums: enums) }
         if parts.isEmpty { return nil }
         if parts.count == 1 { return parts[0] }
         let j = combine == .and ? " and " : " or "

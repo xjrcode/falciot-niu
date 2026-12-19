@@ -157,6 +157,27 @@ enum SelfTestBusinessCentral {
         check(mc.map(\.name) == ["id", "number", "extra"] && mr == [["c-1", "C001", nil], ["c-3", "C003", "x"]],
               "bc: a page with a new key widens the grid, rows in the grid's order")
 
+        // Enum members: `_xHHHH_` decoded to read, the $metadata's own name sent back.
+        check(D.decodeName("_x0020_") == " " && D.decodeName("Sales_x0020_Order") == "Sales Order" && D.decodeName("Demo_x0027_s")
+              == "Demo's" && D.decodeName("a_x00") == "a_x00" && D.decodeName("_x0001F600_") == "😀" && D.decodeName("Plain") == "Plain",
+              "bc: enum member names decoded (_x0020_ is a space)")
+        check(D.encodeName(" ", members: ["_x0020_", "Customer"]) == "_x0020_" && D.encodeName("Customer", members: ["_x0020_", "Customer"]) == "Customer"
+              && D.encodeName("Sales Order", members: []) == "Sales_x0020_Order" && D.encodeName("a_x0020_b", members: []) == "a_x005F_x0020_b",
+              "bc: enum values encoded back: the member of the list, else the same escapes")
+        let enumFilter = try? FilterOData.build([FilterRule(target: .column("status"), op: .equal, value: " ")], combine: .and,
+                                                columns: fc, enums: ["status": ["_x0020_", "Person"]])
+        check(enumFilter == "status eq '_x0020_'", "bc: an enum filter sends the member's own name (\(enumFilter ?? "-"))")
+        let enumBody = String(decoding: D.body([("status", "Sales Order")], types: ["status": "Demo.status"],
+                                               enums: ["status": ["_x0020_", "Sales_x0020_Order"]]), as: UTF8.self)
+        check(enumBody == #"{"status":"Sales_x0020_Order"}"#, "bc: a write sends the enum member's own name (\(enumBody))")
+
+        let enumXML = #"<?xml version="1.0"?><edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="E" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EnumType Name="kind"><Member Name="_x0020_" Value="0"/><Member Name="Sales_x0020_Order" Value="1"/></EnumType><EntityType Name="doc"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.Guid"/><Property Name="kind" Type="E.kind"/><Property Name="note" Type="Edm.String"/></EntityType><EntityContainer Name="c"><EntitySet Name="docs" EntityType="E.doc"/></EntityContainer></Schema></edmx:DataServices></edmx:Edmx>"#
+        if let ec = CSDL.parse(Data(enumXML.utf8)), let et = ec.entityType("E.doc"), let tg = ec.targets(webServices: false).first {
+            let (_, er, _) = D.table([["id": "1", "kind": "Sales_x0020_Order", "note": "a_x0020_b"], ["id": "2", "kind": "_x0020_"]],
+                                     entity: D.Entity(target: tg, type: et, catalog: ec))
+            check(er.map { $0[1] } == ["Sales Order", " "] && er[0][2] == "a_x0020_b", "bc: enum cells read decoded, text left as it is")
+        } else { check(false, "bc: the enum $metadata parses") }
+
         // Foreign keys from the $metadata: a referential constraint, and the `<navigation>Id` naming without one.
         if let order = csdl.entityType("Demo.salesOrder"), let customer = csdl.entityType("Demo.customer") {
             let byConstraint = order.navigation.first { $0.name == "customer" }.flatMap { D.link(order, $0, catalog: csdl) }
