@@ -2676,7 +2676,8 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   secret in the Password field, kept as every password is). Token from
   `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token` with the scope
   `https://api.businesscentral.dynamics.com/.default`, kept until a minute before it expires. Advanced: another root
-  (`bc.root`, for an on-premises server), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
+  (`bc.root`, for an on-premises server), the API opened first (the Database field, `config.database`, e.g.
+  `api/<publisher>/<group>/v2.0`; one the environment does not list falls back to the first, the standard API), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
   (`bc.pageSize`, 500), the read-only replica (`bc.readReplica`, "1"), extra headers (`bc.headers`, one `Name: value`
   a line) and extra query parameters (`bc.params`, one `name=value` a line, e.g. `$schemaversion=2.1`). The extra
   headers and parameters go with every request; a header Niu sets itself (Authorization, Accept, Content-Type,
@@ -2714,7 +2715,15 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
     `*` when the row had none), so a row someone changed meanwhile is refused with 412 instead of overwritten. One
     change is one request; several go in one JSON `$batch` (`POST <family>/$batch`, `Isolation: snapshot`, relative
     URLs), which Business Central keeps all or none of; the first failed answer is shown with its statement. Saved
-    changes read the page again (new etags). Review Changes lists them as `METHOD path body`. Not in Change History.
+    changes read the page again (new etags). Review Changes lists them as `METHOD path body`.
+  - Change History keeps the saved changes like a SQL table's, under the company as the schema: the key, the fields
+    before and after; an inserted row's key is the one the server answered with (the POST's body, or the `$batch`
+    answer's), and without it the row cannot be found again. A restore reads each row by its key
+    (`BusinessCentralDriver.row`), says what changed since, and stages the opposite request (`ChangeRevert.odata`): a
+    `PATCH` of the old values or a `DELETE`, with the etag just read, or a `POST` of a deleted row's values without the
+    computed properties. Copy gives them as `METHOD table(key) {values}`.
+  - Numbers: a decimal JSON reads as a double is shown as written (`75.6`, not `75.59999999999999`:
+    `BusinessCentralDriver.number`).
   - Enum columns: Business Central names members with the characters an identifier may not hold escaped as
     `_xHHHH_` (the blank member is `_x0020_`). The grid, its value menu and the Row panel show them decoded
     (`BusinessCentralDriver.decodeName`); a filter or a write sends the member of the `$metadata`'s list that reads as
@@ -2730,7 +2739,7 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   (`BusinessCentralDriver.typeClass`).
 - The MCP server's `list_tables` lists the families, companies and tables, `describe_table` an entity's columns, key
   and relations; `run_query` does not read it.
-- Not offered: query tabs, Export and Import of rows, backups, Change History, SSH tunnels.
+- Not offered: query tabs, Export and Import of rows, backups, SSH tunnels.
 - Checked against a fake server on a loopback port (the self-test: invented companies, `$metadata` and rows), not
   against a Business Central environment. Taken from Microsoft's documentation and not verified here: the
   `apiRoutes` endpoint (`api/microsoft/runtime/beta/companies(<id>)/apiRoutes`; when it cannot be read, the standard

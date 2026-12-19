@@ -186,6 +186,9 @@ final class ChangeHistoryTabModel {
             return picked.compactMap { _, r in (try? ChangeRevert.mongo(e, r, fields: f, db: e.database)).flatMap { $0 }.map(ChangeRevert.mongoText) }
                 .joined(separator: ";\n") + ";"
         }
+        if DBKind(rawValue: e.kind)?.isAPI == true {
+            return picked.compactMap { _, r in ChangeRevert.odataText(e, r, fields: f) }.joined(separator: "\n")
+        }
         let d = workspace?.session.sql?.dialect ?? dialect(e.kind)
         return picked.compactMap { _, r in ChangeRevert.sql(e, r, fields: f, dialect: d) }.joined(separator: ";\n") + ";"
     }
@@ -221,8 +224,25 @@ final class ChangeHistoryTabModel {
         Task {
             defer { busy = false }
             var found: [String] = []
+            var api: (place: BusinessCentralDriver.Place, etags: [Int: String])?
             do {
-                if let d = s.session.mongo {
+                if let d = s.session.api {
+                    // Each row read by its key as it is now: compared with what the change left, its etag kept for
+                    // the request that takes the change back.
+                    let db = e.database, company = e.schema, table = e.table
+                    let place = try await s.session.perform(origin: .user) { try d.place(db, company: try d.company(named: company), table: table) }
+                    var etags: [Int: String] = [:]
+                    for (i, r) in picked {
+                        let key = ChangeRevert.keyDict(e.op == .update ? r.keyAfter : r.key)
+                        guard !key.isEmpty else { continue }
+                        let now = try await s.session.perform(origin: .user) { try d.row(db, place: place, key: key) }
+                        if let t = now?.etag { etags[i] = t }
+                        let cols = ChangeRevert.expected(e, r).map(\.name)
+                        found += ChangeRevert.conflicts(e, r, found: now.map { v in cols.map { v.values[$0] ?? nil } }, columns: cols)
+                            .map { Self.line(e, i, $0) }
+                    }
+                    api = (place, etags)
+                } else if let d = s.session.mongo {
                     for (i, r) in picked {
                         guard let idText = r.docID else { continue }
                         let id = try MongoJSON.parse(idText), db = e.database, coll = e.table
@@ -247,7 +267,7 @@ final class ChangeHistoryTabModel {
                 self.error = error.localizedDescription
                 return
             }
-            let go: () -> Void = { [weak self] in self?.stage(e, picked, fields: f, in: s) }
+            let go: () -> Void = { [weak self] in self?.stage(e, picked, fields: f, in: s, api: api) }
             if found.isEmpty { go() } else { conflicts = found; proceed = go }
         }
     }
@@ -257,7 +277,8 @@ final class ChangeHistoryTabModel {
     }
 
     /// Puts the restore in Review Changes, one change per row, and opens it.
-    private func stage(_ e: ChangeEntry, _ picked: [(Int, ChangeRow)], fields f: Set<String>?, in s: DatabaseSpace) {
+    private func stage(_ e: ChangeEntry, _ picked: [(Int, ChangeRow)], fields f: Set<String>?, in s: DatabaseSpace,
+                       api: (place: BusinessCentralDriver.Place, etags: [Int: String])? = nil) {
         conflicts = []
         proceed = nil
         let label = e.tableLabel + " · " + L("restore")
@@ -265,7 +286,11 @@ final class ChangeHistoryTabModel {
             let history = ChangeDraft(op: ChangeRevert.inverse(e.op), schema: e.schema, table: e.table,
                                       rows: [ChangeRevert.draft(e, r, fields: f)], restores: e.id)
             let key = "history:\(e.id.uuidString):\(i)"
-            if e.isMongo {
+            if let api {
+                guard let w = ChangeRevert.odata(e, r, fields: f, place: api.place, etag: api.etags[i]) else { continue }
+                s.staged.stage(key: key, subject: "history:\(e.id.uuidString)", label: label, icon: "clock.arrow.circlepath",
+                               scope: .database, PreparedStatement(w.display, transactional: false), odata: w, history: history)
+            } else if e.isMongo {
                 guard let w = (try? ChangeRevert.mongo(e, r, fields: f, db: e.database)).flatMap({ $0 }) else { continue }
                 s.staged.stage(key: key, subject: "history:\(e.id.uuidString)", label: label, icon: "clock.arrow.circlepath",
                                scope: .database, PreparedStatement(ChangeRevert.mongoText(w), transactional: false), mongo: w, history: history)

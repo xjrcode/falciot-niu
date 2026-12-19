@@ -431,7 +431,11 @@ final class WorkspaceModel {
         case .api(let d):
             // The API families are the databases; the primary space is the standard API.
             databases = ((try? await session.perform { try d.families() }) ?? [.standard("v2.0"), .webServices]).map(\.path)
-            if primary.name.isEmpty { primary.rename(databases.first ?? "api/v2.0") }
+            // The connection's API (its Database field) when the environment has it, else the first: the standard API.
+            if primary.name.isEmpty {
+                let want = session.config.database.trimmingCharacters(in: .whitespaces)
+                primary.rename(!want.isEmpty && databases.contains(want) ? want : (databases.first ?? "api/v2.0"))
+            }
         case .redis(let d):
             redisDBs = (try? await session.perform { try d.databases() }) ?? []
             databases = redisDBs.map { "db\($0.index)" }
@@ -551,7 +555,7 @@ final class WorkspaceModel {
         if local == "server:roles" { return features.roles }
         if local == "server:slots" { return features.replicationSlots }
         guard let s = space(sid), s.isOpen else { return false }
-        if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil }
+        if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil || s.session.api != nil }
         if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" { return true }
         if local == "schema:sequences" || local == "schema:enums" { return features.schemaObjects }
         if local.hasPrefix("table:") { return s.items.contains { "table:\($0.id)" == local } }
@@ -1020,6 +1024,8 @@ final class WorkspaceModel {
                         ?? BusinessCentralDriver.SaveOutcome(saved: 0, error: L("The connection was closed."))
                     if out.error == nil {
                         for c in group { c.saved(1) }
+                        ChangeHistoryStore.shared.record(Self.createdKeys(group, out.created), config: s.session.config, database: s.name)
+                        restored += Self.restoredTables(group[...], space: key)
                         anySaved = true
                         savedDatabases.append(s.name)
                         continue
@@ -1109,6 +1115,21 @@ final class WorkspaceModel {
         var table: String
     }
 
+    /// Business Central: the inserted rows' keys, which the server made, put into what the change history keeps, from
+    /// the rows it answered with (a key it did not give leaves the row without one: it cannot be found again). Pure.
+    nonisolated static func createdKeys(_ group: [PendingChange], _ created: [Int: [String: Cell]]) -> [PendingChange] {
+        group.enumerated().map { i, c in
+            guard c.odata?.method == .post, var h = c.history, h.op == .insert, var row = h.rows.first else { return c }
+            let made = created[i] ?? [:]
+            let key = row.key.map { ChangeValue(name: $0.name, value: made[$0.name] ?? nil) }
+            row.key = key.contains { $0.value == nil } ? [] : key
+            h.rows = [row]
+            var out = c
+            out.history = h
+            return out
+        }
+    }
+
     static func restoredTables(_ saved: ArraySlice<PendingChange>, space: UUID) -> [RestoredTable] {
         saved.compactMap { c in
             guard let h = c.history, h.restores != nil else { return nil }
@@ -1124,7 +1145,9 @@ final class WorkspaceModel {
             guard let s = space(r.space) else { continue }
             for tab in tabs(of: s) {
                 switch tab.content {
-                case .table(let m) where m.table.name == r.table && (m.table.schema ?? "") == r.schema && m.pendingChanges.isEmpty:
+                case .table(let m) where m.api != nil && m.table.name == r.table && (m.apiCompany ?? "") == r.schema && m.pendingChanges.isEmpty:
+                    m.reload()
+                case .table(let m) where m.api == nil && m.table.name == r.table && (m.table.schema ?? "") == r.schema && m.pendingChanges.isEmpty:
                     m.reload()
                 case .mongoCollection(let m) where m.collection == r.table && m.pendingChanges.isEmpty:
                     m.run()

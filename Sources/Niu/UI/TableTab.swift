@@ -319,14 +319,22 @@ final class TableTabModel: PendingSource {
     private var apiChanges: [PendingChange] {
         guard let place = apiPlace else { return [] }
         var out: [PendingChange] = []
-        func add(_ k: String, _ w: BusinessCentralDriver.Write, fields: [PendingField] = []) {
+        func add(_ k: String, _ w: BusinessCentralDriver.Write, fields: [PendingField] = [], history: ChangeRow, op: ChangeOp) {
             var p = PendingChange(id: uid.uuidString + "/" + k, seq: seqs[k] ?? Int.max, statement: w.display, label: label,
                                   revert: { [weak self] in self?.revert(k) },
                                   saved: { [weak self] n in self?.markSaved(k, affected: n) })
             p.odata = w
             p.icon = "cloud"
             p.fields = fields
+            // The change history keeps it under the company (the schema of a Business Central table).
+            p.history = ChangeDraft(op: op, schema: apiCompany, table: table.name, rows: [history])
             out.append(p)
+        }
+        func keyCells(_ r: Int) -> [ChangeValue] {
+            place.key.map { k in ChangeValue(name: k.name, value: keyValues(r)[k.name] ?? nil) }
+        }
+        func rowCells(_ r: Int, _ cols: [Int]) -> [ChangeValue] {
+            cols.map { ChangeValue(name: grid.columns[$0].name, value: r < originals.count && $0 < originals[r].count ? originals[r][$0] : nil) }
         }
         func keyValues(_ r: Int) -> [String: String?] {
             var v: [String: String?] = [:]
@@ -337,7 +345,8 @@ final class TableTabModel: PendingSource {
         }
         for r in grid.deleted.sorted() where !grid.inserted.contains(r) && r < rowIDs.count {
             guard let path = place.rowPath(keyValues(r)) else { continue }
-            add(key("d", r), .init(method: .delete, path: path, etag: r < etags.count ? etags[r] : nil, body: nil))
+            add(key("d", r), .init(method: .delete, path: path, etag: r < etags.count ? etags[r] : nil, body: nil),
+                history: ChangeRow(key: keyCells(r), before: rowCells(r, Array(grid.columns.indices)), after: []), op: .delete)
         }
         for (r, cols) in edits.sorted(by: { $0.key < $1.key }) where !grid.deleted.contains(r) && r < rowIDs.count {
             guard let path = place.rowPath(keyValues(r)) else { continue }
@@ -346,12 +355,17 @@ final class TableTabModel: PendingSource {
             let fields = sorted.map { c, v in
                 PendingField(name: grid.columns[c].name, before: (r < originals.count ? originals[r][c] : nil) ?? "null", after: v ?? "null")
             }
-            add(key("u", r), .init(method: .patch, path: path, etag: r < etags.count ? etags[r] : nil, body: body), fields: fields)
+            add(key("u", r), .init(method: .patch, path: path, etag: r < etags.count ? etags[r] : nil, body: body), fields: fields,
+                history: ChangeRow(key: keyCells(r), before: rowCells(r, sorted.map(\.key)),
+                                   after: sorted.map { ChangeValue(name: grid.columns[$0.key].name, value: $0.value) }), op: .update)
         }
         for r in grid.inserted.sorted() where r < grid.rows.count && r < rowIDs.count {
             let idx = (grid.edited[r] ?? []).sorted().filter { !isDefault(row: r, col: $0) }
             let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types, enums: place.enums)
-            add(key("i", r), .init(method: .post, path: place.setPath, etag: nil, body: body))
+            // The key is the server's: `WorkspaceModel.createdKeys` fills it from the answer once saved.
+            add(key("i", r), .init(method: .post, path: place.setPath, etag: nil, body: body),
+                history: ChangeRow(key: place.key.map { ChangeValue(name: $0.name, value: nil) }, before: [],
+                                   after: idx.map { ChangeValue(name: grid.columns[$0].name, value: grid.rows[r][$0]) }), op: .insert)
         }
         return out.sorted { $0.seq < $1.seq }
     }
@@ -1890,7 +1904,10 @@ final class TableTabModel: PendingSource {
             Task {
                 let out = (try? await session.perform(origin: .user) { api.save(writes, database: db) })
                     ?? BusinessCentralDriver.SaveOutcome(saved: 0, error: L("The connection was closed."))
-                if out.error == nil { for c in changes { c.saved(1) } }
+                if out.error == nil {
+                    for c in changes { c.saved(1) }
+                    ChangeHistoryStore.shared.record(WorkspaceModel.createdKeys(changes, out.created), config: session.config, database: db)
+                }
                 if let e = out.error { error = e } else { pendingSaveFinished() }
             }
             return

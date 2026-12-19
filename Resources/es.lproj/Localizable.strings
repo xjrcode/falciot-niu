@@ -2558,3 +2558,5 @@
 "Someone changed this row in Business Central since it was read (HTTP 412): reload it and make the change again." = "Alguien ha cambiado esta fila en Business Central desde que se leyó (HTTP 412): vuelve a cargarla y repite el cambio.";
 "Type a condition, as after $filter=." = "Escribe una condición, como después de $filter=.";
 "“%@” is not a value of type %@." = "«%@» no es un valor de tipo %@.";
+"API" = "API";
+"Optional: the API opened first, e.g. api/v2.0" = "Opcional: la API que se abre primero, p. ej. api/v2.0";

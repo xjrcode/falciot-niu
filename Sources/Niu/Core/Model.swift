@@ -25,6 +25,9 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
     /// Redis's protocol, so the Redis kind covers it (nothing else is renamed or stored for it).
     var alsoCovers: String? { self == .redis ? "Valkey" : nil }
 
+    /// The name under the kind's tile in the connection editor: a two-word name on two lines rather than shrunk.
+    var tileTitle: String { self == .businesscentral ? "Business\nCentral" : title }
+
     var short: String {
         switch self {
         case .postgres: return "Pg"

@@ -47,6 +47,10 @@ enum SelfTestBusinessCentral {
         check(D.cell(nil) == nil && D.cell(NSNull()) == nil && D.cell("x") == "x" && D.cell(NSNumber(value: true)) == "true"
               && D.cell(NSNumber(value: 12.5)) == "12.5" && D.cell(["b": 1, "a": "x"]) == #"{"a":"x","b":1}"#,
               "bc: JSON values as cells (null, text, booleans, numbers, objects as sorted compact JSON)")
+        let parsed = (try? JSONSerialization.jsonObject(with: Data(#"[75.6, 527.06, 0.1, 1652.62, 3, 2.50, 1e21, -0.000001]"#.utf8))) as? [Any] ?? []
+        let shown = parsed.map { D.cell($0) ?? "-" }
+        check(shown == ["75.6", "527.06", "0.1", "1652.62", "3", "2.5", "1000000000000000000000", "-0.000001"],
+              "bc: decimals shown as written, without the double's noise (\(shown))")
         check(D.problem(status: 401, body: Data()) == L("Business Central did not accept the credentials (HTTP 401).")
               && D.problem(status: 400, body: Data(#"{"error":{"code":"BadRequest","message":"Invalid filter."}}"#.utf8))
               == String(format: L("Business Central answered with HTTP %d."), 400) + " Invalid filter."
@@ -114,6 +118,29 @@ enum SelfTestBusinessCentral {
               && (reqs[0]["headers"] as? [String: String]) == ["If-Match": "W/\"1\"", "Content-Type": "application/json"]
               && (reqs[1]["headers"] as? [String: String]) == ["If-Match": "*"] && (reqs[2]["headers"] as? [String: String]) == ["Content-Type": "application/json"],
               "bc: a $batch body: ids, methods, If-Match (the etag, else *), bodies")
+        // Restores from the change history: the opposite request, computed fields left out.
+        let rplace = D.Place(family: "api/v2.0", webServices: false, scoped: true, companyID: companyA, companyName: "Demo Bikes", table: "customers",
+                             key: [("id", "Edm.Guid")], types: ["id": "Edm.Guid", "displayName": "Edm.String", "balance": "Edm.Decimal", "lastModified": "Edm.DateTimeOffset"],
+                             readOnly: ["lastModified"])
+        func entry(_ op: ChangeOp, _ row: ChangeRow) -> ChangeEntry {
+            ChangeEntry(connectionID: "x", connection: "Demo", tag: "", kind: "businesscentral", database: "api/v2.0", schema: "Demo Bikes",
+                        table: "customers", op: op, rows: [row])
+        }
+        let k1 = [ChangeValue(name: "id", value: "a-1")]
+        let rUpd = ChangeRevert.odata(entry(.update, ChangeRow(key: k1, before: [ChangeValue(name: "balance", value: "1.5")], after: [ChangeValue(name: "balance", value: "2")])),
+                                      ChangeRow(key: k1, before: [ChangeValue(name: "balance", value: "1.5")], after: [ChangeValue(name: "balance", value: "2")]),
+                                      place: rplace, etag: "W/\"4\"")
+        let delRow = ChangeRow(key: k1, before: [ChangeValue(name: "id", value: "a-1"), ChangeValue(name: "displayName", value: "Demo"),
+                                                 ChangeValue(name: "balance", value: nil), ChangeValue(name: "lastModified", value: "2026-01-01T00:00:00Z")], after: [])
+        let rDel = ChangeRevert.odata(entry(.delete, delRow), delRow, place: rplace, etag: nil)
+        let rIns = ChangeRevert.odata(entry(.insert, ChangeRow(key: k1, before: [], after: [])), ChangeRow(key: k1, before: [], after: []), place: rplace, etag: "W/\"9\"")
+        check(rUpd?.display == #"PATCH companies(\#(companyA))/customers(a-1) {"balance":1.5}"# && rUpd?.etag == "W/\"4\""
+              && rDel?.display == #"POST companies(\#(companyA))/customers {"id":"a-1","displayName":"Demo"}"#
+              && rIns?.method == .delete && rIns?.etag == "W/\"9\"" && rIns?.path == "companies(\(companyA))/customers(a-1)",
+              "bc: restores as PATCH (old values, the row's etag), POST (computed fields left out) and DELETE (\(rDel?.display ?? "-"))")
+        let created = D.batchCreated(Data(#"{"responses":[{"id":"1","status":204},{"id":"2","status":201,"body":{"id":"n-1","@odata.etag":"W/\"1\""}}]}"#.utf8),
+                                     writes: [.init(method: .delete, path: "x(1)", etag: nil, body: nil), .init(method: .post, path: "x", etag: nil, body: Data("{}".utf8))])
+        check(created == [1: ["id": "n-1"]], "bc: the rows a batch created, by write (\(created))")
         let okBatch = Data(#"{"responses":[{"id":"2","status":204},{"id":"1","status":200,"body":{}}]}"#.utf8)
         let badBatch = Data(#"{"responses":[{"id":"1","status":200},{"id":"2","status":412,"body":{"error":{"message":"changed"}}}]}"#.utf8)
         check(D.batchFailure(okBatch, count: 2) == nil && D.batchFailure(badBatch, count: 2)?.index == 1 && D.batchFailure(badBatch, count: 2)?.status == 412
@@ -291,6 +318,7 @@ enum SelfTestBusinessCentral {
                     let st = write(q["method"] as? String ?? "", "/bc/api/v2.0/" + (q["url"] as? String ?? ""),
                                    (q["headers"] as? [String: String])?["If-Match"])
                     var a: [String: Any] = ["id": q["id"] ?? NSNull(), "status": st, "headers": [:]]
+                    if st == 201 { a["body"] = ["@odata.etag": "W/\"1\"", "id": "a-new", "displayName": "Demo New"] }
                     if st == 412 { a["body"] = ["error": ["code": "Request_EntityChanged", "message": "Another user has already changed the record."]] }
                     out.append(a)
                 }
@@ -322,6 +350,9 @@ enum SelfTestBusinessCentral {
             return rows([["id": companyB, "name": "Demo's Café", "displayName": ""]])
         } else if path.hasPrefix("/bc/api/microsoft/runtime/beta/companies(") && path.hasSuffix(")/apiRoutes") {
             return rows([["route": "demo/sales/v1.0"], ["publisher": "demo", "group": "stock", "version": "v2.0"]])
+        } else if path.hasPrefix(customersA + "(a-1)") {
+            // One row by its key: an object, not a list.
+            return .json(["@odata.etag": "W/\"\(seen.get().etag)\"", "id": "a-1", "number": "C001", "displayName": "Demo One", "balance": 1.5, "blocked": false])
         } else if path.hasPrefix(customersA) {
             if path.contains("$top=0") { return rows([], count: path.contains("$filter=number") ? 1 : 3) }
             if path.contains("$skiptoken=p2") {
@@ -501,6 +532,12 @@ enum SelfTestBusinessCentral {
         check(m.foreignKeys.incoming.contains { $0.table.name == "salesOrders" && $0.columns == ["customerId"] },
               "bc: the customers' incoming key from the orders (\(m.foreignKeys.incoming.map(\.table.name)))")
 
+        // The change history records what Business Central kept.
+        if SecretStore.keys == nil { try? SecretStore.use(key: "selftest-key-ABCDE-12345") }
+        ChangeHistoryStore.shared.enabled = true
+        ChangeHistoryStore.shared.off.remove(c.id.uuidString)
+        func latest(_ op: ChangeOp) -> ChangeEntry? { ChangeHistoryStore.shared.entries.first { $0.table == "customers" && $0.op == op && $0.kind == "businesscentral" } }
+
         // One edit: a PATCH with the row's etag.
         m.edit(row: 0, col: nameCol, value: "Demo One Renamed")
         let one = m.gridChanges
@@ -511,6 +548,11 @@ enum SelfTestBusinessCentral {
         check(spin(10, until: { !m.hasChanges && !m.loading }) && seen.get().writes.last == "PATCH /bc/api/v2.0/companies(\(companyA))/customers(a-1) W/\"1\"",
               "bc: Save sends the PATCH (\(seen.get().writes))")
         _ = spin(10, until: { !m.loading && m.grid.rows.count == 2 })
+        let upd = latest(.update)
+        check(upd?.schema == "Demo Bikes" && upd?.database == "api/v2.0" && upd?.rows.first?.key == [ChangeValue(name: "id", value: "a-1")]
+              && upd?.rows.first?.before == [ChangeValue(name: "displayName", value: "Demo One")]
+              && upd?.rows.first?.after == [ChangeValue(name: "displayName", value: "Demo One Renamed")],
+              "bc: a saved edit goes to the change history, under its company, with the key and the field before and after")
 
         // Several changes: one $batch, all or nothing; a stale etag refuses it.
         m.edit(row: 0, col: nameCol, value: "Again")
@@ -527,6 +569,10 @@ enum SelfTestBusinessCentral {
               && w.writes[writesBefore...].contains("POST /bc/api/v2.0/companies(\(companyA))/customers -"),
               "bc: several changes go in one transactional $batch (\(Array(w.writes[writesBefore...])))")
         _ = spin(10, until: { !m.hasChanges && !m.loading && m.grid.rows.count == 2 })
+        let del = latest(.delete), ins = latest(.insert)
+        check(del?.rows.first?.key == [ChangeValue(name: "id", value: "a-2")] && del?.rows.first?.before.contains(ChangeValue(name: "number", value: "C002")) == true
+              && ins?.rows.first?.key == [ChangeValue(name: "id", value: "a-new")] && ins?.rows.first?.after.contains(ChangeValue(name: "displayName", value: "Demo New")) == true,
+              "bc: a batch's delete and insert go to the change history, the insert with the key the server made")
 
         // A stale etag: the server refuses with 412 and nothing is kept.
         m.edit(row: 0, col: nameCol, value: "Stale")
@@ -535,6 +581,26 @@ enum SelfTestBusinessCentral {
         _ = spin(10, until: { ws.applyFailure != nil || !m.hasChanges })
         check(m.hasChanges && (ws.applyFailure?.message ?? "").contains("412"), "bc: a row changed since it was read is refused (412) and kept pending (\(ws.applyFailure?.message ?? "-"))")
         m.discard()
+
+        // Restoring the first edit from the change history: the row read by its key (the change since is a
+        // conflict to confirm), then a PATCH of the old value with the etag the row has now.
+        if let upd {
+            let h = ChangeHistoryTabModel(workspace: ws, database: "api/v2.0", table: "customers")
+            h.select(upd.id)
+            h.restore(upd)
+            _ = spin(10, until: { !h.busy })
+            check(h.error == nil && h.conflicts.contains { $0.contains("displayName") && $0.contains("Demo One Renamed") }, "bc: a restore says what changed since (\(h.conflicts) \(h.error ?? ""))")
+            h.proceed?()
+            let staged = ws.primary.staged.pendingChanges
+            check(staged.count == 1 && staged[0].odata?.method == .patch && staged[0].statement.contains(#"{"displayName":"Demo One"}"#)
+                  && staged[0].odata?.etag != nil, "bc: the restore is staged as a PATCH of the old value with the row's etag (\(staged.first?.statement ?? "-"))")
+            let before = seen.get().writes.count
+            ws.applyPending()
+            _ = spin(10, until: { !ws.applying && seen.get().writes.count > before })
+            check(seen.get().writes.last?.hasPrefix("PATCH /bc/api/v2.0/companies(\(companyA))/customers(a-1) W/") == true
+                  && ws.primary.staged.pendingChanges.isEmpty && latest(.update)?.restores == upd.id,
+                  "bc: the restore is saved and recorded as restoring the change (\(seen.get().writes.last ?? "-"))")
+        }
 
         ws.primary.switchSchema("Demo's Café")
         check(spin(10, until: { !m.loading && m.grid.rows.first?[1] == "B001" }),

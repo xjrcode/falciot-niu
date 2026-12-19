@@ -286,6 +286,55 @@ enum ChangeRevert {
         }
     }
 
+    // MARK: Business Central
+
+    static func keyDict(_ vs: [ChangeValue]) -> [String: String?] {
+        Dictionary(vs.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The request that takes a Business Central change back: an update's old values `PATCH`ed (the fields chosen),
+    /// a deleted row `POST`ed again (its values, those the server computes left out), an inserted row `DELETE`d. Each
+    /// `PATCH` and `DELETE` carries the etag the row has now (`etag`, read by the restore's check). nil: nothing to
+    /// send (no key, nothing left to write). Pure: tested.
+    static func odata(_ e: ChangeEntry, _ row: ChangeRow, fields: Set<String>? = nil, place: BusinessCentralDriver.Place,
+                      etag: String?) -> BusinessCentralDriver.Write? {
+        switch e.op {
+        case .update:
+            let sets = row.before.filter { (fields?.contains($0.name) ?? true) && !place.readOnly.contains($0.name) }
+            guard !sets.isEmpty, let path = place.rowPath(keyDict(row.keyAfter)) else { return nil }
+            let body = BusinessCentralDriver.body(sets.map { ($0.name, $0.value) }, types: place.types, enums: place.enums)
+            return .init(method: .patch, path: path, etag: etag, body: body)
+        case .delete:
+            let vals = row.before.filter { $0.value != nil && !place.readOnly.contains($0.name) && place.types[$0.name] != nil }
+            guard !vals.isEmpty else { return nil }
+            let body = BusinessCentralDriver.body(vals.map { ($0.name, $0.value) }, types: place.types, enums: place.enums)
+            return .init(method: .post, path: place.setPath, etag: nil, body: body)
+        case .insert:
+            guard let path = place.rowPath(keyDict(row.key)) else { return nil }
+            return .init(method: .delete, path: path, etag: etag, body: nil)
+        }
+    }
+
+    /// A Business Central restore as text to copy: the method, the table and key, the values. Pure.
+    static func odataText(_ e: ChangeEntry, _ row: ChangeRow, fields: Set<String>? = nil) -> String? {
+        func key(_ vs: [ChangeValue]) -> String { "(" + vs.map { "\($0.name)=\($0.value ?? "null")" }.joined(separator: ",") + ")" }
+        func json(_ vs: [ChangeValue]) -> String {
+            String(decoding: BusinessCentralDriver.body(vs.map { ($0.name, $0.value) }, types: [:]), as: UTF8.self)
+        }
+        switch e.op {
+        case .update:
+            let sets = row.before.filter { fields?.contains($0.name) ?? true }
+            guard !sets.isEmpty, !row.keyAfter.isEmpty else { return nil }
+            return "PATCH " + e.table + key(row.keyAfter) + " " + json(sets)
+        case .delete:
+            guard !row.before.isEmpty else { return nil }
+            return "POST " + e.table + " " + json(row.before.filter { $0.value != nil })
+        case .insert:
+            guard !row.key.isEmpty else { return nil }
+            return "DELETE " + e.table + key(row.key)
+        }
+    }
+
     /// The opposite operation (a restore of a delete is an insert…).
     static func inverse(_ op: ChangeOp) -> ChangeOp {
         switch op { case .insert: return .delete; case .delete: return .insert; case .update: return .update }

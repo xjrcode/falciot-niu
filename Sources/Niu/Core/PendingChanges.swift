@@ -106,6 +106,8 @@ final class StagedChanges: PendingSource {
         var scope: PendingScope
         /// MongoDB: the write that saves it (a restore from the change history); `statement` is then its shell form.
         var mongo: MongoWrite? = nil
+        /// Business Central: the request that saves it (a restore from the change history).
+        var odata: BusinessCentralDriver.Write? = nil
         var history: ChangeDraft? = nil
     }
 
@@ -114,17 +116,18 @@ final class StagedChanges: PendingSource {
     @ObservationIgnored var onSaved: (() -> Void)?
 
     func stage(key: String, subject: String, label: String, icon: String, scope: PendingScope, _ s: PreparedStatement,
-               mongo: MongoWrite? = nil, history: ChangeDraft? = nil) {
+               mongo: MongoWrite? = nil, odata: BusinessCentralDriver.Write? = nil, history: ChangeDraft? = nil) {
         if let i = items.firstIndex(where: { $0.key == key }) {
             items[i].statement = s
             items[i].label = label
             items[i].icon = icon
             items[i].scope = scope
             items[i].mongo = mongo
+            items[i].odata = odata
             items[i].history = history
         } else {
             items.append(Item(id: UUID().uuidString, key: key, subject: subject, seq: PendingSeq.next(), statement: s,
-                              label: label, icon: icon, scope: scope, mongo: mongo, history: history))
+                              label: label, icon: icon, scope: scope, mongo: mongo, odata: odata, history: history))
         }
     }
 
@@ -147,9 +150,10 @@ final class StagedChanges: PendingSource {
                                   revert: { [weak self] in self?.unstage(id: id) },
                                   saved: { [weak self] _ in self?.unstage(id: id) },
                                   shown: it.statement.shown == it.statement.sql ? nil : it.statement.shown,
-                                  secrets: it.statement.secrets, transactional: it.statement.transactional && it.mongo == nil,
+                                  secrets: it.statement.secrets, transactional: it.statement.transactional && it.mongo == nil && it.odata == nil,
                                   runsFirst: it.statement.runsFirst, scope: it.scope, icon: it.icon)
             p.mongo = it.mongo
+            p.odata = it.odata
             p.history = it.history
             return p
         }

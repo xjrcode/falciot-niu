@@ -80,6 +80,9 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var saved: Int
         var error: String?
         var failedIndex: Int?
+        /// The rows the POSTs made, by write index, as the server answered them (their key among the values): what the
+        /// change history keeps to find them again.
+        var created: [Int: [String: Cell]] = [:]
     }
 
     /// Where a table's rows are, as a write needs it (kept by the tab, so building a write asks the driver nothing).
@@ -96,11 +99,13 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var types: [String: String]
         /// The enum-typed properties' members, as the `$metadata` names them (`_x0020_` and all): what a write sends.
         var enums: [String: [String]] = [:]
+        /// The properties the server computes: left out of a row put back by a restore.
+        var readOnly: Set<String> = []
 
         static func == (a: Place, b: Place) -> Bool {
             a.family == b.family && a.webServices == b.webServices && a.scoped == b.scoped && a.companyID == b.companyID
                 && a.companyName == b.companyName && a.table == b.table && a.key.map(\.name) == b.key.map(\.name) && a.types == b.types
-                && a.enums == b.enums
+                && a.enums == b.enums && a.readOnly == b.readOnly
         }
 
         /// The set's address under the family: `companies(<id>)/customers`, `Company('<name>')/Customer_Card`.
@@ -513,7 +518,33 @@ final class BusinessCentralDriver: @unchecked Sendable {
         let types = Dictionary(e.type.properties.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
         return Place(family: f.path, webServices: f.isWebServices, scoped: e.target.scoped, companyID: company?.id,
                      companyName: company?.name, table: table, key: e.type.key.map { ($0, types[$0] ?? "Edm.String") }, types: types,
-                     enums: Self.enumMembers(e))
+                     enums: Self.enumMembers(e), readOnly: Set(e.type.properties.filter(\.computed).map(\.name)))
+    }
+
+    /// One row as it is now, read by its key (`place.rowPath`), with its etag; nil when there is no such row (404).
+    /// The values are the grid's (enum members decoded), by property.
+    func row(_ database: String, place: Place, key: [String: String?]) throws -> (values: [String: Cell], etag: String?)? {
+        guard let path = place.rowPath(key), let u = URL(string: root + "/" + family(database).path + "/" + path) else {
+            throw DBError(L("Invalid Business Central address"))
+        }
+        let (data, status) = try get(u, accept: "application/json", database: database)
+        if status == 404 { return nil }
+        guard (200..<300).contains(status) else { throw DBError(Self.problem(status: status, body: data)) }
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw DBError(L("Business Central answered something that is not a list of rows."))
+        }
+        let (cols, rows, etags) = Self.table([o], entity: try entity(database, place.table))
+        var values: [String: Cell] = [:]
+        for (i, c) in cols.enumerated() where i < (rows.first?.count ?? 0) { values[c.name] = rows[0][i] }
+        return (values, etags.first ?? nil)
+    }
+
+    /// The top-level values of a created row's JSON, as cells (its key among them).
+    static func createdValues(_ data: Data) -> [String: Cell]? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        var out: [String: Cell] = [:]
+        for (k, v) in o where !k.contains("@") && !(v is [Any]) && !(v is [String: Any]) { out[k] = cell(v) }
+        return out
     }
 
     /// A Global SQL block on this connection: `GET <table>?<query options>` (the `GET` may be left out), read in the
@@ -613,11 +644,22 @@ final class BusinessCentralDriver: @unchecked Sendable {
         if let s = v as? String { return s }
         if let n = v as? NSNumber {
             if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
-            return n.stringValue
+            if n is NSDecimalNumber || !CFNumberIsFloatType(n) { return n.stringValue }
+            return number(n.doubleValue)
         }
         guard JSONSerialization.isValidJSONObject(v),
               let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys, .withoutEscapingSlashes]) else { return String(describing: v) }
         return String(decoding: d, as: UTF8.self)
+    }
+
+    /// A JSON number read as a double, as it was written: the shortest text that reads back as the same double
+    /// (`75.6`, not `75.59999999999999`), whole numbers without `.0`, no exponent. Pure: tested.
+    static func number(_ d: Double) -> String {
+        guard d.isFinite else { return String(d) }
+        if d == d.rounded(), abs(d) < 1e15 { return String(Int64(d)) }
+        let s = "\(d)"
+        guard s.contains("e") || s.contains("E") else { return s }
+        return NSDecimalNumber(string: s, locale: Locale(identifier: "en_US_POSIX")).stringValue
     }
 
     /// Every row of a list, following its next links (catalog reads: companies, routes).
@@ -749,7 +791,9 @@ final class BusinessCentralDriver: @unchecked Sendable {
                     return (d, st)
                 }
                 guard (200..<300).contains(status) else { return SaveOutcome(saved: 0, error: Self.writeProblem(status: status, body: data), failedIndex: 0) }
-                return SaveOutcome(saved: 1)
+                var out = SaveOutcome(saved: 1)
+                if w.method == .post, let v = Self.createdValues(data) { out.created[0] = v }
+                return out
             }
             guard let u = URL(string: base + "$batch") else { throw DBError(L("Invalid Business Central address")) }
             var req = try request(u, method: "POST", accept: "application/json")
@@ -766,7 +810,9 @@ final class BusinessCentralDriver: @unchecked Sendable {
             if let f = Self.batchFailure(data, count: writes.count) {
                 return SaveOutcome(saved: 0, error: Self.writeProblem(status: f.status, body: f.body) + " " + L("Nothing in the batch was kept."), failedIndex: f.index)
             }
-            return SaveOutcome(saved: writes.count)
+            var out = SaveOutcome(saved: writes.count)
+            out.created = Self.batchCreated(data, writes: writes)
+            return out
         } catch {
             return SaveOutcome(saved: 0, error: error.localizedDescription, failedIndex: nil)
         }
@@ -790,6 +836,19 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The first inner request of a `$batch` answer that failed: its position (by its id), status and body; nil when
     /// every one succeeded. An answer that cannot be read counts as a failure of the whole. Pure: tested.
+    /// The rows a kept batch's POSTs made, by write index. Pure: tested.
+    static func batchCreated(_ data: Data, writes: [Write]) -> [Int: [String: Cell]] {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rs = o["responses"] as? [[String: Any]] else { return [:] }
+        var out: [Int: [String: Cell]] = [:]
+        for r in rs {
+            guard let i = (r["id"] as? String).flatMap(Int.init).map({ $0 - 1 }), i >= 0, i < writes.count, writes[i].method == .post,
+                  let b = r["body"], JSONSerialization.isValidJSONObject(b),
+                  let d = try? JSONSerialization.data(withJSONObject: b), let v = createdValues(d) else { continue }
+            out[i] = v
+        }
+        return out
+    }
+
     static func batchFailure(_ data: Data, count: Int) -> (index: Int?, status: Int, body: Data)? {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rs = o["responses"] as? [[String: Any]] else {
             return (nil, 0, data)

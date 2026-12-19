@@ -147,7 +147,8 @@ struct ConnectionEditor: View {
                     VStack(spacing: 4) {
                         KindBadge(kind: k, size: 28)
                         VStack(spacing: 0) {
-                            Text(verbatim: k.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(selected ? .primary : .secondary)
+                            Text(verbatim: k.tileTitle).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
+                                .minimumScaleFactor(0.75).foregroundStyle(selected ? .primary : .secondary)
                             if let also = k.alsoCovers {
                                 Text(verbatim: also).font(.system(size: 8.5)).lineLimit(1).foregroundStyle(selected ? .secondary : .tertiary)
                             }
@@ -248,6 +249,10 @@ struct ConnectionEditor: View {
                 }
                 FieldRow(L("Company")) {
                     TextField("", text: option(BusinessCentralDriver.companyOption), prompt: Text("Optional: the company shown first (its name)"))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("API")) {
+                    TextField("", text: $config.database, prompt: Text("Optional: the API opened first, e.g. api/v2.0"))
                         .textFieldStyle(.roundedBorder)
                 }
             }

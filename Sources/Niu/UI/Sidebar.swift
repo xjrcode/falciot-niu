@@ -783,7 +783,7 @@ private struct SpaceItems: View {
     /// Change History, first in the database: the changes saved to it.
     @ViewBuilder private var changesRow: some View {
         let title = L("Change History")
-        if space.session.sql != nil || space.session.mongo != nil, query.isEmpty || title.lowercased().contains(query) {
+        if space.session.sql != nil || space.session.mongo != nil || space.session.api != nil, query.isEmpty || title.lowercased().contains(query) {
             Label { Text(verbatim: title) } icon: { SidebarSymbolIcon(.history).foregroundStyle(Color.paletteIcon) }
                 .help("The rows and documents changed from the grids of this database, as they were and as they became, to restore them")
                 .sidebarRow(tag(WorkspaceModel.changesKey))
@@ -1076,7 +1076,7 @@ private struct ItemMenu: View {
         } else if local.hasPrefix("table:"), let t = space.items.first(where: { "table:\($0.id)" == local }) {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Copy Name") { copyToPasteboard(t.name) }
-            if !space.kind.isAPI { Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) } }
+            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
             if let d = space.session.sql {
                 Button("New Query: SELECT") {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)
@@ -1099,7 +1099,7 @@ private struct ItemMenu: View {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Open in Shell") { model.openMongoShell("db.getCollection('\(t.name)').find({})", in: space) }
             Button("Copy Name") { copyToPasteboard(t.name) }
-            if !space.kind.isAPI { Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) } }
+            Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
             Divider()
             // Views and system collections have nothing of their own to copy: the items say why instead.
             if let why = Self.copyRefusal(t) {
