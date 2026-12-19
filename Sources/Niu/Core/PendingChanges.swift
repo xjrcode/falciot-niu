@@ -41,6 +41,8 @@ struct PendingChange: Identifiable {
     var fields: [PendingField] = []
     /// MongoDB: the write that saves it (`statement` is then its shell form, for reading).
     var mongo: MongoWrite? = nil
+    /// Business Central: the request that saves it (`statement` is then its method, address and body, for reading).
+    var odata: BusinessCentralDriver.Write? = nil
     /// What the change history keeps once the server has kept it (`ChangeHistoryStore`).
     var history: ChangeDraft? = nil
 

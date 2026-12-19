@@ -11,7 +11,9 @@ import Network
 ///   intent, the bearer token on every read), a next link on another server or repeated refused, a wrong secret
 ///   reported with Entra's own description;
 /// - the workspace: the families are the databases, the companies the schemas, the entity sets the tables; a table
-///   opens as an OData tab that reads every page on Load All; another company reads that company's rows.
+///   opens as a table tab (the PostgreSQL one): its filter rows as `$filter`, `$count` for the total, pages by the
+///   server's next links, the `$metadata`'s foreign keys, edits saved as PATCH / POST / DELETE checked with the etag,
+///   several in one transactional `$batch`; another company reads that company's rows.
 enum SelfTestBusinessCentral {
     @MainActor
     static func run(_ check: (Bool, String) -> Void) {
@@ -53,10 +55,70 @@ enum SelfTestBusinessCentral {
         check(D.shown(URL(string: "https://h/v2.0/t/e/api/v2.0/companies")!, root: "https://h/v2.0/t/e") == "api/v2.0/companies",
               "bc: the query log shows paths after the root")
 
-        let orders = ODataTableModel.orders(" number desc , displayName,  balance ASC ,")
-        check(orders.map(\.name) == ["number", "displayName", "balance"] && orders.map(\.descending) == [true, false, false]
-              && OData.Query(orderBy: orders).queryString == "$orderby=number%20desc,displayName%20asc,balance%20asc",
-              "bc: $orderby text as order items")
+        check(OData.Query(orderBy: [.init("number", descending: true), .init("balance")], count: true).queryString
+              == "$orderby=number%20desc,balance%20asc&$count=true", "bc: $orderby and $count")
+
+        // The connection's extra headers and parameters.
+        let hs = D.headerLines("X-Demo: 1\n\nAuthorization: Bearer x\nno colon\n Prefer : y\nX-Two:  a: b ")
+        check(hs.map(\.0) == ["X-Demo", "X-Two"] && hs.map(\.1) == ["1", "a: b"],
+              "bc: extra headers, one per line, the driver's own left out (\(hs.map(\.0)))")
+        let ps = D.paramLines("$schemaversion=2.1\n\ntenant = x=y\nflag")
+        check(ps.map(\.0) == ["$schemaversion", "tenant", "flag"] && ps.map(\.1) == ["2.1", "x=y", ""], "bc: extra parameters, one per line")
+        let withParams = D.adding([("$schemaversion", "2.1"), ("a", "b c")], to: URL(string: "http://127.0.0.1/x?$top=1&A=1")!)
+        check(withParams.absoluteString == "http://127.0.0.1/x?$top=1&A=1&$schemaversion=2.1", "bc: extra parameters added once (\(withParams))")
+
+        // The filter rows as $filter.
+        let fc = [FilterColumn(name: "number", type: "String"), FilterColumn(name: "balance", type: "Decimal"),
+                  FilterColumn(name: "blocked", type: "Boolean"), FilterColumn(name: "id", type: "Guid"), FilterColumn(name: "status", type: "contactType")]
+        func f(_ rules: [FilterRule], _ c: FilterCombine = .and) -> String? { try? FilterOData.build(rules, combine: c, columns: fc) }
+        check(f([FilterRule(target: .column("number"), op: .equal, value: "O'Brien")]) == "number eq 'O''Brien'"
+              && f([FilterRule(target: .column("balance"), op: .greater, value: "10.5")]) == "balance gt 10.5"
+              && f([FilterRule(target: .column("blocked"), op: .equal, value: "true")]) == "blocked eq true"
+              && f([FilterRule(target: .column("status"), op: .notEqual, value: "Person")]) == "status ne 'Person'",
+              "bc: comparisons with each type's literal")
+        check(f([FilterRule(target: .column("balance"), op: .inList, value: "1, 2")]) == "(balance eq 1 or balance eq 2)"
+              && f([FilterRule(target: .column("balance"), op: .between, value: "1", value2: "5")]) == "(balance ge 1 and balance le 5)"
+              && f([FilterRule(target: .column("number"), op: .isNull)]) == "number eq null"
+              && f([FilterRule(target: .column("number"), op: .contains, value: "x")]) == "contains(number,'x')"
+              && f([FilterRule(target: .column("number"), op: .notContains, value: "x")]) == "not contains(number,'x')"
+              && f([FilterRule(target: .column("number"), op: .prefix, value: "C0")]) == "startswith(number,'C0')",
+              "bc: lists, ranges, null and the text operators")
+        check(f([FilterRule(target: .column("number"), op: .equal, value: "a"), FilterRule(target: .raw, value: "balance gt 1")], .or)
+              == "(number eq 'a') or (balance gt 1)", "bc: rows joined, a raw row as an expression")
+        check((try? FilterOData.build([FilterRule(target: .column("balance"), op: .equal, value: "abc")], combine: .and, columns: fc)) == nil
+              && (try? FilterOData.build([FilterRule(target: .column("number"), op: .like, value: "a%")], combine: .and, columns: fc)) == nil
+              && (try? FilterOData.build([FilterRule(target: .column("balance"), op: .contains, value: "1")], combine: .and, columns: fc)) == nil,
+              "bc: a value of another type, LIKE and text operators on numbers are refused")
+
+        // Writes: JSON values by type, the body, the row's address, the batch.
+        check(D.jsonValue(nil, type: "Edm.String") is NSNull && (D.jsonValue("true", type: "Edm.Boolean") as? Bool) == true
+              && (D.jsonValue("12", type: "Edm.Int32") as? NSNumber)?.int64Value == 12 && (D.jsonValue("x1", type: "Edm.Int32") as? String) == "x1"
+              && (D.jsonValue("10.50", type: "Edm.Decimal") as? NSDecimalNumber)?.stringValue == "10.5", "bc: cells as JSON values by Edm type")
+        let body = String(decoding: D.body([("displayName", "Demo \"One\""), ("balance", "2.5"), ("blocked", nil)],
+                                           types: ["displayName": "Edm.String", "balance": "Edm.Decimal", "blocked": "Edm.Boolean"]), as: UTF8.self)
+        check(body == #"{"displayName":"Demo \"One\"","balance":2.5,"blocked":null}"#, "bc: a write's body, in the cells' order (\(body))")
+        let place = D.Place(family: "api/v2.0", webServices: false, scoped: true, companyID: companyA, companyName: "Demo Bikes", table: "customers",
+                            key: [("id", "Edm.Guid")], types: [:])
+        let ws = D.Place(family: "ODataV4", webServices: true, scoped: true, companyID: nil, companyName: "Demo's Café", table: "Customer_Card",
+                         key: [("No", "Edm.String")], types: [:])
+        check(place.rowPath(["id": "a-1"]) == "companies(\(companyA))/customers(a-1)" && place.rowPath(["id": nil]) == nil
+              && ws.rowPath(["No": "C 1"]) == "Company('Demo''s%20Caf%C3%A9')/Customer_Card('C%201')",
+              "bc: a row's address in the API and in the web services (\(ws.rowPath(["No": "C 1"]) ?? "-"))")
+        let batch = (try? JSONSerialization.jsonObject(with: D.batchBody([
+            .init(method: .patch, path: "customers(1)", etag: "W/\"1\"", body: Data(#"{"a":1}"#.utf8)),
+            .init(method: .delete, path: "customers(2)", etag: nil, body: nil),
+            .init(method: .post, path: "customers", etag: nil, body: Data("{}".utf8)),
+        ]))) as? [String: Any]
+        let reqs = batch?["requests"] as? [[String: Any]] ?? []
+        check(reqs.map { $0["id"] as? String } == ["1", "2", "3"] && reqs.map { $0["method"] as? String } == ["PATCH", "DELETE", "POST"]
+              && (reqs[0]["headers"] as? [String: String]) == ["If-Match": "W/\"1\"", "Content-Type": "application/json"]
+              && (reqs[1]["headers"] as? [String: String]) == ["If-Match": "*"] && (reqs[2]["headers"] as? [String: String]) == ["Content-Type": "application/json"],
+              "bc: a $batch body: ids, methods, If-Match (the etag, else *), bodies")
+        let okBatch = Data(#"{"responses":[{"id":"2","status":204},{"id":"1","status":200,"body":{}}]}"#.utf8)
+        let badBatch = Data(#"{"responses":[{"id":"1","status":200},{"id":"2","status":412,"body":{"error":{"message":"changed"}}}]}"#.utf8)
+        check(D.batchFailure(okBatch, count: 2) == nil && D.batchFailure(badBatch, count: 2)?.index == 1 && D.batchFailure(badBatch, count: 2)?.status == 412
+              && D.batchFailure(Data("x".utf8), count: 1) != nil && D.batchFailure(okBatch, count: 3) != nil,
+              "bc: a $batch answer: every one ok, the first that failed, or unreadable")
 
         // Global SQL blocks: GET and a table, the options encoded once.
         let req = try? D.blockRequest("  GET /customers?$filter=displayName eq 'Demo Café' and balance gt 0&$select=number\n")
@@ -91,9 +153,18 @@ enum SelfTestBusinessCentral {
         // A later page with another key widens the grid.
         let page = D.Page(columns: [ColumnInfo(name: "id"), ColumnInfo(name: "extra"), ColumnInfo(name: "number")],
                           rows: [["c-3", "x", "C003"]], etags: [nil], next: nil, count: nil, url: URL(string: "http://127.0.0.1/")!)
-        let (mc, mr) = ODataTableModel.merged([ColumnInfo(name: "id"), ColumnInfo(name: "number")], [["c-1", "C001"]], page)
+        let (mc, mr) = D.merged([ColumnInfo(name: "id"), ColumnInfo(name: "number")], [["c-1", "C001"]], page.columns, page.rows)
         check(mc.map(\.name) == ["id", "number", "extra"] && mr == [["c-1", "C001", nil], ["c-3", "C003", "x"]],
               "bc: a page with a new key widens the grid, rows in the grid's order")
+
+        // Foreign keys from the $metadata: a referential constraint, and the `<navigation>Id` naming without one.
+        if let order = csdl.entityType("Demo.salesOrder"), let customer = csdl.entityType("Demo.customer") {
+            let byConstraint = order.navigation.first { $0.name == "customer" }.flatMap { D.link(order, $0, catalog: csdl) }
+            let byName = order.navigation.first { $0.name == "salesperson" }.flatMap { D.link(order, $0, catalog: csdl) }
+            let collection = customer.navigation.first { $0.name == "salesOrders" }.flatMap { D.link(customer, $0, catalog: csdl) }
+            check(byConstraint?.columns == ["customerId"] && byConstraint?.refColumns == ["id"] && byName?.columns == ["salespersonId"]
+                  && collection == nil, "bc: foreign keys from constraints and from names, none from a collection")
+        } else { check(false, "bc: the demo $metadata has orders") }
     }
 
     // MARK: fake server
@@ -121,6 +192,16 @@ enum SelfTestBusinessCentral {
             <Key><PropertyRef Name="id"/></Key>
             <Property Name="id" Type="Edm.Guid" Nullable="false"/>
             <Property Name="number" Type="Edm.String"/>
+            <Property Name="customerId" Type="Edm.Guid"/>
+            <Property Name="salespersonId" Type="Edm.Guid"/>
+            <NavigationProperty Name="customer" Type="Demo.customer">
+              <ReferentialConstraint Property="customerId" ReferencedProperty="id"/>
+            </NavigationProperty>
+            <NavigationProperty Name="salesperson" Type="Demo.salesperson"/>
+          </EntityType>
+          <EntityType Name="salesperson">
+            <Key><PropertyRef Name="id"/></Key>
+            <Property Name="id" Type="Edm.Guid" Nullable="false"/>
           </EntityType>
           <EntityContainer Name="default">
             <EntitySet Name="companies" EntityType="Demo.company"/>
@@ -139,6 +220,12 @@ enum SelfTestBusinessCentral {
         var unauthorized = 0
         var prefer: Set<String> = []
         var intent: Set<String> = []
+        var extra: Set<String> = []
+        /// Writes as `METHOD path If-Match`.
+        var writes: [String] = []
+        var isolation: Set<String> = []
+        /// The demo rows' etag after the writes (a PATCH moves it on).
+        var etag = 1
     }
 
     static let companyA = "11111111-1111-1111-1111-111111111111", companyB = "22222222-2222-2222-2222-222222222222"
@@ -154,22 +241,58 @@ enum SelfTestBusinessCentral {
             seen.update { $0.tokens += 1 }
             return .json(["access_token": "demo-token", "token_type": "Bearer", "expires_in": 3599])
         }
-        guard r.method == "GET", r.headers["authorization"] == "Bearer demo-token" else {
+        guard ["GET", "POST", "PATCH", "DELETE"].contains(r.method), r.headers["authorization"] == "Bearer demo-token" else {
             seen.update { $0.unauthorized += 1 }
             return .json(["error": ["code": "Unauthorized", "message": "No token."]], status: 401)
         }
-        let path = r.path.removingPercentEncoding ?? r.path
+        let full = r.path.removingPercentEncoding ?? r.path
+        // The connection's extra parameter: noted, then left out so the demo paths below stay as they are.
+        let path = full.replacingOccurrences(of: "&$schemaversion=2.1", with: "").replacingOccurrences(of: "?$schemaversion=2.1", with: "")
+        let customersA = "/bc/api/v2.0/companies(\(companyA))/customers"
+        if r.method != "GET" {
+            // Writes: the demo row a-1 is at etag W/"n"; a write naming another etag is refused, as Business Central does.
+            func write(_ method: String, _ path: String, _ ifMatch: String?) -> Int {
+                seen.update { $0.writes.append([method, path, ifMatch ?? "-"].joined(separator: " ")) }
+                if method == "POST" { return 201 }
+                let current = "W/\"\(seen.get().etag)\""
+                if path.hasSuffix("customers(a-1)"), let m = ifMatch, m != "*", m != current { return 412 }
+                if method == "PATCH" && path.hasSuffix("customers(a-1)") { seen.update { $0.etag += 1 } }
+                return method == "DELETE" ? 204 : 200
+            }
+            if r.method == "POST" && path == "/bc/api/v2.0/$batch" {
+                seen.update { s in if let i = r.headers["isolation"] { s.isolation.insert(i) } }
+                let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any]
+                let reqs = o?["requests"] as? [[String: Any]] ?? []
+                // A transactional batch: the etag only moves when every request is kept.
+                let before = seen.get().etag
+                var out: [[String: Any]] = []
+                for q in reqs {
+                    let st = write(q["method"] as? String ?? "", "/bc/api/v2.0/" + (q["url"] as? String ?? ""),
+                                   (q["headers"] as? [String: String])?["If-Match"])
+                    var a: [String: Any] = ["id": q["id"] ?? NSNull(), "status": st, "headers": [:]]
+                    if st == 412 { a["body"] = ["error": ["code": "Request_EntityChanged", "message": "Another user has already changed the record."]] }
+                    out.append(a)
+                }
+                if out.contains(where: { ($0["status"] as? Int ?? 0) >= 300 }) { seen.update { $0.etag = before } }
+                return .json(["responses": out])
+            }
+            let st = write(r.method, path, r.headers["if-match"])
+            if st == 412 { return .json(["error": ["code": "Request_EntityChanged", "message": "Another user has already changed the record."]], status: 412) }
+            return st == 204 ? MCPHTTPReply(status: 204, headers: [:], body: Data()) : .json(["id": "a-1"], status: st)
+        }
         seen.update {
             $0.reads.append(path)
+            if let x = r.headers["x-demo"] { $0.extra.insert("header " + x) }
+            if full.contains("$schemaversion=2.1") { $0.extra.insert("param") }
             if let p = r.headers["prefer"] { $0.prefer.insert(p) }
             if let i = r.headers["data-access-intent"] { $0.intent.insert(i) }
         }
-        func rows(_ values: [[String: Any]], next: String? = nil) -> MCPHTTPReply {
+        func rows(_ values: [[String: Any]], next: String? = nil, count: Int? = nil) -> MCPHTTPReply {
             var o: [String: Any] = ["@odata.context": base + "/bc/api/v2.0/$metadata#x", "value": values]
             if let next { o["@odata.nextLink"] = next }
+            if let count, path.contains("$count=true") { o["@odata.count"] = count }
             return .json(o)
         }
-        let customersA = "/bc/api/v2.0/companies(\(companyA))/customers"
         if path == "/bc/api/v2.0/$metadata" {
             return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/xml"], body: Data(metadata.utf8))
         } else if path == "/bc/api/v2.0/companies" {
@@ -179,14 +302,21 @@ enum SelfTestBusinessCentral {
         } else if path.hasPrefix("/bc/api/microsoft/runtime/beta/companies(") && path.hasSuffix(")/apiRoutes") {
             return rows([["route": "demo/sales/v1.0"], ["publisher": "demo", "group": "stock", "version": "v2.0"]])
         } else if path.hasPrefix(customersA) {
+            if path.contains("$top=0") { return rows([], count: path.contains("$filter=number") ? 1 : 3) }
             if path.contains("$skiptoken=p2") {
-                return rows([["id": "a-3", "number": "C003", "displayName": "Demo Three", "balance": 3, "blocked": false]])
+                return rows([["id": "a-3", "number": "C003", "displayName": "Demo Three", "balance": 3, "blocked": false]], count: 3)
+            }
+            if path.contains("$filter=number eq 'C002'") {
+                return rows([["id": "a-2", "number": "C002", "displayName": "Demo Two", "balance": 0, "blocked": true]], count: 1)
             }
             if path.contains("$filter=elsewhere") { return rows([], next: "http://127.0.0.2:1/bc/api/v2.0/x") }
             if path.contains("$filter=loop") { return rows([["id": "a-9"]], next: base + customersA + "?$filter=loop") }
-            return rows([["@odata.etag": "W/\"1\"", "id": "a-1", "number": "C001", "displayName": "Demo One", "balance": 1.5, "blocked": false],
-                         ["id": "a-2", "number": "C002", "displayName": "Demo Two", "balance": 0, "blocked": true]],
-                        next: base + customersA + "?$skiptoken=p2")
+            let tag = "W/\"\(seen.get().etag)\""
+            return rows([["@odata.etag": tag, "id": "a-1", "number": "C001", "displayName": "Demo One", "balance": 1.5, "blocked": false],
+                         ["@odata.etag": "W/\"7\"", "id": "a-2", "number": "C002", "displayName": "Demo Two", "balance": 0, "blocked": true]],
+                        next: base + customersA + "?$skiptoken=p2", count: 3)
+        } else if path.hasPrefix("/bc/api/v2.0/companies(\(companyA))/salesOrders") {
+            return rows([["id": "o-1", "number": "S001", "customerId": "a-1", "salespersonId": NSNull()]], count: 1)
         } else if path.hasPrefix("/bc/api/v2.0/companies(\(companyB))/customers") {
             return rows([["id": "b-1", "number": "B001", "displayName": "Other Company Customer", "balance": 9, "blocked": false]])
         }
@@ -220,6 +350,9 @@ enum SelfTestBusinessCentral {
         c.options[BusinessCentralDriver.rootOption] = base + "/bc/"
         c.options[BusinessCentralDriver.tokenURLOption] = base + "/token"
         c.options[BusinessCentralDriver.pageSizeOption] = "2"
+        c.options[BusinessCentralDriver.readReplicaOption] = "1"
+        c.options[BusinessCentralDriver.headersOption] = "X-Demo: 1\nAuthorization: Bearer stolen"
+        c.options[BusinessCentralDriver.paramsOption] = "$schemaversion=2.1"
 
         // A wrong secret: Entra's own first line, never the request.
         var wrong = c
@@ -256,14 +389,15 @@ enum SelfTestBusinessCentral {
             let first = try d.read("api/v2.0", company: a, table: "customers", query: OData.Query(select: ["id", "number"], orderBy: [.init("number")]))
             check(first.url.absoluteString == base + "/bc/api/v2.0/companies(\(companyA))/customers?$select=id,number&$orderby=number%20asc",
                   "bc: the read's address (\(first.url.absoluteString))")
-            check(first.rows.count == 2 && first.etags == ["W/\"1\"", nil] && first.next != nil, "bc: the first page, with its next link")
+            check(first.rows.count == 2 && first.etags == ["W/\"1\"", "W/\"7\""] && first.next != nil, "bc: the first page, with its next link")
             if let link = first.next {
                 let second = try d.next(link, previous: first.url, first: first.url, seen: [first.url], database: "api/v2.0", table: "customers")
                 check(second.rows.map { $0[1] } == ["C003"] && second.next == nil, "bc: the next page, the last")
             }
             let s = seen.get()
             check(s.tokens == 1, "bc: one token for every read (\(s.tokens))")
-            check(s.unauthorized == 0 && s.intent == ["ReadOnly"], "bc: every read carries the token and a read-only intent")
+            check(s.unauthorized == 0 && s.intent == ["ReadOnly"], "bc: every read carries the token, and the read-only intent when asked for")
+            check(s.extra == ["header 1", "param"], "bc: the connection's extra header and parameter go with every read (\(s.extra))")
             check(s.prefer == ["odata.maxpagesize=2"], "bc: tables are read with the connection's page size (\(s.prefer))")
 
             do {
@@ -313,20 +447,76 @@ enum SelfTestBusinessCentral {
         check(ws.primary.items.map(\.name) == ["companies", "customers", "salesOrders"], "bc: the entity sets are the tables")
         guard let t = ws.primary.items.first(where: { $0.name == "customers" }) else { return }
         ws.openTable(t, in: ws.primary)
-        func model() -> ODataTableModel? {
-            for tab in ws.tabs(of: ws.primary) { if case .odata(let m) = tab.content { return m } }
+        func model() -> TableTabModel? {
+            for tab in ws.tabs(of: ws.primary) { if case .table(let m) = tab.content, m.table.name == "customers" { return m } }
             return nil
         }
-        guard let m = model(), spin(10, until: { m.pages == 1 && !m.loading }) else {
-            check(false, "bc: a table opens as an OData tab with its first page"); return
+        guard let m = model(), spin(10, until: { !m.loading && m.grid.rows.count == 2 }) else {
+            check(false, "bc: a table opens as a table tab with its first page"); return
         }
-        check(m.rows.count == 2 && m.next != nil && m.columns.first?.name == "id" && m.entityColumns.count == 5,
-              "bc: the tab shows the first page and offers more")
-        m.loadAll()
-        check(spin(10, until: { !m.loading && m.next == nil }) && m.rows.count == 3 && m.pages == 2 && m.error == nil,
-              "bc: Load All follows the pages to the end (\(m.rows.count) rows, \(m.pages) pages)")
+        check(m.api != nil && m.modes == [.data] && m.total == 3 && m.hasNextPage && !m.hasPreviousPage && m.grid.columns.first?.name == "id"
+              && (m.bytes ?? 0) > 0 && m.lastSQL.hasPrefix("GET api/v2.0/companies(") && m.lastSQL.contains("$count=true"),
+              "bc: the tab shows the first page, the $count total, the bytes read and the request (\(m.lastSQL))")
+        let idCol = m.grid.columns.firstIndex { $0.name == "id" } ?? 0
+        let nameCol = m.grid.columns.firstIndex { $0.name == "displayName" } ?? 0
+        check(!m.canEdit(idCol) && m.canEdit(nameCol), "bc: the key is read-only, the other columns editable")
+        m.nextPage()
+        check(spin(10, until: { !m.loading && m.grid.rows.first?[1] == "C003" }) && m.offset == 2 && !m.hasNextPage && m.hasPreviousPage,
+              "bc: the next page follows the server's link (offset \(m.offset))")
+        m.prevPage()
+        check(spin(10, until: { !m.loading && m.grid.rows.first?[1] == "C001" }) && m.offset == 0, "bc: the previous page comes from the links kept")
+
+        // A filter row: $filter in the address, the total from $count.
+        let numberCol = FilterRule(target: .column("number"), op: .equal, value: "C002")
+        m.filters = [numberCol]
+        m.applyAll()
+        check(spin(10, until: { !m.loading && m.grid.rows.count == 1 && m.total == 1 }) && m.applied?.sql == "number eq 'C002'"
+              && seen.get().reads.contains { $0.contains("$filter=number eq 'C002'") }, "bc: a filter row runs as $filter (\(m.applied?.sql ?? "-"))")
+        m.filters = []
+        m.applyAll()
+        _ = spin(10, until: { !m.loading && m.grid.rows.count == 2 })
+
+        // Foreign keys from the $metadata: orders point at customers; the customer's Row panel counts them.
+        check(m.foreignKeys.incoming.contains { $0.table.name == "salesOrders" && $0.columns == ["customerId"] },
+              "bc: the customers' incoming key from the orders (\(m.foreignKeys.incoming.map(\.table.name)))")
+
+        // One edit: a PATCH with the row's etag.
+        m.edit(row: 0, col: nameCol, value: "Demo One Renamed")
+        let one = m.gridChanges
+        check(one.count == 1 && one[0].odata?.method == .patch && one[0].odata?.etag == "W/\"1\""
+              && one[0].statement.hasPrefix("PATCH companies(") && one[0].statement.contains("Demo One Renamed"),
+              "bc: an edit is a PATCH checked with the etag (\(one.first?.statement ?? "-"))")
+        ws.applyPending()
+        check(spin(10, until: { !m.hasChanges && !m.loading }) && seen.get().writes.last == "PATCH /bc/api/v2.0/companies(\(companyA))/customers(a-1) W/\"1\"",
+              "bc: Save sends the PATCH (\(seen.get().writes))")
+        _ = spin(10, until: { !m.loading && m.grid.rows.count == 2 })
+
+        // Several changes: one $batch, all or nothing; a stale etag refuses it.
+        m.edit(row: 0, col: nameCol, value: "Again")
+        m.deleteRows(IndexSet(integer: 1))
+        m.addRow()
+        if let r = m.grid.rows.indices.last { m.edit(row: r, col: nameCol, value: "Demo New") }
+        let many = m.gridChanges
+        check(Set(many.compactMap { $0.odata?.method }) == [.patch, .delete, .post], "bc: edit, delete and insert as PATCH, DELETE and POST")
+        let writesBefore = seen.get().writes.count
+        ws.applyPending()
+        _ = spin(10, until: { !m.loading && (seen.get().writes.count > writesBefore || ws.applyFailure != nil) })
+        let w = seen.get()
+        check(w.isolation == ["snapshot"] && w.writes.count == writesBefore + 3 && w.writes[writesBefore...].contains("DELETE /bc/api/v2.0/companies(\(companyA))/customers(a-2) W/\"7\"")
+              && w.writes[writesBefore...].contains("POST /bc/api/v2.0/companies(\(companyA))/customers -"),
+              "bc: several changes go in one transactional $batch (\(Array(w.writes[writesBefore...])))")
+        _ = spin(10, until: { !m.hasChanges && !m.loading && m.grid.rows.count == 2 })
+
+        // A stale etag: the server refuses with 412 and nothing is kept.
+        m.edit(row: 0, col: nameCol, value: "Stale")
+        seen.update { $0.etag += 5 }
+        ws.applyPending()
+        _ = spin(10, until: { ws.applyFailure != nil || !m.hasChanges })
+        check(m.hasChanges && (ws.applyFailure?.message ?? "").contains("412"), "bc: a row changed since it was read is refused (412) and kept pending (\(ws.applyFailure?.message ?? "-"))")
+        m.discard()
+
         ws.primary.switchSchema("Demo's Café")
-        check(spin(10, until: { !m.loading && m.company == "Demo's Café" && m.rows.first?[1] == "B001" }),
+        check(spin(10, until: { !m.loading && m.grid.rows.first?[1] == "B001" }),
               "bc: another company reads that company's rows")
         check(seen.get().reads.contains { $0.contains("companies(\(companyB))/customers") }, "bc: the company is in the address")
         // A Global SQL block on the connection: every page in the open company, within the row limit.

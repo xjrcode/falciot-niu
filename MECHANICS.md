@@ -635,7 +635,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Connection editor
 
-- A sheet: kind (two rows under the headings Databases and APIs; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
+- A sheet: kind (two rows under the headings Databases and SQL over APIs; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
   secondary text under "Redis", `DBKind.alsoCovers`, since the kind connects to both: nothing else is named or stored
   for it; every tile is 64 pt tall with its badge and name at the same place from the top), then cards. Connection: name, group (free text with the groups in use as
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
@@ -2660,9 +2660,10 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 
 ## Business Central
 
-An API read as a database: the connection is under "APIs" in the connection editor (a second row of kinds, below
+An API read as a database: the connection is under "SQL over APIs" in the connection editor (a second row of kinds, below
 the databases; `DBKind.apiKinds`), and the sidebar shows it with the shapes of a database. Code:
-`Drivers/BusinessCentralDriver.swift`, `UI/ODataTableTab.swift`; the OData and catalogue pieces it shares with Falciot
+`Drivers/BusinessCentralDriver.swift`, `UI/TableTab.swift` (`TableTabModel.api`), `Core/TableFilter.swift`
+(`FilterOData`); the OData and catalogue pieces it shares with Falciot
 Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `BusinessCentral`).
 
 - The shapes: each API family is a database (the standard API `api/v2.0` and its other versions, each extension's API
@@ -2670,41 +2671,67 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   environment is a schema (the sidebar's schema picker, which reads the same in every family); each entity set of the
   family's `$metadata` is a table (in the web services: the published pages and queries under `Company`). The
   family's columns are the entity type's properties, its key marked; navigation properties are not columns but
-  `$expand` choices. `$metadata` and the companies are read once per connection.
+  foreign keys (below). `$metadata` and the companies are read once per connection.
 - Sign-in: OAuth 2.0 client credentials of a Microsoft Entra app registration (client id in the User field, client
   secret in the Password field, kept as every password is). Token from
   `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token` with the scope
   `https://api.businesscentral.dynamics.com/.default`, kept until a minute before it expires. Advanced: another root
   (`bc.root`, for an on-premises server), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
-  (`bc.pageSize`, 500). Other options: `bc.tenant`, `bc.environment` (`production`), `bc.company` (the company shown
+  (`bc.pageSize`, 500), the read-only replica (`bc.readReplica`, "1"), extra headers (`bc.headers`, one `Name: value`
+  a line) and extra query parameters (`bc.params`, one `name=value` a line, e.g. `$schemaversion=2.1`). The extra
+  headers and parameters go with every request; a header Niu sets itself (Authorization, Accept, Content-Type,
+  Prefer, If-Match, Isolation, Data-Access-Intent, Host…) is left out, and a parameter already in the address is not
+  added again. Other options: `bc.tenant`, `bc.environment` (`production`), `bc.company` (the company shown
   first). The token and the secret only go over https, or plain http to this Mac (`BusinessCentralDriver.secure`: a
   local test server); a root or token URL elsewhere over http is refused before any request. A failed sign-in shows
   Entra's own `error_description` (its first line), never the body sent.
-- Every read is a GET with `Data-Access-Intent: ReadOnly` and the bearer token; redirects are not followed (the token
-  would go with them). Failed answers are worded by status (401, 403, 404, a redirect) with the server's OData
+- Every read is a GET with the bearer token, and `Data-Access-Intent: ReadOnly` when the replica is on (writes never
+  carry it); redirects are not followed (the token would go with them). Failed answers are worded by status (401, 403, 404, a redirect) with the server's OData
   `error.message`. The query log has a line per request (the path after the root; the token request as `POST` and its
   address without query).
-- A table opens as an OData tab: `$filter`, `$orderby`, `$expand` and a `$select` menu of the entity's columns; Run
-  (⌘Return, or Return in a field) reads the first page with them. A click on a column title orders by it on the
-  server. Paging is the server's: the first read asks `Prefer: odata.maxpagesize=<rows per page>`, and Load More reads
-  the page `@odata.nextLink` names, Load All every page left (Stop stops it; the rows read stay). `$skip`/`$top` are
-  not used: OData recommends following the server's links. A next link is followed only on the server of the first
-  read, without credentials in it, not read before, and at most 2,000 pages (`OData.nextPage`); one that fails those
-  checks is an error. A later page with a key the earlier ones lacked (an expanded relation) widens the grid. Rows are
-  read only: each row's `@odata.etag` is kept for a later edit, not used yet.
-- Choosing another company in the sidebar reads the open tabs' rows again in that company.
+- A table opens as a table tab, the one of a PostgreSQL table (Data mode only: no Structure or Info): the same
+  filter bar, grid, Row panel, Review Changes and footer.
+  - Filters: the rows of the bar (column, operator, value) are compiled to `$filter` (`FilterOData.build`), each value
+    written as its column's Edm literal (`OData.literal`: text quoted with `''`, numbers, booleans, guids and dates
+    bare; an enum's member quoted); a value that does not read as its type is refused under its row. IN is an `or` of
+    `eq`, BETWEEN `ge … and le`, NULL `eq null`, Contains / Has prefix / Has suffix `contains` / `startswith` /
+    `endswith` (text columns only), Not contains `not contains`. LIKE is not offered (OData has none). A raw row is
+    an OData expression (as after `$filter=`). The filter button's tooltip and the bar show the `$filter`.
+  - The query: `$filter`, `$orderby` from the clicked column, `$select` when columns are hidden (the key always
+    read), and `$count=true`, whose `@odata.count` is the total in the footer.
+  - Pages are the server's: the first read asks `Prefer: odata.maxpagesize=<rows per page of the footer>`, the next
+    page is the one `@odata.nextLink` names. The links read are kept per query (page number → link), so the arrows go
+    forward by the next link and back by a kept one; `$skip`/`$top` are not used (OData recommends following the
+    server's links). A next link is followed only on the server of the first read, without credentials in it, not read
+    before, and at most 2,000 pages (`OData.nextPage`). Changing the filter, the order, the columns read, the page
+    size or the company starts again at the first page.
+  - While a page loads the grid is emptied (unless there are unsaved changes), so the old rows are not taken for the
+    new ones. The footer shows the time and the bytes read.
+  - Editing: the key and read-only properties cannot be edited. An edited row is a `PATCH` of the changed cells, a
+    deleted row a `DELETE`, a new row a `POST` of the cells set (values typed by the column's Edm type,
+    `BusinessCentralDriver.jsonValue`). `PATCH` and `DELETE` carry `If-Match` with the row's `@odata.etag` as read (or
+    `*` when the row had none), so a row someone changed meanwhile is refused with 412 instead of overwritten. One
+    change is one request; several go in one JSON `$batch` (`POST <family>/$batch`, `Isolation: snapshot`, relative
+    URLs), which Business Central keeps all or none of; the first failed answer is shown with its statement. Saved
+    changes read the page again (new etags). Review Changes lists them as `METHOD path body`. Not in Change History.
+  - Relations: a single-valued navigation property is a foreign key, its columns from its `ReferentialConstraint` or,
+    without one, the `<navigation>Id` property of a one-column key (`BusinessCentralDriver.link`); outgoing keys are
+    the table's own, incoming ones the other entity types' navigations to it. The Row panel's arrows follow them
+    either way (the target tab opens filtered), and "Referenced by" counts with `$top=0&$count=true`.
+- Choosing another company in the sidebar reads the open tabs' first page again in that company.
 - Global SQL reads it: a block is `GET <table>?<options>` (`WITH c AT @bc AS (GET customers?$filter=balance gt 0)`),
   read in the open family and company, every page up to the row limit; any other method is refused before a request.
   The options are percent-encoded once (what is already encoded stays so). Column types come from `$metadata`
   (`BusinessCentralDriver.typeClass`).
 - The MCP server's `list_tables` lists the families, companies and tables, `describe_table` an entity's columns, key
   and relations; `run_query` does not read it.
-- Not offered: query tabs, backups, Change History, SSH tunnels.
+- Not offered: query tabs, Export and Import of rows, backups, Change History, SSH tunnels.
 - Checked against a fake server on a loopback port (the self-test: invented companies, `$metadata` and rows), not
   against a Business Central environment. Taken from Microsoft's documentation and not verified here: the
   `apiRoutes` endpoint (`api/microsoft/runtime/beta/companies(<id>)/apiRoutes`; when it cannot be read, the standard
-  API and the web services are listed alone), the `Data-Access-Intent` header and the web services' `Company('<name>')`
-  addresses.
+  API and the web services are listed alone), the `Data-Access-Intent` header, the web services' `Company('<name>')`
+  addresses, `$count` on every entity set, and the `$batch` answer's `responses` shape (Microsoft Learn's
+  "Using OData transactional $batch requests").
 
 ## Backup and restore
 

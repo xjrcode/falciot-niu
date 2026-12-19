@@ -8,9 +8,11 @@ import Foundation
 /// - each entity set (in the web services, each published page or query) is a table, its properties the columns, its
 ///   key the primary key, its navigation properties the relations a row can be expanded with.
 ///
-/// Reads only. Rows are read with the query options OData has (`$select`, `$filter`, `$orderby`, `$top`, `$expand`)
-/// and page by page as the server pages them (`@odata.nextLink`, followed only to the environment's own origin), the
-/// page size asked for with `Prefer: odata.maxpagesize`: never `$skip`, which Microsoft discourages.
+/// Rows are read with the query options OData has (`$select`, `$filter`, `$orderby`, `$top`, `$expand`, `$count`) and
+/// page by page as the server pages them (`@odata.nextLink`, followed only to the environment's own origin), the page
+/// size asked for with `Prefer: odata.maxpagesize`: never `$skip`, which Microsoft discourages. Changes are written
+/// with `POST` (a new row), `PATCH` (a changed one) and `DELETE`, each checked with the row's `@odata.etag`
+/// (`If-Match`); several at once go in one transactional JSON `$batch` (`Isolation: snapshot`).
 ///
 /// Sign-in: OAuth 2.0 client credentials of a Microsoft Entra app registration (the connection's user is the client
 /// id, its password the client secret), the token kept until a minute before it expires. Synchronous like every
@@ -27,6 +29,12 @@ final class BusinessCentralDriver: @unchecked Sendable {
     static let companyOption = "bc.company"
     /// Rows asked for per page (`Prefer: odata.maxpagesize`).
     static let pageSizeOption = "bc.pageSize"
+    /// "1": reads ask for the read-only replica (`Data-Access-Intent: ReadOnly`); writes never do.
+    static let readReplicaOption = "bc.readReplica"
+    /// Headers added to every request, one `Name: value` per line.
+    static let headersOption = "bc.headers"
+    /// Query parameters added to every address, one `name=value` per line (e.g. `$schemaversion=2.1`).
+    static let paramsOption = "bc.params"
     static let defaultPageSize = 500
     /// Pages "load every row" follows at most.
     static let maxPages = 2000
@@ -49,6 +57,69 @@ final class BusinessCentralDriver: @unchecked Sendable {
         /// `@odata.count`, when it was asked for.
         var count: Int?
         var url: URL
+        /// The size of the answer's body.
+        var bytes = 0
+    }
+
+    /// One change to write: its method, its address under the family (`companies(<id>)/customers(<key>)`), the row's
+    /// etag it is checked against and its JSON body.
+    struct Write: Sendable, Equatable {
+        enum Method: String, Sendable { case post = "POST", patch = "PATCH", delete = "DELETE" }
+        var method: Method
+        var path: String
+        var etag: String?
+        var body: Data?
+        /// What the review list shows: `PATCH customers(…) {"name":"x"}`.
+        var display: String {
+            method.rawValue + " " + path + (body.map { " " + String(decoding: $0, as: UTF8.self) } ?? "")
+        }
+    }
+
+    struct SaveOutcome: Sendable {
+        /// How many writes the server kept: all of them, or none (one request, or a transactional batch).
+        var saved: Int
+        var error: String?
+        var failedIndex: Int?
+    }
+
+    /// Where a table's rows are, as a write needs it (kept by the tab, so building a write asks the driver nothing).
+    struct Place: Sendable, Equatable {
+        var family: String
+        var webServices: Bool
+        var scoped: Bool
+        var companyID: String?
+        var companyName: String?
+        var table: String
+        /// The key's columns and their Edm types.
+        var key: [(name: String, type: String)]
+        /// Every property's Edm type.
+        var types: [String: String]
+
+        static func == (a: Place, b: Place) -> Bool {
+            a.family == b.family && a.webServices == b.webServices && a.scoped == b.scoped && a.companyID == b.companyID
+                && a.companyName == b.companyName && a.table == b.table && a.key.map(\.name) == b.key.map(\.name) && a.types == b.types
+        }
+
+        /// The set's address under the family: `companies(<id>)/customers`, `Company('<name>')/Customer_Card`.
+        var setPath: String {
+            var p = ""
+            if scoped {
+                if webServices { p += "Company('" + BusinessCentralDriver.pathSegment(BusinessCentral.companyKey(companyName ?? "")) + "')/" }
+                else { p += "companies(" + (companyID ?? "") + ")/" }
+            }
+            return p + BusinessCentralDriver.pathSegment(table)
+        }
+
+        /// A row's address: the set's with the key (`customers(<id>)`), or nil when a key value is missing. Pure: tested.
+        func rowPath(_ values: [String: String?]) -> String? {
+            var keys: [(name: String, type: String, value: String)] = []
+            for k in key {
+                guard let v = values[k.name] ?? nil else { return nil }
+                keys.append((k.name, k.type, v))
+            }
+            guard !keys.isEmpty else { return nil }
+            return setPath + BusinessCentralDriver.pathSegment(BusinessCentral.keySegment(keys))
+        }
     }
 
     let tap = QueryTap()
@@ -75,6 +146,49 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     var pageSize: Int { max(1, min(20_000, Int(config.opt(Self.pageSizeOption)) ?? Self.defaultPageSize)) }
+    var readReplica: Bool { config.opt(Self.readReplicaOption) == "1" }
+    var extraHeaders: [(String, String)] { Self.headerLines(config.opt(Self.headersOption)) }
+    var extraParams: [(String, String)] { Self.paramLines(config.opt(Self.paramsOption)) }
+
+    /// Headers the driver sets itself: a line naming one is left out.
+    static let reservedHeaders: Set<String> = ["authorization", "host", "content-length", "content-type", "accept", "prefer",
+                                               "if-match", "isolation", "data-access-intent", "cookie", "transfer-encoding"]
+
+    /// `Name: value` lines → pairs: blank lines, lines without a colon or a name, and the headers the driver sets
+    /// (`reservedHeaders`) left out. Pure: tested.
+    static func headerLines(_ text: String) -> [(String, String)] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            guard let colon = line.firstIndex(of: ":") else { return nil }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, !name.contains(where: { $0.isWhitespace }), !reservedHeaders.contains(name.lowercased()) else { return nil }
+            return (name, value)
+        }
+    }
+
+    /// `name=value` lines → pairs (a line without `=` is a name with an empty value). Pure: tested.
+    static func paramLines(_ text: String) -> [(String, String)] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { return nil }
+            let parts = t.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = parts[0].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return nil }
+            return (name, parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : "")
+        }
+    }
+
+    /// `url` with the extra parameters its query does not have yet (a next link usually carries them already). Pure: tested.
+    static func adding(_ params: [(String, String)], to url: URL) -> URL {
+        guard !params.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        let present = Set((c.queryItems ?? []).map { $0.name.lowercased() })
+        let extra = params.filter { !present.contains($0.0.lowercased()) }
+        guard !extra.isEmpty else { return url }
+        let added = extra.map { OData.encodeQueryValue($0.0) + "=" + OData.encodeQueryValue($0.1) }.joined(separator: "&")
+        let q = c.percentEncodedQuery.map { $0.isEmpty ? added : $0 + "&" + added } ?? added
+        c.percentEncodedQuery = q
+        return c.url ?? url
+    }
 
     // MARK: connection
 
@@ -223,6 +337,16 @@ final class BusinessCentralDriver: @unchecked Sendable {
         }
     }
 
+    /// The members of the enum-typed columns of a table, by column: the values the grid offers.
+    func enumLabels(_ database: String, _ name: String) throws -> [String: [String]] {
+        let e = try entity(database, name)
+        var out: [String: [String]] = [:]
+        for p in e.type.properties {
+            if let m = e.catalog.enumTypes[CSDL.elementType(p.type)], !m.isEmpty { out[p.name] = m }
+        }
+        return out
+    }
+
     /// `Edm.String` → `String`; an enum keeps its own name; a collection is `[Type]`.
     static func typeLabel(_ type: String) -> String {
         let t = CSDL.elementType(type)
@@ -288,8 +412,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
         return try page(checked, first: first, entity: try entity(database, table), database: database)
     }
 
-    private func page(_ u: URL, first: URL, entity e: Entity, database: String) throws -> Page {
-        let (data, status) = try get(u, accept: "application/json", database: database, paged: true)
+    private func page(_ u: URL, first: URL, entity e: Entity, database: String, size: Int? = nil) throws -> Page {
+        let (data, status) = try get(u, accept: "application/json", database: database, paged: size ?? pageSize)
         guard (200..<300).contains(status) else { throw DBError(Self.problem(status: status, body: data)) }
         guard let p = OData.page(data) else { throw DBError(L("Business Central answered something that is not a list of rows.")) }
         var next: URL?
@@ -301,7 +425,33 @@ final class BusinessCentralDriver: @unchecked Sendable {
             }
         }
         let (columns, rows, etags) = Self.table(p.rows, entity: e)
-        return Page(columns: columns, rows: rows, etags: etags, next: next, count: p.count, url: u)
+        return Page(columns: columns, rows: rows, etags: etags, next: next, count: p.count, url: u, bytes: data.count)
+    }
+
+    /// A page of a table tab: the first page's address, or a next link one of its pages gave (already checked to be on
+    /// the same origin as `first`), asking for `size` rows.
+    func fetch(_ u: URL, first: URL, database: String, table: String, size: Int) throws -> Page {
+        guard OData.Origin(u) == OData.Origin(first) else { throw DBError(L("Business Central's next page is on another server: not followed.")) }
+        let e = try entity(database, table)
+        return try page(u, first: first, entity: e, database: database, size: size)
+    }
+
+    /// How many rows of a table a filter finds (`$count`, no row read).
+    func count(_ database: String, company: Company?, table: String, filter: String?) throws -> Int {
+        let u = try url(database, company: company, table: table, query: OData.Query(filter: filter, top: 0, count: true))
+        let (data, status) = try get(u, accept: "application/json", database: database)
+        guard (200..<300).contains(status) else { throw DBError(Self.problem(status: status, body: data)) }
+        guard let n = OData.page(data)?.count else { throw DBError(L("Business Central did not give the number of rows.")) }
+        return n
+    }
+
+    /// Where a table's rows are in a company, for writes (`Place`).
+    func place(_ database: String, company: Company?, table: String) throws -> Place {
+        let f = family(database)
+        let e = try entity(database, table)
+        let types = Dictionary(e.type.properties.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
+        return Place(family: f.path, webServices: f.isWebServices, scoped: e.target.scoped, companyID: company?.id,
+                     companyName: company?.name, table: table, key: e.type.key.map { ($0, types[$0] ?? "Edm.String") }, types: types)
     }
 
     /// A Global SQL block on this connection: `GET <table>?<query options>` (the `GET` may be left out), read in the
@@ -428,17 +578,196 @@ final class BusinessCentralDriver: @unchecked Sendable {
         }
     }
 
+    // MARK: relations
+
+    /// The table's foreign keys as the `$metadata` gives them: a single-valued navigation property whose
+    /// `ReferentialConstraint` names the property that holds the target's key (or, without one, a `<navigation>Id`
+    /// property and a target with a one-column key, as the standard API names them), to the first entity set of the
+    /// target's type. Outgoing: this table's navigation properties; incoming: the other tables' that point at this
+    /// table's type.
+    func foreignKeys(_ database: String, _ table: String) throws -> TableForeignKeys {
+        let f = family(database)
+        let c = try catalog(f)
+        let targets = c.targets(webServices: f.isWebServices)
+        guard let me = targets.first(where: { $0.name == table }), let myType = c.entityType(me.type) else { return TableForeignKeys() }
+        var setOf: [String: String] = [:]
+        for t in targets where setOf[t.type] == nil { setOf[t.type] = t.name }
+        var out = TableForeignKeys()
+        for n in myType.navigation {
+            guard let l = Self.link(myType, n, catalog: c), let ref = setOf[CSDL.elementType(n.type)] else { continue }
+            out.outgoing.append(ForeignKey(name: n.name, table: TableRef(schema: nil, name: table, kind: .table), columns: l.columns,
+                                           refTable: TableRef(schema: nil, name: ref, kind: .table), refColumns: l.refColumns))
+        }
+        for t in targets {
+            guard let type = c.entityType(t.type) else { continue }
+            for n in type.navigation where CSDL.elementType(n.type) == myType.qualifiedName {
+                guard let l = Self.link(type, n, catalog: c) else { continue }
+                out.incoming.append(ForeignKey(name: n.name, table: TableRef(schema: nil, name: t.name, kind: .table), columns: l.columns,
+                                               refTable: TableRef(schema: nil, name: table, kind: .table), refColumns: l.refColumns))
+            }
+        }
+        return out
+    }
+
+    /// The columns of `type` that hold navigation `n`'s target key, and that key's columns; nil when the `$metadata`
+    /// does not say (and the names do not either). Pure: tested.
+    static func link(_ type: CSDL.EntityType, _ n: CSDL.Navigation, catalog c: CSDL) -> (columns: [String], refColumns: [String])? {
+        guard n.isSingle, let target = c.entityType(n.type) else { return nil }
+        let names = Set(type.properties.map(\.name))
+        if !n.constraints.isEmpty {
+            guard n.constraints.allSatisfy({ names.contains($0.property) }) else { return nil }
+            return (n.constraints.map(\.property), n.constraints.map(\.referencedProperty))
+        }
+        guard target.key.count == 1, names.contains(n.name + "Id") else { return nil }
+        return ([n.name + "Id"], target.key)
+    }
+
+    // MARK: writing
+
+    /// A cell as the JSON value of a property of Edm type `type`: null, a number, a boolean, an object or array for a
+    /// complex or collection type, text otherwise. A value that is not of its type stays text: the server says what is
+    /// wrong with it. Pure: tested.
+    static func jsonValue(_ cell: Cell, type: String) -> Any {
+        guard let v = cell else { return NSNull() }
+        let t = CSDL.elementType(type)
+        if type.hasPrefix("Collection(") || !(t.hasPrefix("Edm.") || t.contains(".")) {
+            if let d = v.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) { return o }
+            return v
+        }
+        switch t {
+        case "Edm.Boolean":
+            switch v.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "true", "1": return true
+            case "false", "0": return false
+            default: return v
+            }
+        case "Edm.Int16", "Edm.Int32", "Edm.Int64", "Edm.Byte", "Edm.SByte":
+            return Int64(v.trimmingCharacters(in: .whitespaces)).map { NSNumber(value: $0) as Any } ?? v
+        case "Edm.Decimal", "Edm.Double", "Edm.Single":
+            let s = v.trimmingCharacters(in: .whitespaces)
+            guard !s.isEmpty, s.allSatisfy({ $0.isNumber || "+-.eE".contains($0) }) else { return v }
+            let n = NSDecimalNumber(string: s, locale: Locale(identifier: "en_US_POSIX"))
+            return n == NSDecimalNumber.notANumber ? v : n
+        default:
+            return v
+        }
+    }
+
+    /// The JSON body of a write: `fields` in their order. Pure: tested.
+    static func body(_ fields: [(name: String, value: Cell)], types: [String: String]) -> Data {
+        var parts: [String] = []
+        for f in fields {
+            let v = jsonValue(f.value, type: types[f.name] ?? "Edm.String")
+            let name = (try? JSONSerialization.data(withJSONObject: f.name, options: [.fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+            let value = (try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed, .withoutEscapingSlashes]))
+                .map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            parts.append(name + ":" + value)
+        }
+        return Data(("{" + parts.joined(separator: ",") + "}").utf8)
+    }
+
+    /// Writes `writes` in a family: one on its own, several in one transactional `$batch` (`Isolation: snapshot`: if
+    /// one fails, none is kept). Never with `Data-Access-Intent: ReadOnly`.
+    func save(_ writes: [Write], database: String) -> SaveOutcome {
+        guard !writes.isEmpty else { return SaveOutcome(saved: 0) }
+        let base = root + "/" + family(database).path + "/"
+        do {
+            if writes.count == 1 {
+                let w = writes[0]
+                guard let u = URL(string: base + w.path) else { throw DBError(L("Invalid Business Central address")) }
+                var req = try request(u, method: w.method.rawValue, accept: "application/json")
+                if w.method != .post { req.setValue(w.etag ?? "*", forHTTPHeaderField: "If-Match") }
+                if let b = w.body { req.httpBody = b; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+                let (data, status) = try tap.record(w.method.rawValue + " " + w.path, database: database, summary: { (r: (Data, Int)) in
+                    (200..<300).contains(r.1) ? QueryTap.Outcome(rows: 1) : QueryTap.Outcome(error: String(format: L("HTTP %d"), r.1))
+                }) {
+                    let (d, st, _) = try Self.send(req, follow: false)
+                    return (d, st)
+                }
+                guard (200..<300).contains(status) else { return SaveOutcome(saved: 0, error: Self.writeProblem(status: status, body: data), failedIndex: 0) }
+                return SaveOutcome(saved: 1)
+            }
+            guard let u = URL(string: base + "$batch") else { throw DBError(L("Invalid Business Central address")) }
+            var req = try request(u, method: "POST", accept: "application/json")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("snapshot", forHTTPHeaderField: "Isolation")
+            req.httpBody = Self.batchBody(writes)
+            let (data, status) = try tap.record("POST $batch (" + String(writes.count) + ")", database: database, summary: { (r: (Data, Int)) in
+                (200..<300).contains(r.1) ? QueryTap.Outcome(rows: writes.count) : QueryTap.Outcome(error: String(format: L("HTTP %d"), r.1))
+            }) {
+                let (d, st, _) = try Self.send(req, follow: false)
+                return (d, st)
+            }
+            guard (200..<300).contains(status) else { return SaveOutcome(saved: 0, error: Self.problem(status: status, body: data), failedIndex: nil) }
+            if let f = Self.batchFailure(data, count: writes.count) {
+                return SaveOutcome(saved: 0, error: Self.writeProblem(status: f.status, body: f.body) + " " + L("Nothing in the batch was kept."), failedIndex: f.index)
+            }
+            return SaveOutcome(saved: writes.count)
+        } catch {
+            return SaveOutcome(saved: 0, error: error.localizedDescription, failedIndex: nil)
+        }
+    }
+
+    /// The JSON `$batch` body: one request per write, its id its position from 1. Pure: tested.
+    static func batchBody(_ writes: [Write]) -> Data {
+        let requests: [[String: Any]] = writes.enumerated().map { i, w in
+            var headers: [String: String] = [:]
+            if w.method != .post { headers["If-Match"] = w.etag ?? "*" }
+            var r: [String: Any] = ["id": String(i + 1), "method": w.method.rawValue, "url": w.path]
+            if let b = w.body, let o = try? JSONSerialization.jsonObject(with: b) {
+                headers["Content-Type"] = "application/json"
+                r["body"] = o
+            }
+            r["headers"] = headers
+            return r
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["requests": requests], options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+    }
+
+    /// The first inner request of a `$batch` answer that failed: its position (by its id), status and body; nil when
+    /// every one succeeded. An answer that cannot be read counts as a failure of the whole. Pure: tested.
+    static func batchFailure(_ data: Data, count: Int) -> (index: Int?, status: Int, body: Data)? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rs = o["responses"] as? [[String: Any]] else {
+            return (nil, 0, data)
+        }
+        var ok = 0
+        for r in rs {
+            let status = (r["status"] as? NSNumber)?.intValue ?? 0
+            if (200..<300).contains(status) { ok += 1; continue }
+            let index = (r["id"] as? String).flatMap(Int.init).map { $0 - 1 }
+            let body = r["body"].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) } ?? Data()
+            return (index, status, body)
+        }
+        return ok == count ? nil : (nil, 0, data)
+    }
+
+    /// A refused write in plain words: a changed row (412) says so.
+    static func writeProblem(status: Int, body: Data) -> String {
+        if status == 412 {
+            return L("Someone changed this row in Business Central since it was read (HTTP 412): reload it and make the change again.")
+        }
+        return problem(status: status, body: body)
+    }
+
     // MARK: HTTP
 
-    private func get(_ url: URL, accept: String, database: String, paged: Bool = false) throws -> (Data, Int) {
-        // The token goes only over https (or to this Mac).
-        guard Self.secure(url) else { throw DBError(L("The Business Central root must be an https address.")) }
-        var req = URLRequest(url: url, timeoutInterval: 120)
-        req.httpMethod = "GET"
+    /// A request to the environment: the extra parameters and headers of the connection, the token. Only over https
+    /// (or to this Mac).
+    private func request(_ url: URL, method: String, accept: String) throws -> URLRequest {
+        let u = Self.adding(extraParams, to: url)
+        guard Self.secure(u) else { throw DBError(L("The Business Central root must be an https address.")) }
+        var req = URLRequest(url: u, timeoutInterval: 120)
+        req.httpMethod = method
+        for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
         req.setValue(accept, forHTTPHeaderField: "Accept")
-        req.setValue("ReadOnly", forHTTPHeaderField: "Data-Access-Intent")
-        if paged { let h = OData.preferMaxPageSize(pageSize); req.setValue(h.value, forHTTPHeaderField: h.name) }
         req.setValue("Bearer " + (try accessToken()), forHTTPHeaderField: "Authorization")
+        return req
+    }
+
+    private func get(_ url: URL, accept: String, database: String, paged: Int? = nil) throws -> (Data, Int) {
+        var req = try request(url, method: "GET", accept: accept)
+        if readReplica { req.setValue("ReadOnly", forHTTPHeaderField: "Data-Access-Intent") }
+        if let paged { let h = OData.preferMaxPageSize(paged); req.setValue(h.value, forHTTPHeaderField: h.name) }
         return try tap.record("GET " + Self.shown(url, root: root), database: database, summary: { (r: (Data, Int)) in
             (200..<300).contains(r.1) ? QueryTap.Outcome(rows: OData.page(r.0)?.rows.count) : QueryTap.Outcome(error: String(format: L("HTTP %d"), r.1))
         }) {

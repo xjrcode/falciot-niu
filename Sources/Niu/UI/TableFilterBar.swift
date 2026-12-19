@@ -54,7 +54,7 @@ struct TableFilterBar: View {
             if r.target != .raw {
                 FilterPopup(title: L(r.op.rawValue), included: r.enabled, width: 130, label: L("Operator")) {
                     Picker("", selection: f.op) {
-                        ForEach(FilterOp.offered(model.dialect)) { Text(verbatim: L($0.rawValue)).tag($0) }
+                        ForEach(model.api != nil ? FilterOp.offeredOData : FilterOp.offered(model.dialect)) { Text(verbatim: L($0.rawValue)).tag($0) }
                     }
                     .pickerStyle(.inline).labelsHidden()
                 }
@@ -103,12 +103,12 @@ struct TableFilterBar: View {
     /// The days by name, for a row on a date column compared as a date.
     private func dateMenu(_ r: FilterRule, _ pick: @escaping (String) -> Void) -> DateWordMenu? {
         guard case .column(let name) = r.target, [.equal, .notEqual, .less, .greater, .lessEq, .greaterEq, .between, .notBetween].contains(r.op),
-              let c = model.filterColumns.first(where: { $0.name == name }), let kind = SQLDateKind.of(c.type, dialect: model.dialect) else { return nil }
+              let c = model.filterColumns.first(where: { $0.name == name }), let kind = model.api != nil ? SQLDateKind.ofLabel(c.type) : SQLDateKind.of(c.type, dialect: model.dialect) else { return nil }
         return DateWordMenu(withNow: kind != .day, pick: pick)
     }
 
     private func prompt(_ r: FilterRule) -> String {
-        if r.target == .raw { return "price > 10 AND status = 'paid'" }
+        if r.target == .raw { return model.api != nil ? "price gt 10 and status eq 'paid'" : "price > 10 AND status = 'paid'" }
         switch r.op {
         case .inList, .notInList: return "a, b, 'c, d'"
         case .like, .notLike, .ilike: return "abc%"
@@ -162,7 +162,7 @@ struct TableFilterBar: View {
         let now = model.previewWhere
         if now == model.applied?.sql { return nil }
         guard let now else { return nil }
-        return L("Apply All would run with:") + " WHERE " + now
+        return L("Apply All would run with:") + (model.api != nil ? " $filter=" : " WHERE ") + now
     }
 
     private var settingsMenu: some View {

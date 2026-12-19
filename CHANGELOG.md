@@ -4,7 +4,7 @@ What changed in each version of Niu. The section of the version being built is p
 
 ## 0.4.0
 
-- **Business Central as a connection.** A new row of connection kinds, APIs, has Business Central: its API families show as databases, its companies as schemas and its entity sets as tables. A table opens with OData's `$filter`, `$orderby`, `$expand` and `$select`, and the rows come page by page as the server pages them: Load More reads the next page, Load All every page. It signs in with a Microsoft Entra app registration and only reads.
+- **Business Central as a connection.** A new row of connection kinds, SQL over APIs, has Business Central: its API families show as databases, its companies as schemas and its entity sets as tables. A table opens like a PostgreSQL one: the filter bar's rows become OData's `$filter`, the footer shows the total (`$count`), the time and the size read, and its arrows page as the server pages. Cells, rows added and rows deleted are saved as PATCH, POST and DELETE, each checked against the row's etag so nothing someone else changed is overwritten, several changes in one all-or-nothing `$batch`. The Row panel follows the `$metadata`'s relations both ways. The connection can read from the read-only replica and add headers and query parameters of its own (`$schemaversion`, for example). It signs in with a Microsoft Entra app registration.
 - **Global SQL reads Business Central.** A block on a Business Central connection is a GET, `WITH c AT @bc AS (GET customers?$filter=balance gt 0)`, and its rows join those of any database.
 
 ## 0.3.9

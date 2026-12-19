@@ -126,7 +126,7 @@ struct ConnectionEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Databases").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             kindRow(DBKind.databaseKinds)
-            Text("APIs").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
+            Text("SQL over APIs").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
             kindRow(DBKind.apiKinds)
         }
     }
@@ -258,7 +258,7 @@ struct ConnectionEditor: View {
                 FieldRow(L("Client secret")) {
                     SecureField("", text: $config.password, prompt: Text("Asked when connecting if empty")).textFieldStyle(.roundedBorder)
                 }
-                Text("Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Niu only reads.")
+                Text("Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Changes are saved with the row's etag, so a row someone changed meanwhile is not overwritten.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
             }
             EditorCard(title: L("Advanced")) {
@@ -279,6 +279,22 @@ struct ConnectionEditor: View {
                         .textFieldStyle(.roundedBorder).frame(width: 90)
                     Spacer()
                 }
+                FieldRow("") {
+                    Toggle("Read from the read-only replica", isOn: Binding(get: { config.options[BusinessCentralDriver.readReplicaOption] == "1" },
+                                                                         set: { config.options[BusinessCentralDriver.readReplicaOption] = $0 ? "1" : nil }))
+                        .toggleStyle(.checkbox)
+                    Spacer()
+                }
+                FieldRow(L("Headers")) {
+                    TextField("", text: option(BusinessCentralDriver.headersOption), prompt: Text("Optional: one per line, Name: value"), axis: .vertical)
+                        .lineLimit(2...5).textFieldStyle(.roundedBorder).font(.body.monospaced())
+                }
+                FieldRow(L("Parameters")) {
+                    TextField("", text: option(BusinessCentralDriver.paramsOption), prompt: Text(verbatim: "$schemaversion=2.1"), axis: .vertical)
+                        .lineLimit(2...5).textFieldStyle(.roundedBorder).font(.body.monospaced())
+                }
+                Text("Reads go to the environment's read-only replica with Data-Access-Intent: ReadOnly when the replica is on; changes always go to the main database. The headers and the parameters (one name=value per line) are added to every request; the ones Niu sets itself are left out.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
                 Text("Each API family is a database (the standard API, each extension's API, the web services), each company a schema and each entity set a table. Rows are read page by page as the server pages them.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
             }

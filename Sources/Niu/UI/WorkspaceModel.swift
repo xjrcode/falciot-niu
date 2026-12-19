@@ -18,8 +18,6 @@ enum TabContent {
     /// Global SQL: one query over several open databases (`GlobalSQLTab.swift`).
     case globalSQL(GlobalSQLModel)
     case changes(ChangeHistoryTabModel)
-    /// A table of an API connection (Business Central), read with OData's options (`ODataTableTab.swift`).
-    case odata(ODataTableModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -581,19 +579,13 @@ final class WorkspaceModel {
     /// tab opened by following a foreign key starts with that filter applied.
     func openTable(_ t: TableRef, link: [LinkFilter.Condition]? = nil, in space: DatabaseSpace? = nil) {
         let s = target(space)
-        if let api = s.session.api {
-            // The tab follows the company picked in the sidebar (`DatabaseSpace.switchSchema`).
-            let company = s.currentSchema
-            open("table:\(t.id)", in: s, title: t.name, icon: SidebarObjectKind.of(t).symbol) {
-                let m = ODataTableModel(session: s.session, driver: api, database: s.name, company: company, table: t.name)
-                m.open()
-                return .odata(m)
-            }
-            return
-        }
-        guard let d = s.session.sql else { return }
+        let api = s.session.api
+        guard api != nil || s.session.sql != nil else { return }
         open("table:\(t.id)", in: s, title: t.name, icon: SidebarObjectKind.of(t).symbol) {
-            let m = TableTabModel(session: s.session, driver: d, table: t, link: link)
+            // A Business Central table: the same tab, read in the company picked in the sidebar
+            // (`DatabaseSpace.switchSchema`). Its database must be known before the first page.
+            let m = api.map { TableTabModel(session: s.session, api: $0, company: s.currentSchema, table: t, link: link, database: s.name) }
+                ?? TableTabModel(session: s.session, driver: s.session.sql ?? APINoSQLDriver.shared, table: t, link: link)
             m.ask = { [weak self] c in self?.confirm(c) }
             m.saveAll = { [weak self] in self?.save() }
             m.review = { [weak self] in self?.reviewing = true }
@@ -1017,6 +1009,29 @@ final class WorkspaceModel {
             var restored: [RestoredTable] = []
             for key in order {
                 let group = groups[key] ?? []
+                // Business Central: one request, or one transactional $batch (all kept or none).
+                if group.contains(where: { $0.odata != nil }) {
+                    guard let s = space(key), let d = s.session.api else {
+                        failure = (group.first?.id, L("The changes could not be saved: the database was closed."))
+                        break
+                    }
+                    let writes = group.compactMap(\.odata), db = s.name
+                    let out = (try? await s.session.perform(origin: .user) { d.save(writes, database: db) })
+                        ?? BusinessCentralDriver.SaveOutcome(saved: 0, error: L("The connection was closed."))
+                    if out.error == nil {
+                        for c in group { c.saved(1) }
+                        anySaved = true
+                        savedDatabases.append(s.name)
+                        continue
+                    }
+                    var text = out.error ?? ""
+                    if let i = out.failedIndex, i < group.count { text = group[i].display + "\n" + text }
+                    if several {
+                        text = String(format: L("In the database %@:"), s.name) + " " + text
+                    }
+                    failure = (out.failedIndex.flatMap { $0 < group.count ? group[$0].id : nil }, text)
+                    break
+                }
                 // MongoDB: one write per document, no transaction; what was written before a failure stays saved.
                 if group.contains(where: { $0.mongo != nil }) {
                     guard let s = space(key), let d = s.session.mongo else {

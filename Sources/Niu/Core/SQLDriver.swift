@@ -201,3 +201,20 @@ enum SQLSplitter {
         return out
     }
 }
+
+/// The SQL driver of a table tab that reads no SQL (a Business Central table, `TableTabModel.api`): nothing it is
+/// asked works, so a path that reaches it by mistake fails with a message instead of sending anything.
+final class APINoSQLDriver: SQLDriver, @unchecked Sendable {
+    static let shared = APINoSQLDriver()
+    let tap = QueryTap()
+    var dialect: SQLDialect { .postgres }
+    var currentDatabase: String { "" }
+    private var refusal: DBError { DBError(L("Not available for an API connection.")) }
+    func connect() throws {}
+    func close() {}
+    func databases() throws -> [String] { [] }
+    func useDatabase(_ name: String) throws { throw refusal }
+    func tables(schema: String?) throws -> [TableRef] { [] }
+    func columns(of table: TableRef) throws -> [ColumnDef] { throw refusal }
+    func send(_ sql: String) throws -> [ResultSet] { throw refusal }
+}

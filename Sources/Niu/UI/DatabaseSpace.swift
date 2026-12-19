@@ -227,7 +227,7 @@ final class DatabaseSpace: Identifiable {
             case .sequences(let m): m.reload()
             case .enumTypes(let m): m.reload()
             // An API's tables are the company's: they read the new company's rows.
-            case .odata(let m): m.company = s; m.reload()
+            case .table(let m) where m.api != nil: m.switchCompany(s)
             default: break
             }
         }

@@ -1,3 +1,4 @@
+import FalciotBusinessCentral
 import Foundation
 
 // Filters of a table tab, typed SQL literals, and the small value helpers the grid and the row detail use (NULL,
@@ -240,6 +241,8 @@ enum FilterOp: String, CaseIterable, Identifiable, Sendable {
 
     /// The operators offered for a dialect (ILIKE only where the database has it).
     static func offered(_ d: SQLDialect) -> [FilterOp] { allCases.filter { $0 != .ilike || d == .postgres } }
+    /// A Business Central table's: OData has no LIKE.
+    static var offeredOData: [FilterOp] { allCases.filter { ![.like, .notLike, .ilike].contains($0) } }
 }
 
 enum FilterCombine: String, CaseIterable, Sendable { case and = "AND", or = "OR" }
@@ -621,5 +624,116 @@ enum JSONFormat {
             i += 1
         }
         return out
+    }
+}
+
+/// The filter rows of a Business Central table as an OData `$filter` (the same rows, operators and values as a SQL
+/// table's): `eq`, `ne`, `lt`… with each value written as its column's Edm type wants it; a list as `or`, BETWEEN as
+/// `ge … and le`, the text operators as `contains`, `startswith`, `endswith`. LIKE has no OData form. A raw row is an
+/// OData expression, as after `$filter=`. Column types are the driver's labels (`String`, `Int32`, an enum's name).
+enum FilterOData {
+    static let primitives: Set<String> = ["String", "Guid", "Boolean", "Int16", "Int32", "Int64", "Byte", "SByte", "Decimal",
+                                          "Double", "Single", "Date", "DateTimeOffset", "TimeOfDay", "Binary", "Duration"]
+
+    /// A type label as the Edm type the literal follows (an enum or other label: quoted text).
+    static func edm(_ label: String) -> String { primitives.contains(label) ? "Edm." + label : label }
+
+    static func isText(_ label: String) -> Bool { label == "String" || !primitives.contains(label) && !label.hasPrefix("[") }
+
+    /// `name` as OData writes a property in an expression (BC's web services have names with spaces and dots, which
+    /// are written as `_x0020_` and `_x002E_` there; the API's are plain).
+    static func path(_ name: String) -> String { name }
+
+    static func columnClause(_ r: FilterRule, column c: FilterColumn) throws -> String {
+        let p = path(c.name)
+        let type = edm(c.type)
+        if c.type.hasPrefix("[") { throw ValueProblem(message: L("A list column can't be filtered.")) }
+        func lit(_ v: String) throws -> String {
+            if let kind = SQLDateKind.ofLabel(c.type), let word = DateWord.named(v) { return word.odataText(kind) }
+            let l = OData.literal(v, type: type)
+            // A number or a key that does not read as one goes in quotes: say so here instead of sending it.
+            if l.hasPrefix("'") && !isText(c.type) && type != "Edm.Boolean" {
+                throw ValueProblem(message: String(format: L("“%@” is not a value of type %@."), v, c.type))
+            }
+            return l
+        }
+        func value() throws -> String {
+            if r.value.isEmpty {
+                if isText(c.type) { return "''" }
+                throw ValueProblem(message: L("Type a value."))
+            }
+            return try lit(r.value)
+        }
+        func text(_ fn: String) throws -> String {
+            guard isText(c.type) else { throw ValueProblem(message: String(format: L("%@ only applies to text columns."), L(r.op.rawValue))) }
+            if r.value.isEmpty { throw ValueProblem(message: L("Type a value.")) }
+            return "\(fn)(\(p),\(OData.quoted(r.value)))"
+        }
+        switch r.op {
+        case .equal: return "\(p) eq \(try value())"
+        case .notEqual: return "\(p) ne \(try value())"
+        case .less: return "\(p) lt \(try value())"
+        case .greater: return "\(p) gt \(try value())"
+        case .lessEq: return "\(p) le \(try value())"
+        case .greaterEq: return "\(p) ge \(try value())"
+        case .inList, .notInList:
+            let items = FilterSQL.list(r.value)
+            if items.isEmpty { throw ValueProblem(message: L("List at least one value, separated by commas.")) }
+            let lits = try items.map { try lit($0) }
+            if r.op == .inList { return "(" + lits.map { "\(p) eq \($0)" }.joined(separator: " or ") + ")" }
+            return "(" + lits.map { "\(p) ne \($0)" }.joined(separator: " and ") + ")"
+        case .between, .notBetween:
+            if r.value.isEmpty || r.value2.isEmpty { throw ValueProblem(message: L("Type both values.")) }
+            let a = try lit(r.value), b = try lit(r.value2)
+            return r.op == .between ? "(\(p) ge \(a) and \(p) le \(b))" : "(\(p) lt \(a) or \(p) gt \(b))"
+        case .isNull: return "\(p) eq null"
+        case .isNotNull: return "\(p) ne null"
+        case .like, .notLike, .ilike:
+            throw ValueProblem(message: L("OData has no LIKE: use Contains, Has prefix or Has suffix."))
+        case .contains: return try text("contains")
+        case .notContains: return "not " + (try text("contains"))
+        case .prefix: return try text("startswith")
+        case .suffix: return try text("endswith")
+        case .empty: return isText(c.type) ? "(\(p) eq null or \(p) eq '')" : "\(p) eq null"
+        case .notEmpty: return isText(c.type) ? "(\(p) ne null and \(p) ne '')" : "\(p) ne null"
+        }
+    }
+
+    static func clause(_ r: FilterRule, columns: [FilterColumn]) throws -> String {
+        do {
+            switch r.target {
+            case .raw:
+                let t = r.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if t.isEmpty { throw ValueProblem(message: L("Type a condition, as after $filter=.")) }
+                return "(\(t))"
+            case .column(let name):
+                guard let c = columns.first(where: { $0.name == name }) else {
+                    throw ValueProblem(message: String(format: L("The column %@ is not in this table."), name))
+                }
+                return try columnClause(r, column: c)
+            case .any:
+                var parts: [String] = []
+                for c in columns where !c.type.hasPrefix("[") && c.type != "JSON" {
+                    if let s = try? columnClause(r, column: c) { parts.append(s) }
+                }
+                if parts.isEmpty {
+                    if r.op.needsValue && r.value.isEmpty { throw ValueProblem(message: L("Type a value.")) }
+                    throw ValueProblem(message: String(format: L("No column of this table can hold “%@”."), r.value))
+                }
+                let joiner = [.notEqual, .notContains, .notInList, .notLike, .notBetween, .isNotNull, .notEmpty].contains(r.op) ? " and " : " or "
+                return parts.count == 1 ? parts[0] : "(" + parts.joined(separator: joiner) + ")"
+            }
+        } catch let p as ValueProblem {
+            throw FilterError(rule: r.id, message: p.message)
+        }
+    }
+
+    /// The `$filter` of `rules`, joined with `combine`; nil when there is none. Pure: tested.
+    static func build(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn]) throws -> String? {
+        let parts = try rules.map { try clause($0, columns: columns) }
+        if parts.isEmpty { return nil }
+        if parts.count == 1 { return parts[0] }
+        let j = combine == .and ? " and " : " or "
+        return parts.map { $0.hasPrefix("(") && $0.hasSuffix(")") ? $0 : "(\($0))" }.joined(separator: j)
     }
 }

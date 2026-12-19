@@ -1,5 +1,6 @@
-import SwiftUI
 import AppKit
+import FalciotBusinessCentral
+import SwiftUI
 
 /// The filter the grid runs: the rows applied (a copy, so editing the bar changes nothing until applied again), how
 /// they combine, and the WHERE built from them.
@@ -155,6 +156,203 @@ final class TableTabModel: PendingSource {
         reload()
     }
 
+    // MARK: Business Central (an API connection)
+
+    /// A table of a Business Central connection: the same tab, read and written through the driver instead of SQL
+    /// (`reloadAPI`, `apiChanges`). Its filter is an OData `$filter` (`FilterOData`), its pages the server's
+    /// (`@odata.nextLink`), its foreign keys the `$metadata`'s.
+    @ObservationIgnored private(set) var api: BusinessCentralDriver?
+    /// The company the rows are read in (the sidebar's schema).
+    @ObservationIgnored var apiCompany: String?
+    /// Where the rows are, as the writes need it (read with the first page).
+    @ObservationIgnored private var apiPlace: BusinessCentralDriver.Place?
+    /// Each loaded row's `@odata.etag`, parallel to `originals`: what a change is checked against.
+    @ObservationIgnored private var etags: [String?] = []
+    /// The next links found so far (page number → its address), for the query of `pageFirst`: the server pages, so a
+    /// page is reached by following them, never with `$skip`.
+    @ObservationIgnored private var pageLinks: [Int: URL] = [:]
+    @ObservationIgnored private var pageFirst: URL?
+    /// The page size the links in `pageLinks` were given for (`Prefer` is not in the address).
+    @ObservationIgnored private var pageLimit = 0
+    /// How many rows each page read had (page number → rows): the server may give fewer than asked for.
+    @ObservationIgnored private var pageRows: [Int: Int] = [:]
+    /// The page shown (from 0).
+    private(set) var apiPage = 0
+    /// The size of the bodies the last load read.
+    var bytes: Int?
+
+    init(session: DBSession, api: BusinessCentralDriver, company: String?, table: TableRef, link: [LinkFilter.Condition]? = nil,
+         database: String) {
+        self.session = session
+        self.database = database
+        self.driver = APINoSQLDriver.shared
+        self.table = table
+        self.api = api
+        apiCompany = company
+        pendingLink = link
+        info = Self.infoModel(session: session, driver: APINoSQLDriver.shared, table: table)
+        reload()
+    }
+
+    /// The company changed in the sidebar: the first page of the rows there.
+    func switchCompany(_ company: String?) {
+        guard api != nil, company != apiCompany else { return }
+        guarded { [weak self] in
+            guard let self else { return }
+            apiCompany = company
+            pageFirst = nil
+            reload(keepPage: false)
+        }
+    }
+
+    /// The filter rows as the WHERE of a SQL table, or the `$filter` of a Business Central one.
+    func buildFilter(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn], dialect: SQLDialect) throws -> String? {
+        if api != nil { return try FilterOData.build(rules, combine: combine, columns: columns) }
+        return try FilterSQL.build(rules, combine: combine, columns: columns, dialect: dialect)
+    }
+
+    /// The page of a Business Central table: the rows shown go at once (what is on screen is not what is being read),
+    /// then the columns (once), the foreign keys (once), and the page `offset / limit` reached by following the next
+    /// links from the nearest page already known. `$count` gives the total with the page.
+    private func reloadAPI(keepPage: Bool) {
+        guard let d = api else { return }
+        if !keepPage { offset = 0; apiPage = 0 }
+        let lim = limit
+        let needColumns = columns.isEmpty
+        let needKeys = !foreignKeysRead
+        foreignKeysRead = true
+        loading = true
+        loadToken &+= 1
+        let token = loadToken
+        pageStarted = Date()
+        pagePhase = needColumns ? L("Reading the columns…") : L("Reading the rows…")
+        counting = false
+        notice = nil
+        if !hasChanges { show(ResultSet(columns: grid.columns, rows: [])); total = nil; bytes = nil }
+        let db = database, name = table.name, companyName = apiCompany
+        Task {
+            defer { if token == loadToken { loading = false; pageStarted = nil } }
+            do {
+                if needColumns {
+                    let cols = try await session.perform { try d.columns(db, name) }
+                    guard token == loadToken else { return }
+                    columns = cols
+                    enumLabels = (try? await session.perform { try d.enumLabels(db, name) }) ?? [:]
+                    pagePhase = L("Reading the rows…")
+                }
+                if !filterMemoryOn { restoreFilters() }
+                if let link = pendingLink { pendingLink = nil; installLink(link) }
+                if !gridChoiceRead { gridChoiceRead = true; gridChoice = GridColumnChoices.choice(widthKey) }
+                if !sortRead { restoreSort() }
+                if !columnOrderRead { restoreColumnOrder() }
+                if needKeys {
+                    let keys = (try? await session.perform { try d.foreignKeys(db, name) }) ?? TableForeignKeys()
+                    guard token == loadToken else { return }
+                    foreignKeys = keys
+                    referenceCounts = [:]
+                }
+                let hidden = hiddenColumns
+                let select = hidden.isEmpty ? [] : columns.map(\.name).filter { !hidden.contains($0) || primaryKey.contains($0) }
+                var orderBy: [OData.Order] = []
+                if let o = order { orderBy.append(OData.Order(o.column, descending: !o.asc)) }
+                let query = OData.Query(select: select, filter: applied?.sql, orderBy: orderBy, count: true)
+                let start = Date()
+                let (place, first) = try await session.perform {
+                    let c = try d.company(named: companyName)
+                    return (try d.place(db, company: c, table: name), try d.url(db, company: c, table: name, query: query))
+                }
+                guard token == loadToken else { return }
+                apiPlace = place
+                if first != pageFirst || lim != pageLimit { pageLinks = [:]; pageRows = [:]; pageFirst = first; pageLimit = lim; if keepPage { apiPage = 0 } }
+                let want = apiPage
+                var index = pageLinks.keys.filter { $0 <= want }.max() ?? 0
+                let url = index == 0 ? first : (pageLinks[index] ?? first)
+                if pageLinks[index] == nil { index = 0 }
+                var size = 0
+                let start0 = url
+                var page = try await session.perform(origin: .user) { try d.fetch(start0, first: first, database: db, table: name, size: lim) }
+                size += page.bytes
+                while index < want, let n = page.next, index < BusinessCentralDriver.maxPages {
+                    guard token == loadToken else { return }
+                    pageRows[index] = page.rows.count
+                    index += 1
+                    pageLinks[index] = n
+                    pagePhase = String(format: L("Reading page %d…"), index + 1)
+                    page = try await session.perform(origin: .user) { try d.fetch(n, first: first, database: db, table: name, size: lim) }
+                    size += page.bytes
+                }
+                guard token == loadToken else { return }
+                if let n = page.next { pageLinks[index + 1] = n }
+                pageRows[index] = page.rows.count
+                apiPage = index
+                offset = (0..<index).reduce(0) { $0 + (pageRows[$1] ?? lim) }
+                elapsed = Date().timeIntervalSince(start)
+                pageStarted = nil
+                bytes = size
+                lastSQL = "GET " + BusinessCentralDriver.shown(page.url, root: d.root)
+                show(ResultSet(columns: page.columns, rows: page.rows))
+                etags = page.etags
+                if let c = page.count { total = c } else if page.next == nil { total = offset + page.rows.count }
+                error = saveWarning
+                saveWarning = nil
+            } catch {
+                guard token == loadToken else { return }
+                self.error = error.localizedDescription
+                if needKeys { foreignKeysRead = false }
+            }
+        }
+    }
+
+    /// A Business Central column that takes no value: the key, a read-only property, or a key of an expanded row.
+    private func apiReadOnly(_ col: Int) -> Bool {
+        guard col < grid.columns.count else { return true }
+        let name = grid.columns[col].name
+        guard let def = columns.first(where: { $0.name == name }) else { return true }
+        return def.isPrimaryKey || !def.extra.isEmpty
+    }
+
+    /// The pending changes of a Business Central table: `DELETE`, `PATCH` (the changed cells) and `POST` (the cells
+    /// set), each checked against the row's etag; saved together in one `$batch` (`WorkspaceModel.applyPending`).
+    private var apiChanges: [PendingChange] {
+        guard let place = apiPlace else { return [] }
+        var out: [PendingChange] = []
+        func add(_ k: String, _ w: BusinessCentralDriver.Write, fields: [PendingField] = []) {
+            var p = PendingChange(id: uid.uuidString + "/" + k, seq: seqs[k] ?? Int.max, statement: w.display, label: label,
+                                  revert: { [weak self] in self?.revert(k) },
+                                  saved: { [weak self] n in self?.markSaved(k, affected: n) })
+            p.odata = w
+            p.icon = "cloud"
+            p.fields = fields
+            out.append(p)
+        }
+        func keyValues(_ r: Int) -> [String: String?] {
+            var v: [String: String?] = [:]
+            for (i, c) in grid.columns.enumerated() where place.key.contains(where: { $0.name == c.name }) {
+                v[c.name] = r < originals.count && i < originals[r].count ? originals[r][i] : nil
+            }
+            return v
+        }
+        for r in grid.deleted.sorted() where !grid.inserted.contains(r) && r < rowIDs.count {
+            guard let path = place.rowPath(keyValues(r)) else { continue }
+            add(key("d", r), .init(method: .delete, path: path, etag: r < etags.count ? etags[r] : nil, body: nil))
+        }
+        for (r, cols) in edits.sorted(by: { $0.key < $1.key }) where !grid.deleted.contains(r) && r < rowIDs.count {
+            guard let path = place.rowPath(keyValues(r)) else { continue }
+            let sorted = cols.sorted { $0.key < $1.key }
+            let body = BusinessCentralDriver.body(sorted.map { (grid.columns[$0.key].name, $0.value) }, types: place.types)
+            let fields = sorted.map { c, v in
+                PendingField(name: grid.columns[c].name, before: (r < originals.count ? originals[r][c] : nil) ?? "null", after: v ?? "null")
+            }
+            add(key("u", r), .init(method: .patch, path: path, etag: r < etags.count ? etags[r] : nil, body: body), fields: fields)
+        }
+        for r in grid.inserted.sorted() where r < grid.rows.count && r < rowIDs.count {
+            let idx = (grid.edited[r] ?? []).sorted().filter { !isDefault(row: r, col: $0) }
+            let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types)
+            add(key("i", r), .init(method: .post, path: place.setPath, etag: nil, body: body))
+        }
+        return out.sorted { $0.seq < $1.seq }
+    }
+
     // MARK: query results (a query tab's Row panel)
 
     /// A query tab's result shown through this model, for its Row panel: the rows as they came, nothing read again.
@@ -208,6 +406,7 @@ final class TableTabModel: PendingSource {
     /// plain column of its table.
     func canEdit(_ col: Int) -> Bool {
         if isView { return false }
+        if api != nil { return !apiReadOnly(col) }
         if queryResult { return queryEditable && tableColumn(col) != nil }
         return true
     }
@@ -243,7 +442,7 @@ final class TableTabModel: PendingSource {
     var primaryKey: [String] { columns.filter(\.isPrimaryKey).map(\.name) }
     var isView: Bool { table.kind == .view }
     /// The modes of the bottom bar: a view has a Definition too.
-    var modes: [Mode] { isView ? Mode.allCases : [.data, .structure, .info] }
+    var modes: [Mode] { api != nil ? [.data] : (isView ? Mode.allCases : [.data, .structure, .info]) }
     /// Unsaved changes of any kind: rows, or the view's definition.
     var hasAnyChanges: Bool { hasChanges || viewChanged }
 
@@ -410,6 +609,7 @@ final class TableTabModel: PendingSource {
     }
 
     func reload(keepPage: Bool = true) {
+        if api != nil { reloadAPI(keepPage: keepPage); return }
         if !keepPage { offset = 0 }
         let t = table, d = driver, kind = session.config.kind
         let lim = limit
@@ -523,7 +723,9 @@ final class TableTabModel: PendingSource {
         Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind, sources: sourceColumns)
         // A query result: its columns that are not plain columns of its table are not typed into, nor offered values.
         if queryResult { Self.markReadOnly(&g, sources: queryEditable ? sourceColumns : nil) }
-        g.numberColumns = GridData.numberColumns(g.columns, dialect: dialect)
+        g.numberColumns = api != nil
+            ? Set(g.columns.indices.filter { BusinessCentralDriver.typeClass(g.columns[$0].typeName).isNumber })
+            : GridData.numberColumns(g.columns, dialect: dialect)
         // The header shows the sort the page was read in (a remembered one too).
         if let o = order, let i = g.columns.firstIndex(where: { $0.name == o.column }) { g.sorted = GridSort(column: i, ascending: o.asc) }
         grid = g
@@ -759,16 +961,31 @@ final class TableTabModel: PendingSource {
         return items
     }
 
+    /// Whether there is a page after this one (a Business Central table: the server gave its link).
+    var hasNextPage: Bool {
+        if api != nil { return pageLinks[apiPage + 1] != nil }
+        return !(total.map { offset + limit >= $0 } ?? (grid.rows.count < limit))
+    }
+    var hasPreviousPage: Bool { api != nil ? apiPage > 0 : offset > 0 }
+
     func nextPage() {
+        if api != nil {
+            guard pageLinks[apiPage + 1] != nil else { return }
+            guarded { [weak self] in guard let self else { return }; apiPage += 1; reload() }
+            return
+        }
         if let t = total, offset + limit >= t { return }
         guarded { [weak self] in guard let self else { return }; offset += limit; reload() }
     }
-    func prevPage() { guarded { [weak self] in guard let self else { return }; offset = max(0, offset - limit); reload() } }
+    func prevPage() {
+        if api != nil { guarded { [weak self] in guard let self else { return }; apiPage = max(0, apiPage - 1); reload() }; return }
+        guarded { [weak self] in guard let self else { return }; offset = max(0, offset - limit); reload() }
+    }
 
     func changeLimit(_ n: Int) { guarded { [weak self] in self?.limit = n; self?.reload(keepPage: false) } }
     /// Custom… (`PageSizeMenu`): `n` rows from row `from` + 1, exactly what the next SELECT asks for.
     func setPage(limit n: Int, offset from: Int) {
-        guarded { [weak self] in guard let self else { return }; limit = n; offset = from; reload() }
+        guarded { [weak self] in guard let self else { return }; limit = n; offset = from; apiPage = from / max(1, n); reload() }
     }
     /// The offset chip: back to the first row, the page size kept.
     func clearOffset() { guarded { [weak self] in self?.reload(keepPage: false) } }
@@ -829,7 +1046,7 @@ final class TableTabModel: PendingSource {
             showFilters = st.showBar
             guard let run = st.running else { return }
             do {
-                applied = try FilterSQL.build(run, combine: st.runningCombine, columns: filterColumns, dialect: dialect)
+                applied = try buildFilter(run, combine: st.runningCombine, columns: filterColumns, dialect: dialect)
                     .map { AppliedFilter(rules: run, combine: st.runningCombine, sql: $0) }
                 offset = 0
             } catch let e as FilterError {
@@ -906,7 +1123,7 @@ final class TableTabModel: PendingSource {
     private func apply(_ rules: [FilterRule], remember: Bool = true) {
         filterErrors = [:]
         let sql: String?
-        do { sql = try FilterSQL.build(rules, combine: combine, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
+        do { sql = try buildFilter(rules, combine: combine, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
             filterErrors[e.rule] = e.message
             return
         } catch {
@@ -1026,7 +1243,7 @@ final class TableTabModel: PendingSource {
         guard let rule = valueFilter(rows: rows, col: col)?.rule else { return }
         let m = ForeignKeyCatalog.merge(rules: [rule], into: filters, marks: linkMarks, mark: false)
         let sql: String?
-        do { sql = try FilterSQL.build(m.applied, combine: combine, columns: filterColumns, dialect: dialect) } catch {
+        do { sql = try buildFilter(m.applied, combine: combine, columns: filterColumns, dialect: dialect) } catch {
             self.error = error.localizedDescription
             return
         }
@@ -1062,7 +1279,7 @@ final class TableTabModel: PendingSource {
     func applyLink(_ conds: [LinkFilter.Condition]) {
         let m = ForeignKeyCatalog.merge(conds, into: filters, marks: linkMarks)
         let sql: String?
-        do { sql = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
+        do { sql = try buildFilter(m.applied, combine: .and, columns: filterColumns, dialect: dialect) } catch let e as FilterError {
             quietly { filters = m.filters; linkMarks = m.marks; showFilters = true }
             linkHolds = true
             filterErrors = [e.rule: e.message]
@@ -1094,7 +1311,7 @@ final class TableTabModel: PendingSource {
             showFilters = true
             offset = 0
             do {
-                applied = try FilterSQL.build(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
+                applied = try buildFilter(m.applied, combine: .and, columns: filterColumns, dialect: dialect)
                     .map { AppliedFilter(rules: m.applied, combine: .and, sql: $0) }
             } catch let e as FilterError { filterErrors = [e.rule: e.message] } catch { self.error = error.localizedDescription }
         }
@@ -1174,6 +1391,30 @@ final class TableTabModel: PendingSource {
         let ls = links(row: row, col: nil, direction: .incoming)
         guard !ls.isEmpty else { return }
         try? await Task.sleep(nanoseconds: 250_000_000)
+        if let api {
+            // Business Central: `$count` of the referencing table, filtered on the key (in the same company).
+            let db = database, company = apiCompany
+            for l in ls {
+                if Task.isCancelled { return }
+                let key = Self.referenceKey(l.filter, l.fk)
+                if let c = referenceCounts[key], c != .loading { continue }
+                let target = l.fk.table.name
+                referenceCounts[key] = .loading
+                do {
+                    let n = try await session.perform {
+                        let cols = try api.columns(db, target)
+                        let fc = cols.map { FilterColumn(name: $0.name, type: $0.type) }
+                        let rules = l.filter.conditions.map { FilterRule(target: .column($0.column), op: .equal, value: $0.value) }
+                        let f = try FilterOData.build(rules, combine: .and, columns: fc)
+                        return try api.count(db, company: try api.company(named: company), table: target, filter: f)
+                    }
+                    referenceCounts[key] = .count(min(n, ForeignKeyCatalog.countCap), capped: n > ForeignKeyCatalog.countCap)
+                } catch {
+                    referenceCounts[key] = .failed(error.localizedDescription)
+                }
+            }
+            return
+        }
         let types = Dictionary(columns.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
         let d = driver, dl = dialect
         for l in ls {
@@ -1197,7 +1438,7 @@ final class TableTabModel: PendingSource {
 
     /// The WHERE the ticked rows would give now (shown in the bar), or nil when there is none or one does not read.
     var previewWhere: String? {
-        try? FilterSQL.build(filters.filter(\.enabled), combine: combine, columns: filterColumns, dialect: dialect)
+        try? buildFilter(filters.filter(\.enabled), combine: combine, columns: filterColumns, dialect: dialect)
     }
 
     // MARK: editing
@@ -1392,6 +1633,7 @@ final class TableTabModel: PendingSource {
         rowIDs.remove(at: r)
         grid.rowSet += 1   // the rows below moved up one place
         if r < originals.count { originals.remove(at: r) }
+        if r < etags.count { etags.remove(at: r) }
         func shift<V>(_ d: [Int: V]) -> [Int: V] {
             var out: [Int: V] = [:]
             for (k, v) in d where k != r { out[k > r ? k - 1 : k] = v }
@@ -1528,6 +1770,7 @@ final class TableTabModel: PendingSource {
 
     /// One change per deleted, edited or added row, in the order they were made (see `PendingChange`).
     var gridChanges: [PendingChange] {
+        if api != nil { return apiChanges }
         let t = dialect.qualified(table)
         var out: [PendingChange] = []
         func add(_ k: String, _ sql: String, _ history: ChangeDraft? = nil) {
@@ -1639,6 +1882,16 @@ final class TableTabModel: PendingSource {
         // Without a workspace (checks): this tab's changes, in one transaction where there is one.
         let changes = pendingChanges
         guard !changes.isEmpty else { return }
+        if let api {
+            let writes = changes.compactMap(\.odata), db = database
+            Task {
+                let out = (try? await session.perform(origin: .user) { api.save(writes, database: db) })
+                    ?? BusinessCentralDriver.SaveOutcome(saved: 0, error: L("The connection was closed."))
+                if out.error == nil { for c in changes { c.saved(1) } }
+                if let e = out.error { error = e } else { pendingSaveFinished() }
+            }
+            return
+        }
         let d = driver, kind = session.config.kind, stmts = changes.map(\.statement)
         Task {
             let out = (try? await session.perform(origin: .user) { PendingApply.run(d, kind: kind, statements: stmts) }) ?? PendingApply.Outcome(error: "The connection was closed.")
@@ -1697,7 +1950,7 @@ struct TableTabView: View {
                             let links = model.linkMenuItems(rows: rows, col: c)
                             return values.isEmpty ? Array(links.dropLast()) : links + values
                         },
-                        tailMenu: {
+                        tailMenu: model.api != nil ? nil : {
                             [GridMenuItem(title: L("Export Rows…")) { model.beginExport() }]
                                 + (model.isView ? [] : [GridMenuItem(title: L("Import Rows…")) { model.beginImport() }])
                         },
@@ -1819,9 +2072,9 @@ struct TableTabView: View {
                     .help(String(format: L("%d ms"), Int(model.elapsed * 1000)))
                 Spacer(minLength: 4)
                 GridColumnsButton(model: model)
-                Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(model.offset == 0).iconControl(L("Previous page"))
+                Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(!model.hasPreviousPage).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
-                    .disabled(model.total.map { model.offset + model.limit >= $0 } ?? (model.grid.rows.count < model.limit))
+                    .disabled(!model.hasNextPage)
                     .iconControl(L("Next page"))
                 PageSizeMenu(presets: TableTabModel.pageSizes, limit: model.limit, offset: model.offset,
                              choose: { model.changeLimit($0) }, apply: { model.setPage(limit: $0, offset: $1) })
@@ -1851,14 +2104,15 @@ struct TableTabView: View {
                 .foregroundStyle(Color.primary).fontWeight(active ? .semibold : .regular)
         }
         .fixedSize()
-        .help(model.applied.map { L("Filter (⌘F)") + "\nWHERE " + $0.sql } ?? L("Show or hide the filters (⌘F)"))
+        .help(model.applied.map { L("Filter (⌘F)") + (model.api != nil ? "\n$filter=" : "\nWHERE ") + $0.sql } ?? L("Show or hide the filters (⌘F)"))
     }
 
     private var rangeText: String {
         let n = model.grid.rows.count
         let from = n == 0 ? 0 : model.offset + 1
         let to = model.offset + n
-        let ms = formatElapsed(model.elapsed)
+        var ms = formatElapsed(model.elapsed)
+        if let b = model.bytes { ms += " · " + ByteCountFormatter.string(fromByteCount: Int64(b), countStyle: .file) }
         let filtered = model.applied != nil ? " " + L("(filtered)") : ""
         if model.counting { return String(format: L("Rows %d–%d"), from, to) + filtered + " · " + L("counting…") }
         if let t = model.total { return String(format: L("Rows %d–%d of %d"), from, to, t) + filtered + " · " + ms }

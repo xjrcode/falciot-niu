@@ -2493,7 +2493,7 @@
 "%@ is not in the $metadata of %@." = "%@ no está en el $metadata de %@.";
 "%d companies" = "%d empresas";
 "%d pages" = "%d páginas";
-"APIs" = "APIs";
+"SQL over APIs" = "SQL over APIs";
 "Advanced" = "Avanzado";
 "App registration (Microsoft Entra)" = "Registro de aplicación (Microsoft Entra)";
 "Backups are not available for Business Central." = "Las copias de seguridad no están disponibles para Business Central.";
@@ -2529,7 +2529,6 @@
 "Reload the Tables" = "Recargar las tablas";
 "Root URL" = "URL raíz";
 "Scope" = "Ámbito";
-"Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Niu only reads." = "Inicia sesión con las credenciales de cliente OAuth 2.0 de un registro de aplicación que tenga el permiso API.ReadWrite.All o Automation de Business Central y esté permitido en el entorno (página de aplicaciones de Microsoft Entra). Niu solo lee.";
 "Stopped after %d pages." = "Detenido tras %d páginas.";
 "Tenant" = "Tenant";
 "The $metadata document could not be read." = "No se ha podido leer el documento $metadata.";
@@ -2543,3 +2542,19 @@
 "The Business Central root must be an https address." = "La raíz de Business Central debe ser una dirección https.";
 "Only GET reads can run on Business Central here." = "Aquí solo se pueden ejecutar lecturas GET en Business Central.";
 "Write the block as GET and a table, e.g. GET customers?$filter=balance gt 0" = "Escribe el bloque como GET y una tabla, p. ej. GET customers?$filter=balance gt 0";
+"Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Changes are saved with the row's etag, so a row someone changed meanwhile is not overwritten." = "Inicia sesión con las credenciales de cliente OAuth 2.0 de un registro de aplicación que tenga el permiso API.ReadWrite.All o Automation de Business Central y esté permitido en el entorno (página de aplicaciones de Microsoft Entra). Los cambios se guardan con el etag de la fila, así que no se sobrescribe una fila que otra persona haya cambiado mientras tanto.";
+"%@ only applies to text columns." = "%@ solo se aplica a columnas de texto.";
+"A list column can't be filtered." = "Una columna de lista no se puede filtrar.";
+"Business Central did not give the number of rows." = "Business Central no ha dado el número de filas.";
+"Headers" = "Cabeceras";
+"Not available for an API connection." = "No está disponible en una conexión de API.";
+"Nothing in the batch was kept." = "No se ha guardado nada del lote.";
+"OData has no LIKE: use Contains, Has prefix or Has suffix." = "OData no tiene LIKE: usa Contiene, Empieza por o Acaba en.";
+"Optional: one per line, Name: value" = "Opcional: una por línea, Nombre: valor";
+"Parameters" = "Parámetros";
+"Read from the read-only replica" = "Leer de la réplica de solo lectura";
+"Reading page %d…" = "Leyendo la página %d…";
+"Reads go to the environment's read-only replica with Data-Access-Intent: ReadOnly when the replica is on; changes always go to the main database. The headers and the parameters (one name=value per line) are added to every request; the ones Niu sets itself are left out." = "Con la réplica activada, las lecturas van a la réplica de solo lectura del entorno con Data-Access-Intent: ReadOnly; los cambios siempre van a la base de datos principal. Las cabeceras y los parámetros (un nombre=valor por línea) se añaden a cada petición; se omiten los que Niu ya pone.";
+"Someone changed this row in Business Central since it was read (HTTP 412): reload it and make the change again." = "Alguien ha cambiado esta fila en Business Central desde que se leyó (HTTP 412): vuelve a cargarla y repite el cambio.";
+"Type a condition, as after $filter=." = "Escribe una condición, como después de $filter=.";
+"“%@” is not a value of type %@." = "«%@» no es un valor de tipo %@.";

@@ -2493,7 +2493,7 @@
 "%@ is not in the $metadata of %@." = "%@ no és al $metadata de %@.";
 "%d companies" = "%d empreses";
 "%d pages" = "%d pàgines";
-"APIs" = "APIs";
+"SQL over APIs" = "SQL over APIs";
 "Advanced" = "Avançat";
 "App registration (Microsoft Entra)" = "Registre d'aplicació (Microsoft Entra)";
 "Backups are not available for Business Central." = "Les còpies de seguretat no estan disponibles per a Business Central.";
@@ -2529,7 +2529,6 @@
 "Reload the Tables" = "Torna a carregar les taules";
 "Root URL" = "URL arrel";
 "Scope" = "Àmbit";
-"Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Niu only reads." = "Inicia sessió amb les credencials de client OAuth 2.0 d'un registre d'aplicació que tingui el permís API.ReadWrite.All o Automation de Business Central i estigui permès a l'entorn (pàgina d'aplicacions de Microsoft Entra). Niu només llegeix.";
 "Stopped after %d pages." = "Aturat després de %d pàgines.";
 "Tenant" = "Tenant";
 "The $metadata document could not be read." = "No s'ha pogut llegir el document $metadata.";
@@ -2543,3 +2542,19 @@
 "The Business Central root must be an https address." = "L'arrel de Business Central ha de ser una adreça https.";
 "Only GET reads can run on Business Central here." = "Aquí només es poden executar lectures GET a Business Central.";
 "Write the block as GET and a table, e.g. GET customers?$filter=balance gt 0" = "Escriu el bloc com a GET i una taula, p. ex. GET customers?$filter=balance gt 0";
+"Signs in with the OAuth 2.0 client credentials of an app registration that has the API.ReadWrite.All or Automation permission of Business Central and is allowed in the environment (Microsoft Entra applications page). Changes are saved with the row's etag, so a row someone changed meanwhile is not overwritten." = "Inicia sessió amb les credencials de client OAuth 2.0 d'un registre d'aplicació que tingui el permís API.ReadWrite.All o Automation de Business Central i estigui permès a l'entorn (pàgina d'aplicacions de Microsoft Entra). Els canvis es desen amb l'etag de la fila, de manera que no se sobreescriu una fila que algú hagi canviat mentrestant.";
+"%@ only applies to text columns." = "%@ només s'aplica a columnes de text.";
+"A list column can't be filtered." = "Una columna de llista no es pot filtrar.";
+"Business Central did not give the number of rows." = "Business Central no ha donat el nombre de files.";
+"Headers" = "Capçaleres";
+"Not available for an API connection." = "No està disponible en una connexió d'API.";
+"Nothing in the batch was kept." = "No s'ha desat res del lot.";
+"OData has no LIKE: use Contains, Has prefix or Has suffix." = "OData no té LIKE: fes servir Conté, Comença per o Acaba en.";
+"Optional: one per line, Name: value" = "Opcional: una per línia, Nom: valor";
+"Parameters" = "Paràmetres";
+"Read from the read-only replica" = "Llegeix de la rèplica de només lectura";
+"Reading page %d…" = "Llegint la pàgina %d…";
+"Reads go to the environment's read-only replica with Data-Access-Intent: ReadOnly when the replica is on; changes always go to the main database. The headers and the parameters (one name=value per line) are added to every request; the ones Niu sets itself are left out." = "Amb la rèplica activada, les lectures van a la rèplica de només lectura de l'entorn amb Data-Access-Intent: ReadOnly; els canvis sempre van a la base de dades principal. Les capçaleres i els paràmetres (un nom=valor per línia) s'afegeixen a cada petició; s'ometen els que Niu ja posa.";
+"Someone changed this row in Business Central since it was read (HTTP 412): reload it and make the change again." = "Algú ha canviat aquesta fila a Business Central des que es va llegir (HTTP 412): torna-la a carregar i repeteix el canvi.";
+"Type a condition, as after $filter=." = "Escriu una condició, com després de $filter=.";
+"“%@” is not a value of type %@." = "«%@» no és un valor de tipus %@.";

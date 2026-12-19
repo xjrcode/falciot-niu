@@ -61,6 +61,12 @@ enum DateWord: String, CaseIterable, Sendable {
         }
     }
 
+    /// The word as an OData literal (bare): `2026-12-19` for an `Edm.Date`, an instant with its offset otherwise.
+    func odataText(_ kind: SQLDateKind, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let d = date(now: now, calendar: calendar)
+        return kind == .day ? Self.text(d, "yyyy-MM-dd", calendar.timeZone) : Self.text(d, "yyyy-MM-dd'T'HH:mm:ssxxx", calendar.timeZone)
+    }
+
     private static func text(_ d: Date, _ format: String, _ zone: TimeZone?) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -74,6 +80,11 @@ enum DateWord: String, CaseIterable, Sendable {
 /// How a SQL column holds a date: the day alone, a date and time as the clock says it, or an instant (with its zone).
 enum SQLDateKind: Sendable, Equatable {
     case day, local, zoned
+
+    /// A Business Central column's type label (`Date`, `DateTimeOffset`); nil: not a date.
+    static func ofLabel(_ label: String) -> SQLDateKind? {
+        label == "Date" ? .day : (label == "DateTimeOffset" ? .zoned : nil)
+    }
 
     /// nil: not a date.
     static func of(_ type: String, dialect: SQLDialect) -> SQLDateKind? {
