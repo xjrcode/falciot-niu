@@ -8,7 +8,10 @@ import QuartzCore
 ///   mostly NULL), 12,000 rows, 300 a page; four tables reference it (the Row panel's "Referenced by").
 /// - `niu_perf_wide`: 250 columns of mixed types (long text, JSONB of about 1.5 KB, arrays, NULL-heavy columns,
 ///   numerics, timestamps), 1,000 rows, 1,000 a page.
-/// NIU_TABLE_PERF picks them ("orders", "wide" or "orders,wide", the default).
+/// - `niu_perf_erp`: an ERP record as an API returns it (a Business Central entity), 300 columns, 500 rows, all on one
+///   page: dates, long text, booleans, numbers of every kind, and a foreign key on every other column (to three
+///   lookup tables); two tables reference it.
+/// NIU_TABLE_PERF picks them ("orders", "wide", "erp", comma-separated; "orders,wide" the default).
 /// For each: horizontal and vertical scroll steps (one per run-loop turn, each timed to the drawn window), cells in view
 /// missing or drawn without their text after a step; a horizontal and a vertical trackpad fling (scroll-wheel events
 /// with gesture and momentum phases, one per frame, handled by the grid's scroll view itself), counting the turns where
@@ -34,7 +37,7 @@ extension ScreenshotRunner {
         guard (try? d.connect()) != nil else { print("perf: FAIL cannot reach the test server"); finishNow = true; return }
         let which = (env["NIU_TABLE_PERF"] ?? "orders,wide").split(separator: ",").map(String.init)
         let drop = "DROP TABLE IF EXISTS " + (1...4).map { "niu_perf_child_\($0)" }.joined(separator: ", ")
-            + ", niu_perf_orders, niu_perf_wide, " + (1...3).map { "niu_perf_lookup_\($0)" }.joined(separator: ", ") + " CASCADE;"
+            + ", niu_perf_erp_child_1, niu_perf_erp_child_2, niu_perf_erp, niu_perf_orders, niu_perf_wide, " + (1...3).map { "niu_perf_lookup_\($0)" }.joined(separator: ", ") + " CASCADE;"
             + "DROP TYPE IF EXISTS niu_perf_state, niu_perf_level CASCADE;"
         _ = try? d.execute(drop)
         let t0 = Date()
@@ -74,6 +77,39 @@ extension ScreenshotRunner {
                 _ = try? d.execute("CREATE TABLE niu_perf_child_\(k) (id serial PRIMARY KEY, order_id integer REFERENCES niu_perf_orders(id), note text)")
                 _ = try? d.execute("INSERT INTO niu_perf_child_\(k) (order_id, note) SELECT 1 + g % 12000, 'invented note ' || g FROM generate_series(1, 3000) g")
                 _ = try? d.execute("CREATE INDEX ON niu_perf_child_\(k) (order_id)")
+            }
+        }
+        if which.contains("erp") {
+            for k in 1...3 {
+                _ = try? d.execute("CREATE TABLE IF NOT EXISTS niu_perf_lookup_\(k) (id serial PRIMARY KEY, label text)")
+                _ = try? d.execute("INSERT INTO niu_perf_lookup_\(k) (label) SELECT 'invented label ' || g FROM generate_series(1, 200) g")
+            }
+            // 299 columns after the id. Every other one is a foreign key; the rest, a pattern of eight: date, long
+            // text (200 to 1,200 characters), boolean, decimal, integer, timestamptz, code, short text.
+            var defs: [String] = [], exprs: [String] = [], names: [String] = []
+            for i in 1...299 {
+                let name = "f\(i)"
+                names.append(name)
+                if i % 2 == 0 {
+                    defs.append("\(name) integer REFERENCES niu_perf_lookup_\(1 + i % 3)(id)"); exprs.append("1 + (g * \(i)) % 200")
+                    continue
+                }
+                switch (i / 2) % 8 {
+                case 0: defs.append("\(name) date"); exprs.append("date '2026-01-01' + (g * \(i)) % 900")
+                case 1: defs.append("\(name) text"); exprs.append("repeat('invented words of a long description ', 5 + (g + \(i)) % 30)")
+                case 2: defs.append("\(name) boolean"); exprs.append("(g + \(i)) % 2 = 0")
+                case 3: defs.append("\(name) numeric(38,20)"); exprs.append("(g * \(i)) / 7.0")
+                case 4: defs.append("\(name) integer"); exprs.append("g * \(i)")
+                case 5: defs.append("\(name) timestamptz"); exprs.append("timestamptz '2026-01-01 00:00:00+00' + (g * \(i)) * interval '1 minute'")
+                case 6: defs.append("\(name) varchar(20)"); exprs.append("'C' || lpad(((g * \(i)) % 99999)::text, 5, '0')")
+                default: defs.append("\(name) varchar(100)"); exprs.append("'invented ' || left(md5((g * \(i))::text), 10 + \(i) % 20)")
+                }
+            }
+            _ = try? d.execute("CREATE TABLE niu_perf_erp (id serial PRIMARY KEY, \(defs.joined(separator: ", ")))")
+            _ = try? d.execute("INSERT INTO niu_perf_erp (\(names.joined(separator: ", "))) SELECT \(exprs.joined(separator: ", ")) FROM generate_series(1, 500) g")
+            for k in 1...2 {
+                _ = try? d.execute("CREATE TABLE niu_perf_erp_child_\(k) (id serial PRIMARY KEY, erp_id integer REFERENCES niu_perf_erp(id), note text)")
+                _ = try? d.execute("INSERT INTO niu_perf_erp_child_\(k) (erp_id, note) SELECT 1 + g % 500, 'invented note ' || g FROM generate_series(1, 2000) g")
             }
         }
         if which.contains("wide") {
@@ -299,7 +335,7 @@ extension ScreenshotRunner {
             guard let ws = main.workspaces[c.id], let t = ws.space.items.first(where: { $0.name == name }) else {
                 print("perf: FAIL \(name) not listed"); return then()
             }
-            let label = name == "niu_perf_orders" ? "orders" : "wide"
+            let label = name == "niu_perf_orders" ? "orders" : name == "niu_perf_erp" ? "erp" : "wide"
             let key = ws.space.key("table:\(t.id)")
             main.sidebarSelection = .item(c.id, key)
             main.select(.item(c.id, key))
@@ -319,15 +355,17 @@ extension ScreenshotRunner {
                         if let w = app.window { _ = photograph(w, to: path.replacingOccurrences(of: ".png", with: "-\(label).png")) }
                         let maxX = max(0, doc.width - view.width), maxY = max(0, doc.height - view.height)
                         var h: [NSPoint] = [], x: CGFloat = 0
-                        while x < maxX && h.count < (label == "wide" ? 40 : 150) { x = min(maxX, x + 60); h.append(NSPoint(x: x, y: 0)) }
+                        while x < maxX && h.count < (label != "orders" ? 40 : 150) { x = min(maxX, x + 60); h.append(NSPoint(x: x, y: 0)) }
                         while x > 0 { x = max(0, x - 60); h.append(NSPoint(x: x, y: 0)) }
                         var v: [NSPoint] = [], y: CGFloat = 0
-                        while y < maxY && v.count < (label == "wide" ? 40 : 120) { y = min(maxY, y + g.rowHeight * 3); v.append(NSPoint(x: 0, y: y)) }
+                        while y < maxY && v.count < (label != "orders" ? 40 : 120) { y = min(maxY, y + g.rowHeight * 3); v.append(NSPoint(x: 0, y: y)) }
                         while y > 0 { y = max(0, y - g.rowHeight * 3); v.append(NSPoint(x: 0, y: y)) }
                         watch.clearSections()
                         // NIU_TABLE_PERF_SAMPLE=1: the horizontal steps go back and forth for about 8 s, for a sample
                         // taken from outside (the line below says when).
                         if env["NIU_TABLE_PERF_SAMPLE"] == "1" { h = Array(repeating: h, count: 8).flatMap { $0 }; print("perf: SAMPLE NOW") }
+                        // NIU_TABLE_PERF_SAMPLE=v: the vertical steps instead.
+                        if env["NIU_TABLE_PERF_SAMPLE"] == "v" { v = Array(repeating: v, count: 12).flatMap { $0 }; print("perf: SAMPLE NOW") }
                         stepsChecked(g, clip, h, "\(label): horizontal steps") { ms, miss, blanks, n, after in
                             print("perf: \(label): horizontal 60 pt steps \(stats(ms)); cells in view missing \(miss), without their text right after the step's display \(blanks), of \(n); \(after)")
                             for line in watch.sectionReport().prefix(5) { print("perf:     " + line) }
@@ -370,8 +408,11 @@ extension ScreenshotRunner {
             at(0.8) {
                 watch.clearSections()
                 var selectMs: [Double] = []
+                // NIU_TABLE_PERF_SELECTS: how many selections (default 6), more for a profiler to sample.
+                let selects = max(6, Int(env["NIU_TABLE_PERF_SELECTS"] ?? "") ?? 6)
                 @MainActor func select(_ k: Int, _ done: @escaping () -> Void) {
-                    guard k < 6 else { return done() }
+                    guard k < selects else { return done() }
+                    if k == 6 { print("perf: SAMPLE SELECT NOW") }
                     let t0 = CFAbsoluteTimeGetCurrent()
                     g.selectRowIndexes(IndexSet(integer: [1, 2, 3][k % 3]), byExtendingSelection: false)
                     app.window?.contentView?.layoutSubtreeIfNeeded()
@@ -419,10 +460,10 @@ extension ScreenshotRunner {
 
         after({ main.workspaces[c.id]?.state == .ready && !(main.workspaces[c.id]?.space.items.isEmpty ?? true) }) {
             print("perf: connected")
-            let names = which.map { $0 == "orders" ? "niu_perf_orders" : "niu_perf_wide" }
+            let names = which.map { "niu_perf_" + $0 }
             @MainActor func run(_ i: Int) {
                 guard i < names.count else { watch.stop(); print("perf: done"); finishNow = true; return }
-                measure(names[i], limit: names[i] == "niu_perf_orders" ? 300 : 1000) { at(0.5) { run(i + 1) } }
+                measure(names[i], limit: ["niu_perf_orders": 300, "niu_perf_erp": 500][names[i]] ?? 1000) { at(0.5) { run(i + 1) } }
             }
             at(1.0) { run(0) }
         }

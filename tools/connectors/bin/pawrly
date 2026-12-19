@@ -1,0 +1,11 @@
+#!/bin/sh
+# Accept only Niu's request for the bundled fixture. No host paths enter Docker.
+set -eu
+dir=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+if [ "$1" != "--config" ] || [ "$2" != "$dir/pawrly.yaml" ]; then
+    echo "Select $dir/pawrly.yaml for this Docker session." >&2
+    exit 2
+fi
+shift 2
+cd "$dir"
+exec docker compose exec -T pawrly pawrly --config /home/niu/pawrly.yaml "$@"

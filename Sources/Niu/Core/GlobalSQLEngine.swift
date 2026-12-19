@@ -172,14 +172,22 @@ struct GlobalSQLSource {
     var catalog: SchemaCatalog
     /// The open schema: an API connection's company (Business Central), which its blocks read.
     var schema: String? = nil
+    /// Asks the open database for the columns of the tables a block names (`DatabaseSpace.fillColumns`).
+    var needColumns: (@MainActor @Sendable (String) -> Void)? = nil
+
+    /// A GraphQL connection's schema, when it has been read (its blocks' completion).
+    var graphQLSchema: GraphQLAPI.Schema? {
+        if case .api(let d) = session.backend { return d.graph?.loadedSchema }
+        return nil
+    }
 
     var rules: GlobalSQLParser.Rules {
-        kind == .mongo ? .mongo : .sql(Self.dialect(kind))
+        kind == .mongo ? .mongo : kind == .graphql ? .graphql : .sql(Self.dialect(kind))
     }
 
     static func dialect(_ k: DBKind) -> SQLDialect {
         switch k {
-        case .postgres: return .postgres
+        case .postgres, .steampipe, .duckdb, .pawrly: return .postgres
         case .mysql, .mariadb: return .mysql
         case .sqlserver: return .sqlserver
         case .bigquery: return .bigquery
@@ -266,7 +274,7 @@ enum GlobalSQLReader {
             }
             let cols: [ColumnInfo]
             switch kind {
-            case .postgres:
+            case .postgres, .steampipe:
                 _ = try d.execute("BEGIN READ ONLY")
                 do { cols = try stream() } catch { _ = try? d.execute("ROLLBACK"); throw error }
                 _ = try? d.execute("ROLLBACK")

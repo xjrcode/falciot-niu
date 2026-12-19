@@ -59,6 +59,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var url: URL
         /// The size of the answer's body.
         var bytes = 0
+        /// What the query log and the tab show for the read, when it is not a GET of `url` (a GraphQL query).
+        var statement: String? = nil
     }
 
     /// One change to write: its method, its address under the family (`companies(<id>)/customers(<key>)`), the row's
@@ -69,9 +71,12 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var path: String
         var etag: String?
         var body: Data?
-        /// What the review list shows: `PATCH customers(…) {"name":"x"}`.
+        /// A GraphQL API's write: the mutation (`body` its variables, `path` the table).
+        var graphql: String? = nil
+        /// What the review list shows: `PATCH customers(…) {"name":"x"}`, or the mutation and its variables.
         var display: String {
-            method.rawValue + " " + path + (body.map { " " + String(decoding: $0, as: UTF8.self) } ?? "")
+            if let graphql { return graphql + (body.map { "\n" + String(decoding: $0, as: UTF8.self) } ?? "") }
+            return method.rawValue + " " + path + (body.map { " " + String(decoding: $0, as: UTF8.self) } ?? "")
         }
     }
 
@@ -138,15 +143,24 @@ final class BusinessCentralDriver: @unchecked Sendable {
     private var familyList: [BusinessCentral.Family]?
     private var catalogs: [String: CSDL] = [:]
 
+    /// A GraphQL API (kind `.graphql`): every read goes to it, which shows the API as tables of one database.
+    let graph: GraphQLAPI?
+
     init(config: ConnectionConfig) {
         self.config = config
+        graph = config.kind == .graphql ? GraphQLAPI(config: config, tap: tap) : nil
     }
 
     var tenant: String { config.opt(Self.tenantOption).trimmingCharacters(in: .whitespacesAndNewlines) }
     var environment: String { config.opt(Self.environmentOption, "production").trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// `https://api.businesscentral.dynamics.com/v2.0/<tenant>/<environment>`, or the custom root.
+    var genericOData: Bool { config.kind == .odata }
+    /// An API this driver only reads (OData, GraphQL): no companies, no writes.
+    var readOnlyAPI: Bool { genericOData || graph != nil }
+
     var root: String {
+        if readOnlyAPI { return config.serviceRoot }
         var custom = config.opt(Self.rootOption).trimmingCharacters(in: .whitespacesAndNewlines)
         while custom.hasSuffix("/") { custom.removeLast() }
         if !custom.isEmpty { return custom }
@@ -154,6 +168,10 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     var pageSize: Int { max(1, min(20_000, Int(config.opt(Self.pageSizeOption)) ?? Self.defaultPageSize)) }
+    /// The page size a table tab starts with (the connection's Rows per page) and the most its page menu offers (a
+    /// GraphQL list gives at most 250 rows a request).
+    var tablePageSize: Int { graph?.pageSize ?? pageSize }
+    var tablePageMax: Int { graph != nil ? GraphQLAPI.maxPageSize : 20_000 }
     var readReplica: Bool { config.opt(Self.readReplicaOption) == "1" }
     var extraHeaders: [(String, String)] { Self.headerLines(config.opt(Self.headersOption)) }
     var extraParams: [(String, String)] { Self.paramLines(config.opt(Self.paramsOption)) }
@@ -205,6 +223,12 @@ final class BusinessCentralDriver: @unchecked Sendable {
         companyList = nil
         familyList = nil
         catalogs = [:]
+        if let graph { try graph.connect(); return }
+        if genericOData {
+            _ = try config.checkedServiceURL()
+            _ = try catalog(.standard("odata"))
+            return
+        }
         guard !tenant.isEmpty || !config.opt(Self.rootOption).isEmpty else {
             throw DBError(L("Type the tenant (its id or domain) of the Business Central environment."))
         }
@@ -262,6 +286,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The environment's companies (`GET {root}/api/v2.0/companies`), every page.
     func companies() throws -> [Company] {
+        if readOnlyAPI { return [] }
         if let companyList { return companyList }
         let rows = try readAll(URL(string: root + "/api/v2.0/companies"), database: "api/v2.0")
         let list = rows.compactMap { r -> Company? in
@@ -281,6 +306,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The API families: the standard API's versions and the extensions' APIs that apiRoutes lists (read with the first
     /// company; when it can't be read, the standard API alone), then the web services.
     func families() throws -> [BusinessCentral.Family] {
+        if graph != nil { return [.standard(GraphQLAPI.database)] }
+        if genericOData { return [.standard("odata")] }
         if let familyList { return familyList }
         var routes: [String]? = nil
         if let first = try companies().first,
@@ -305,7 +332,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The family's `$metadata`, read once per connection.
     func catalog(_ family: BusinessCentral.Family) throws -> CSDL {
         if let c = catalogs[family.path] { return c }
-        guard let url = URL(string: root + "/" + family.path + "/$metadata") else { throw DBError(L("Invalid Business Central address")) }
+        guard let url = URL(string: (genericOData ? root : root + "/" + family.path) + "/$metadata") else { throw DBError(L("Invalid Business Central address")) }
         let (data, status) = try get(url, accept: "application/xml", database: family.path)
         guard (200..<300).contains(status) else { throw DBError(Self.problem(status: status, body: data)) }
         guard let c = CSDL.parse(data) else { throw DBError(L("The $metadata document could not be read.")) }
@@ -315,6 +342,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The tables of a family: its targets (the APIs' entity sets, the web services' pages and queries), by name.
     func tables(_ database: String) throws -> [TableRef] {
+        if let graph { return try graph.tables() }
         let f = family(database)
         return try catalog(f).targets(webServices: f.isWebServices).map { TableRef(schema: nil, name: $0.name, kind: .table) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -338,6 +366,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The columns of a table: its properties, the key marked; the navigation properties are not columns.
     func columns(_ database: String, _ name: String) throws -> [ColumnDef] {
+        if let graph { return try graph.columns(name) }
         let e = try entity(database, name)
         return e.type.properties.map { p in
             ColumnDef(name: p.name, type: Self.typeLabel(p.type), nullable: !e.type.key.contains(p.name),
@@ -355,6 +384,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// What Global SQL completes in a block on this API: its tables with their columns, a boolean's and an enum's values
     /// (the members as the `$metadata` names them, which is what a `$filter` sends), and each table's relations.
     func schemaCatalog(_ database: String) throws -> SchemaCatalog {
+        if let graph { return try graph.schemaCatalog() }
         let f = family(database)
         let c = try catalog(f)
         var cat = SchemaCatalog()
@@ -373,7 +403,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     func enumMembers(_ database: String, _ name: String) throws -> [String: [String]] {
-        Self.enumMembers(try entity(database, name))
+        if let graph { return try graph.enumMembers(name) }
+        return Self.enumMembers(try entity(database, name))
     }
 
     static func enumMembers(_ e: Entity) -> [String: [String]] {
@@ -443,12 +474,12 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// A column's type label (`typeLabel`) as Global SQL's type class. Pure: tested.
     static func typeClass(_ label: String) -> SQLTypeClass {
         switch label {
-        case "Int16", "Int32", "Int64", "Byte", "SByte": return .integer
-        case "Decimal": return .decimal
-        case "Double", "Single": return .float
+        case "Int16", "Int32", "Int64", "Byte", "SByte", "Int", "UnsignedInt64", "Long", "BigInt": return .integer
+        case "Decimal", "BigDecimal", "Money": return .decimal
+        case "Double", "Single", "Float": return .float
         case "Boolean": return .boolean
         case "Date": return .date
-        case "DateTimeOffset": return .timestamp
+        case "DateTimeOffset", "DateTime": return .timestamp
         case "TimeOfDay": return .time
         case "Guid": return .uuid
         case "String": return .text
@@ -462,10 +493,11 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The address of a table's rows in a company: `{root}/<family>/companies(<id>)/<set>` in the APIs (but the
     /// `companies` set itself), `{root}/ODataV4/Company('<name>')/<page>` in the web services.
     func url(_ database: String, company: Company?, table: String, query: OData.Query) throws -> URL {
+        if let graph { return try graph.url(table, query: query) }
         let f = family(database)
         let e = try entity(database, table)
-        var path = root + "/" + f.path + "/"
-        if e.target.scoped {
+        var path = genericOData ? root + "/" : root + "/" + f.path + "/"
+        if !genericOData && e.target.scoped {
             guard let company else { throw DBError(L("Choose a company first.")) }
             path += f.isWebServices ? "Company('" + Self.pathSegment(BusinessCentral.companyKey(company.name)) + "')/"
                                     : "companies(" + company.id + ")/"
@@ -517,6 +549,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// A page of a table tab: the first page's address, or a next link one of its pages gave (already checked to be on
     /// the same origin as `first`), asking for `size` rows.
     func fetch(_ u: URL, first: URL, database: String, table: String, size: Int) throws -> Page {
+        if let graph { return try graph.fetch(u, size: size) }
         guard OData.Origin(u) == OData.Origin(first) else { throw DBError(L("Business Central's next page is on another server: not followed.")) }
         let e = try entity(database, table)
         return try page(u, first: first, entity: e, database: database, size: size)
@@ -524,6 +557,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// How many rows of a table a filter finds (`$count`, no row read).
     func count(_ database: String, company: Company?, table: String, filter: String?) throws -> Int {
+        if let graph { return try graph.count(table) }
         let u = try url(database, company: company, table: table, query: OData.Query(filter: filter, top: 0, count: true))
         let (data, status) = try get(u, accept: "application/json", database: database)
         guard (200..<300).contains(status) else { throw DBError(Self.problem(status: status, body: data)) }
@@ -533,10 +567,14 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// Where a table's rows are in a company, for writes (`Place`).
     func place(_ database: String, company: Company?, table: String) throws -> Place {
+        if graph != nil {
+            return Place(family: database, webServices: false, scoped: false, companyID: nil, companyName: nil, table: table,
+                         key: [("id", "Edm.String")], types: [:])
+        }
         let f = family(database)
         let e = try entity(database, table)
         let types = Dictionary(e.type.properties.map { ($0.name, $0.type) }, uniquingKeysWith: { a, _ in a })
-        return Place(family: f.path, webServices: f.isWebServices, scoped: e.target.scoped, companyID: company?.id,
+        return Place(family: f.path, webServices: f.isWebServices, scoped: !genericOData && e.target.scoped, companyID: company?.id,
                      companyName: company?.name, table: table, key: e.type.key.map { ($0, types[$0] ?? "Edm.String") }, types: types,
                      enums: Self.enumMembers(e), readOnly: Set(e.type.properties.filter(\.computed).map(\.name)))
     }
@@ -571,6 +609,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// company, following the server's pages until there is no next link or more than `maxRows` rows (the caller
     /// refuses that). Only reads: any other method is refused before a request.
     func block(_ text: String, database: String, company: Company?, maxRows: Int, cancelled: () -> Bool) throws -> ([ColumnInfo], [[Cell]]) {
+        if let graph { return try graph.block(text, maxRows: maxRows) }
         let (table, query) = try Self.blockRequest(text)
         let e = try entity(database, table)
         let base = try url(database, company: company, table: table, query: OData.Query())
@@ -711,6 +750,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// target's type. Outgoing: this table's navigation properties; incoming: the other tables' that point at this
     /// table's type.
     func foreignKeys(_ database: String, _ table: String) throws -> TableForeignKeys {
+        if let graph { return try graph.foreignKeys(table) }
         let f = family(database)
         let c = try catalog(f)
         let targets = c.targets(webServices: f.isWebServices)
@@ -795,6 +835,8 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// Writes `writes` in a family: one on its own, several in one transactional `$batch` (`Isolation: snapshot`: if
     /// one fails, none is kept). Never with `Data-Access-Intent: ReadOnly`.
     func save(_ writes: [Write], database: String) -> SaveOutcome {
+        if let graph { return writes.isEmpty ? SaveOutcome(saved: 0) : graph.save(writes) }
+        if readOnlyAPI { return SaveOutcome(saved: 0, error: L("Read-only connection")) }
         guard !writes.isEmpty else { return SaveOutcome(saved: 0) }
         let base = root + "/" + family(database).path + "/"
         do {
@@ -903,7 +945,12 @@ final class BusinessCentralDriver: @unchecked Sendable {
         req.httpMethod = method
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
         req.setValue(accept, forHTTPHeaderField: "Accept")
-        req.setValue("Bearer " + (try accessToken()), forHTTPHeaderField: "Authorization")
+        if genericOData {
+            guard method == "GET" else { throw DBError(L("Read-only connection")) }
+            if !config.password.isEmpty { req.setValue("Bearer " + config.password, forHTTPHeaderField: "Authorization") }
+        } else {
+            req.setValue("Bearer " + (try accessToken()), forHTTPHeaderField: "Authorization")
+        }
         return req
     }
 

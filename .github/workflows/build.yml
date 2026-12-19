@@ -95,6 +95,17 @@ jobs:
             echo "No notarisation secrets: signed, not notarised."
           fi
 
+      - name: DuckDB cache
+        # tools/duckdb.sh (run by build-app.sh) compiles DuckDB from its source release, which takes minutes. Kept
+        # between runs until the script or the functions NiuDuck binds change; the script itself rebuilds when the
+        # compiler changed.
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/duckdb/libduckdb.dylib
+            .build/duckdb/stamp
+          key: duckdb-${{ runner.os }}-${{ hashFiles('tools/duckdb.sh', 'Sources/NiuDuck/load.c') }}
+
       - name: Build
         # SIGN_IDENTITY, NOTARY_PROFILE and NOTARY_KEYCHAIN, when the step above set them, make build-app.sh sign with
         # the Developer ID, notarise the app and staple the ticket to it.

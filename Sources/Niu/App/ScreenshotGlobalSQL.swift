@@ -1,19 +1,22 @@
 import AppKit
+import FalciotBusinessCentral
 
-/// The `global-sql` screenshot scene: a Global SQL tab whose one query joins four open databases of four engines,
-/// run, with its notes beside the blocks and the joined rows below. The Global SQL button is left unused, so it glows.
+/// The `global-sql` screenshot scene: a Global SQL tab whose one query joins three open databases of three engines and
+/// a GraphQL API, run, with its notes beside the blocks and the joined rows below. The Global SQL button is left
+/// unused, so it glows.
 ///
-/// Needs `NIU_MCP_PG_URL`, `NIU_MCP_MYSQL_URL` and `NIU_MONGO_URL` (test servers). Everything in it is invented:
-/// a PostgreSQL database `niu_test_shot_shop` (customers), a MySQL database `niu_test_shot_billing` (invoices), a
-/// MongoDB database `niu_test_shot_events` (signups) and a CSV file of reviews in the run's throwaway folder. The
-/// databases are dropped before the process exits.
+/// Needs `NIU_MCP_PG_URL`, `NIU_MCP_MYSQL_URL`, `NIU_MONGO_URL` (test servers) and `NIU_TEST_GRAPHQL` (the GraphQL test
+/// server of tools/connectors). Everything in it is invented: a PostgreSQL database `niu_test_shot_shop` (customers:
+/// the first of the GraphQL store's, with an invented country), a MySQL database `niu_test_shot_billing` (invoices), a
+/// MongoDB database `niu_test_shot_events` (signups) and the store's orders. The databases are dropped before the
+/// process exits.
 extension ScreenshotRunner {
     static let globalSQLViews: Set<String> = ["global-sql"]
 
     static let globalSQLShotQuery = """
     WITH
       customers AT @shop AS (
-        SELECT id, name, country FROM customers
+        SELECT id, name, email, country FROM customers
       ),
       billing AT @billing AS (
         SELECT customer_id, SUM(total) AS spent FROM invoices GROUP BY customer_id
@@ -21,23 +24,20 @@ extension ScreenshotRunner {
       signups AT @events AS (
         db.signups.find({}, { _id: 0, customer_id: 1, channel: 1 })
       ),
-      reviews AT @reviews AS (
-        SELECT customer_id, stars FROM reviews
+      web AT @store AS (
+        { orders(first: 250) { nodes { name customer { email } } } }
       )
-    SELECT c.name, c.country, s.channel, b.spent, r.stars
+    SELECT c.name, c.country, s.channel, b.spent, count(w.name) AS web_orders
     FROM customers c
     JOIN billing b ON b.customer_id = c.id
     LEFT JOIN signups s ON s.customer_id = c.id
-    LEFT JOIN reviews r ON r.customer_id = c.id
+    LEFT JOIN web w ON w."customer.email" = c.email
+    GROUP BY c.id, c.name, c.country, s.channel, b.spent
     ORDER BY b.spent DESC
     """
 
-    /// Invented customers: name and country. Their ids are 1… in this order.
-    private static let globalSQLPeople: [(String, String)] = [
-        ("Anna Puig", "ES"), ("Emma Dubois", "FR"), ("Luca Rossi", "IT"), ("Sara Lind", "SE"), ("Tom Baker", "GB"),
-        ("Marc Soler", "ES"), ("Lena Vogel", "DE"), ("Inês Costa", "PT"), ("Noah Jansen", "NL"), ("Mia Novak", "CZ"),
-        ("Oskar Berg", "NO"), ("Chloé Martin", "FR"),
-    ]
+    /// Invented countries, one per customer in turn.
+    private static let globalSQLCountries = ["ES", "FR", "IT", "SE", "GB", "ES", "DE", "PT", "NL", "CZ", "NO", "FR"]
 
     static func globalSQLScene(app: AppDelegate, view: String) {
         let env = ProcessInfo.processInfo.environment
@@ -51,10 +51,32 @@ extension ScreenshotRunner {
         }
         guard let (pgBase, pgPassword) = server("NIU_MCP_PG_URL", .postgres),
               let (myBase, myPassword) = server("NIU_MCP_MYSQL_URL", .mysql),
-              let (mongoBase, mongoPassword) = server("NIU_MONGO_URL", .mongo) else {
-            print("screenshot: \(view) needs NIU_MCP_PG_URL, NIU_MCP_MYSQL_URL and NIU_MONGO_URL"); return
+              let (mongoBase, mongoPassword) = server("NIU_MONGO_URL", .mongo),
+              let graphURL = env["NIU_TEST_GRAPHQL"] else {
+            print("screenshot: \(view) needs NIU_MCP_PG_URL, NIU_MCP_MYSQL_URL, NIU_MONGO_URL and NIU_TEST_GRAPHQL"); return
         }
-        let people = globalSQLPeople
+
+        // GraphQL: the store; its first customers are the shop's (name, email), so its orders join them.
+        var store = ConnectionConfig()
+        store.name = "Store"; store.kind = .graphql; store.tag = .testing
+        store.options["service.url"] = graphURL
+        store.options[GraphQLAPI.tokenHeaderOption] = "X-Access-Token"
+        let token = "niu-demo-only"
+        var probe = store; probe.password = token
+        let gd = BusinessCentralDriver(config: probe)
+        var people: [(name: String, email: String, country: String)] = []
+        if (try? gd.connect()) != nil,
+           let first = try? gd.url(GraphQLAPI.database, company: nil, table: "customers", query: OData.Query(select: ["firstName", "lastName", "email"])),
+           let page = try? gd.fetch(first, first: first, database: GraphQLAPI.database, table: "customers", size: 12) {
+            let names = page.columns.map(\.name)
+            if let f = names.firstIndex(of: "firstName"), let l = names.firstIndex(of: "lastName"), let e = names.firstIndex(of: "email") {
+                for (i, r) in page.rows.enumerated() {
+                    people.append(((r[f] ?? "") + " " + (r[l] ?? ""), r[e] ?? "", globalSQLCountries[i % globalSQLCountries.count]))
+                }
+            }
+        }
+        gd.close()
+        guard !people.isEmpty else { print("screenshot: cannot read the GraphQL store's customers"); return }
 
         // PostgreSQL: the customers.
         let shopDB = "niu_test_shot_shop"
@@ -67,7 +89,7 @@ extension ScreenshotRunner {
         let ps = PostgresDriver(config: pgShop)
         if (try? ps.connect()) != nil {
             _ = try? ps.execute("CREATE TABLE customers (id serial PRIMARY KEY, name text NOT NULL, email text, country char(2))")
-            let values = people.map { "('\($0.0)', '\($0.0.split(separator: " ")[0].lowercased())@example.com', '\($0.1)')" }
+            let values = people.map { "('\($0.name.replacingOccurrences(of: "'", with: "''"))', '\($0.email)', '\($0.country)')" }
             _ = try? ps.execute("INSERT INTO customers (name, email, country) VALUES " + values.joined(separator: ", "))
             ps.close()
         }
@@ -107,11 +129,6 @@ extension ScreenshotRunner {
         }
         _ = try? md.insert(db: eventsDB, coll: "signups", docs: signups)
 
-        // CSV: the reviews, in the run's throwaway folder (removed with it).
-        let csv = FileManager.default.temporaryDirectory.appendingPathComponent("niu-shot-\(getpid())/reviews.csv")
-        let reviews = (1...people.count).filter { $0 % 4 != 3 }.map { "\($0),\(3 + ($0 * 5) % 3),2026-0\(1 + $0 % 9)-1\($0 % 10)" }
-        try? (["customer_id,stars,reviewed_on"] + reviews + [""]).joined(separator: "\n").write(to: csv, atomically: true, encoding: .utf8)
-
         cleanups.append {
             _ = try? pa.execute("DROP DATABASE IF EXISTS \(shopDB) WITH (FORCE)"); pa.close()
             _ = try? ma.execute("DROP DATABASE IF EXISTS \(billingDB)"); ma.close()
@@ -122,18 +139,18 @@ extension ScreenshotRunner {
         var shop = pgBase; shop.name = "Shop"; shop.tag = .production; shop.database = shopDB
         var billing = myBase; billing.name = "Billing"; billing.tag = .staging; billing.database = billingDB
         var events = mongoBase; events.name = "Events"; events.tag = .development; events.database = eventsDB
-        var reviewsCSV = ConnectionConfig(); reviewsCSV.name = "Reviews"; reviewsCSV.kind = .csv; reviewsCSV.tag = .local; reviewsCSV.filePath = csv.path
-        let main = app.main, store = app.store
-        for (c, password) in [(shop, pgPassword), (billing, myPassword), (events, mongoPassword), (reviewsCSV, "")] {
-            store.upsert(c)
+        let main = app.main, connections = app.store
+        for (c, password) in [(shop, pgPassword), (billing, myPassword), (events, mongoPassword), (store, token)] {
+            connections.upsert(c)
             main.connect(c, password: password, sshPassword: nil, save: false)
         }
         main.resort()
         main.sidebarSelection = .connection(shop.id)
         // The explanation at the top of a new tab is closed (it would push the query down); the button stays unused.
-        store.settings.globalSQL.guideHidden = true
+        connections.settings.globalSQL.guideHidden = true
 
-        // Once the four are open (and the CSV one has opened its table, which selects it), back to the PostgreSQL one.
+        // Once the four are open (and the API one has opened its first table, which selects it), back to the
+        // PostgreSQL one.
         var settled: Date?
         after({
             guard main.globalSQLSources().count >= 4 else { return false }
@@ -143,7 +160,7 @@ extension ScreenshotRunner {
             guard let ws = main.workspaces[shop.id] else { return }
             main.sidebarSelection = .connection(shop.id)
             main.select(.connection(shop.id))
-            ws.openGlobalSQL(main: main, store: store, text: globalSQLShotQuery)
+            ws.openGlobalSQL(main: main, store: connections, text: globalSQLShotQuery)
             guard case .globalSQL(let m)? = ws.activeTab?.content else { return }
             // Run once the editor is on screen, from the start of the query.
             let t = Date().addingTimeInterval(1.0)

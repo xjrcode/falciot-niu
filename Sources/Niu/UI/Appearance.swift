@@ -492,9 +492,18 @@ struct TabHeader<Trailing: View>: View {
     var subtitle: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
+    /// The controls' width as last laid out: the room the title leaves them.
+    @State private var trailingWidth: CGFloat = 0
+    static var titleStub: CGFloat { 48 }
+    static var gap: CGFloat { 12 }
+
     var body: some View {
         // When the row is short of room the title gives way first (it truncates, down to a stub): the controls on the
         // right get their width before it, so they never overlap or run off the edge.
+        // The controls are an overlay, and the title leaves them the width they took: a view's size is measured again on
+        // every layout of the window (AppKit asks the hosting view for its minimum size, even for a scroll of the grid),
+        // and in that pass the tab's `ViewThatFits` measured each of its choices, most of a grid scroll step and a third
+        // of a row selection in a wide table (`table-perf`). An overlay is not part of its parent's size.
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 // Both can be selected and copied (a table's name is what one pastes into a query or a message).
@@ -504,9 +513,16 @@ struct TabHeader<Trailing: View>: View {
                         .textSelection(.enabled)
                 }
             }
-            .frame(minWidth: 48, alignment: .leading)
-            Spacer(minLength: 12)
-            HStack(spacing: 10) { trailing() }.layoutPriority(1)
+            .frame(minWidth: Self.titleStub, alignment: .leading)
+            Spacer(minLength: Self.gap)
+            Color.clear.frame(width: trailingWidth, height: 1)
+        }
+        .frame(minHeight: 28)
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 10) { trailing() }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { trailingWidth = $0 }
+                .padding(.leading, Self.titleStub + Self.gap)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         .chromeSurface()

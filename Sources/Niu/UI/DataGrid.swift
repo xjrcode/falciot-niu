@@ -49,6 +49,8 @@ struct GridData {
     var readOnlyColumns: Set<Int> = []
     /// Bumped to put `sorted` back on the header (a click on a title the owner did not sort by).
     var sortToken = 0
+    /// Columns the rows can't be sorted by (a GraphQL list's fields outside its sortKey): their title says so.
+    var unsortable: Set<Int> = []
 }
 
 extension GridData {
@@ -477,7 +479,8 @@ struct DataGrid: NSViewRepresentable {
                 // Bold titles (the cell's font alone is drawn only for the sorted column); the widths below measure them
                 // in the same font.
                 col.headerCell.attributedStringValue = GridMetrics.headerTitle(info.name)
-                col.headerToolTip = info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)"
+                col.headerToolTip = (info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)")
+                    + (parent.data.unsortable.contains(i) ? "\n" + L("This column can't be sorted.") : "")
                 col.minWidth = 36
                 sizedMarks[i] = markRoom(i, parent.data)
                 if parent.data.rows.isEmpty { sizedEmpty.insert(i) }
@@ -873,8 +876,7 @@ struct DataGrid: NSViewRepresentable {
             MainStallWatch.section("grid: cell fill") {
                 let g = columnGeometry()
                 v.grid = self
-                v.configure(row: row, geometry: g, contents: g.ids.map { content(row: row, id: $0) },
-                            live: Set(live.filter { $0.row == row }.map(\.id)))
+                v.configure(row: row, geometry: g, live: Set(live.filter { $0.row == row }.map(\.id)))
             }
         }
 
@@ -1458,9 +1460,20 @@ final class GridScrollView: NSScrollView {
         return super.hitTest(point)
     }
 
+    private func refreshColumns() {
+        guard let table = coordinator?.table, table.numberOfColumns > 72 else { return }
+        table.enumerateAvailableRowViews { row, _ in (row as? GridRowView)?.updateViewport() }
+    }
+
+    override func tile() {
+        super.tile()
+        refreshColumns()
+    }
+
     @objc private func clipMoved(_ n: Notification) {
         let now = contentView.bounds.origin
         ScrollPerf.shared.moved(self, from: origin, to: now)
+        if now.x != origin.x { refreshColumns() }
         origin = now
         coordinator?.remember()
     }

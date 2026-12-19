@@ -77,7 +77,7 @@ enum ForeignKeyCatalog {
     static func supported(_ kind: DBKind) -> Bool {
         switch kind {
         case .postgres, .mysql, .mariadb, .sqlite, .sqlserver, .bigquery: return true
-        case .csv, .mongo, .redis, .businesscentral: return false
+        case .csv, .mongo, .redis, .businesscentral, .duckdb, .steampipe, .pawrly, .odata, .graphql: return false
         }
     }
 
@@ -313,7 +313,7 @@ enum ForeignKeyCatalog {
             guard let ds = table.schema, !ds.isEmpty else { return TableForeignKeys() }
             let project = d.currentDatabase
             return split(assembleBigQuery(try d.query(bigQuerySQL(project: project, dataset: ds)).rows, project: project), for: table)
-        case .csv, .mongo, .redis, .businesscentral:
+        case .csv, .mongo, .redis, .businesscentral, .duckdb, .steampipe, .pawrly, .odata, .graphql:
             return TableForeignKeys()
         }
     }

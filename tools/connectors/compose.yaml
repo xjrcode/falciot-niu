@@ -1,0 +1,38 @@
+name: niu-connectors
+services:
+  steampipe:
+    image: niu-test/steampipe:2.6.0
+    build:
+      context: .
+      target: steampipe
+      args: {TOOL: steampipe}
+    environment:
+      STEAMPIPE_DATABASE_PASSWORD: ${NIU_TEST_STEAMPIPE_PASSWORD:-niu-demo-only}
+    ports: ["127.0.0.1:29193:9193"]
+    healthcheck:
+      test: ["CMD", "steampipe", "service", "status"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+  pawrly:
+    image: niu-test/pawrly:0.1.0
+    build:
+      context: .
+      target: pawrly
+      args: {TOOL: pawrly}
+    network_mode: none
+  duckdb:
+    image: niu-test/duckdb:1.5.3
+    build:
+      context: .
+      target: duckdb
+    network_mode: none
+    volumes: ["./out:/export"]
+  odata:
+    image: niu-test/odata:1
+    build: ./odata
+    ports: ["127.0.0.1:28080:8080"]
+  graphql:
+    image: niu-test/graphql:1
+    build: ./graphql
+    ports: ["127.0.0.1:28081:8080"]

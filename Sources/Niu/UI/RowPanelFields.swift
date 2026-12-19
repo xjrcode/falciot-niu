@@ -229,8 +229,7 @@ struct TallValueSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if json { Color.clear.frame(height: TallValueField.barHeight) }
-            Text(attributed)
-                .lineLimit(nil)
+            TallValueText(string: Self.attributed(text, json: json))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 6 + 5).padding(.vertical, 6)
                 .frame(height: TallValueField.shownHeight(text: text, heightKey: heightKey, column: column), alignment: .top)
@@ -243,15 +242,48 @@ struct TallValueSummary: View {
         }
     }
 
-    private var attributed: AttributedString {
-        let shown = text.utf16.count > Self.shownLimit ? String(text.prefix(Self.shownLimit)) : text
+    /// The text as drawn, coloured as JSON when it is; kept for the rows seen last (its colours are dynamic, so one
+    /// string serves both appearances).
+    static func attributed(_ text: String, json: Bool) -> NSAttributedString {
+        let shown = text.utf16.count > shownLimit ? String(text.prefix(shownLimit)) : text
+        let key = ((json ? "j" : "t") + shown) as NSString
+        if let s = cache.object(forKey: key) { return s }
         let s = NSMutableAttributedString(string: shown, attributes: [.font: Theme.nsTableMono, .foregroundColor: NSColor.labelColor])
         if json {
             for sp in JSONHighlight.spans(shown) where NSMaxRange(sp.range) <= s.length {
                 s.addAttribute(.foregroundColor, value: JSONColors.color(sp.kind), range: sp.range)
             }
         }
-        return (try? AttributedString(s, including: \.appKit)) ?? AttributedString(shown)
+        cache.setObject(s, forKey: key)
+        return s
+    }
+
+    private static let cache: NSCache<NSString, NSAttributedString> = {
+        let c = NSCache<NSString, NSAttributedString>()
+        c.countLimit = 400
+        return c
+    }()
+}
+
+/// A tall field's text drawn by AppKit. As SwiftUI's `Text` it was resolved again, run by coloured run, each time a
+/// row was selected: most of a selection's time in a table of JSON columns (`table-perf`, "selecting a row with the
+/// panel open"). Clicks pass through to the field around it.
+struct TallValueText: NSViewRepresentable {
+    let string: NSAttributedString
+
+    func makeNSView(context: Context) -> TallTextView { TallTextView() }
+    func updateNSView(_ v: TallTextView, context: Context) { v.string = string }
+}
+
+final class TallTextView: NSView {
+    var string: NSAttributedString? {
+        didSet { if string !== oldValue { needsDisplay = true } }
+    }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        // Laid out only as far as the field's height: the lines below it are not drawn.
+        string?.draw(with: bounds, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
 

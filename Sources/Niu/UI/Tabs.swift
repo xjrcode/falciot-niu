@@ -73,8 +73,12 @@ struct TabStripButtons: View {
                 .padding(.trailing, 4)
             }
             GlobalSQLButton(model: model)
-            Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
-                .iconControl(newTabLabel, help: newTabHelp)
+            // Business Central and OData have no console: their tables are read with their own options, and Global SQL
+            // (beside) is how to query them; the button is left out rather than shown doing nothing.
+            if Self.hasConsole(model.kind) {
+                Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
+                    .iconControl(newTabLabel, help: newTabHelp)
+            }
             Button { model.refreshAll() } label: { Image(systemName: "arrow.clockwise") }
                 .iconControl(L("Reload"), help: L("Reload (⌘R)"))
             Button { model.showLog.toggle() } label: {
@@ -89,10 +93,13 @@ struct TabStripButtons: View {
     }
 
     /// The new-query button's text: what the engine's console is called elsewhere in the app (sidebar, tabs).
+    static func hasConsole(_ kind: DBKind) -> Bool { kind != .businesscentral && kind != .odata }
+
     static func consoleTitle(_ kind: DBKind) -> String {
         switch kind {
         case .mongo: return L("Shell")
         case .redis: return L("Console")
+        case .graphql: return "GraphQL"
         default: return L("SQL")
         }
     }
@@ -100,7 +107,7 @@ struct TabStripButtons: View {
     private var newTabLabel: String {
         switch model.kind {
         case .mongo: return L("New Shell Tab")
-        case .redis: return L("Open the Console")
+        case .redis, .graphql: return L("Open the Console")
         default: return L("New Query Tab")
         }
     }
@@ -108,7 +115,7 @@ struct TabStripButtons: View {
     private var newTabHelp: String {
         switch model.kind {
         case .mongo: return L("New shell tab (⌘T)")
-        case .redis: return L("Open the console (⌘T)")
+        case .redis, .graphql: return L("Open the console (⌘T)")
         default: return L("New query tab (⌘T)")
         }
     }
@@ -167,6 +174,16 @@ struct TabScopePicker: View {
     }
 }
 
+extension View {
+    /// The look of the tab strip's SQL and Global SQL buttons: a key, as the push buttons on the chrome have (fill,
+    /// hairline edge), so they read as enabled beside them rather than as a faint outline.
+    func keyLook() -> some View {
+        background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: SecondaryButtonStyle.keyFill)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge)))
+            .contentShape(Rectangle())
+    }
+}
+
 /// A terminal symbol and the console's name ("SQL", "Shell", "Console"), in a light outline: reads as "open a
 /// console", not as "add a record".
 struct ConsoleButtonLabel: View {
@@ -176,10 +193,9 @@ struct ConsoleButtonLabel: View {
             Image(systemName: "terminal").imageScale(.small)
             Text(verbatim: title).font(.callout.weight(.medium))
         }
-        .foregroundStyle(Color.paletteIcon)
+        .foregroundStyle(Color(nsColor: SecondaryButtonStyle.text))
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.18)))
-        .contentShape(Rectangle())
+        .keyLook()
         .fixedSize()
     }
 }

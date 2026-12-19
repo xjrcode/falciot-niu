@@ -243,6 +243,10 @@ enum FilterOp: String, CaseIterable, Identifiable, Sendable {
     static func offered(_ d: SQLDialect) -> [FilterOp] { allCases.filter { $0 != .ilike || d == .postgres } }
     /// A Business Central table's: OData has no LIKE.
     static var offeredOData: [FilterOp] { allCases.filter { ![.like, .notLike, .ilike].contains($0) } }
+    /// A GraphQL table's: what the search syntax of its list's `query` can say (`FilterGraphQL`).
+    static var offeredGraphQL: [FilterOp] {
+        [.equal, .notEqual, .less, .greater, .lessEq, .greaterEq, .inList, .notInList, .isNull, .isNotNull, .between, .notBetween, .prefix]
+    }
 }
 
 enum FilterCombine: String, CaseIterable, Sendable { case and = "AND", or = "OR" }

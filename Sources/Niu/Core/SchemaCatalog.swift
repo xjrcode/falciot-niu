@@ -46,6 +46,22 @@ struct SchemaCatalog: Sendable, Equatable {
 
 /// Reads a `SchemaCatalog` in one query per database kind. Runs on the session queue (through `perform`), so the
 /// query appears in the log as the app's; an error is thrown to the caller, which keeps the old catalog.
+extension SchemaCatalog {
+    /// The tables `text` names (as a word, any case) that the catalog lists without columns: an engine whose catalog
+    /// reads tables only (Pawrly, BigQuery). Pure: tested.
+    func tablesWithoutColumns(named text: String) -> [TableRef] {
+        let words = Set(text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init))
+        return tables.filter { $0.columns.isEmpty && words.contains($0.name.lowercased()) }
+            .map { TableRef(schema: $0.schema, name: $0.name, kind: $0.isView ? .view : .table) }
+    }
+
+    /// A table's columns, read after the catalog (`tablesWithoutColumns`); none read leaves it as it was.
+    mutating func setColumns(_ columns: [String], of table: TableRef) {
+        guard !columns.isEmpty, let i = tables.firstIndex(where: { $0.schema == table.schema && $0.name == table.name }) else { return }
+        tables[i].columns = columns
+    }
+}
+
 enum SchemaLoader {
     /// At most this many columns (rows of the catalog query) are read; past it the catalog is marked partial.
     static let columnCap = 50_000
@@ -54,8 +70,24 @@ enum SchemaLoader {
     static func load(_ d: SQLDriver, currentSchema: String? = nil) throws -> SchemaCatalog {
         let cap = columnCap
         var cat = SchemaCatalog()
+        // These engines accept PostgreSQL-style identifiers, but do not expose its system catalog.
+        if d is PawrlyDriver {
+            cat.schemas = try d.schemas()
+            cat.defaultSchema = currentSchema
+            cat.tables = try d.tables(schema: nil).map { .init(schema: $0.schema, name: $0.name, isView: false, columns: []) }
+            return cat
+        }
         let rows: [[Cell]]
         switch d.dialect {
+        case .postgres where d is DuckDriver:
+            cat.defaultSchema = "main"
+            rows = try d.query("""
+                SELECT c.table_schema, c.table_name, t.table_type, c.column_name
+                FROM information_schema.columns c JOIN information_schema.tables t
+                USING (table_catalog, table_schema, table_name)
+                WHERE c.table_catalog = current_database()
+                ORDER BY c.table_schema, c.table_name, c.ordinal_position LIMIT \(cap + 1)
+                """).rows
         case .postgres:
             cat.defaultSchema = (try? d.strings("SELECT current_schema()"))?.first ?? "public"
             rows = try d.query("""
@@ -140,7 +172,7 @@ enum SchemaLoader {
             for s in dbs where seen.insert(s).inserted { cat.schemas.append(s) }
         }
         // A role that may not read them gets no routines; the tables still complete.
-        cat.routines = (try? routines(d)) ?? []
+        if !(d is DuckDriver) { cat.routines = (try? routines(d)) ?? [] }
         return cat
     }
 

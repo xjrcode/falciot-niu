@@ -262,7 +262,18 @@ final class GridRowView: NeutralRowView {
     var filledRow: Int { row }
     private let lines = CAShapeLayer()
     private var geometry: GridColumnGeometry?
-    private var contents: [GridCellContent] = []
+    /// The row's cells by column (in the order of `geometry`), each made when first needed (`cell(_:)`): a row of a
+    /// wide result shows a few dozen of its hundreds, and making them all was most of a vertical scroll step in a
+    /// 300-column table (`table-perf`, "erp").
+    private var contents: [GridCellContent?] = []
+
+    private func cell(_ i: Int) -> GridCellContent {
+        if let c = contents[i] { return c }
+        guard let g = geometry, i < g.ids.count else { return GridCellContent() }
+        let c = grid?.content(row: row, id: g.ids[i]) ?? GridCellContent()
+        contents[i] = c
+        return c
+    }
     private var parts: [String: GridCellParts] = [:]
     /// Columns whose cell has a view of its own just now (see the class comment): the row does not show them.
     private(set) var live: Set<String> = []
@@ -333,12 +344,12 @@ final class GridRowView: NeutralRowView {
     override var backgroundColor: NSColor { didSet { needsDisplay = true } }
 
     /// The row's cells: `contents` in the order of `geometry`.
-    /// Every column's cell is rendered, in view or not: rendering only those near the view (tried) moved the work into
-    /// the horizontal scroll, where each column coming into view rendered a text for every row in one frame.
-    func configure(row r: Int, geometry g: GridColumnGeometry, contents c: [GridCellContent], live l: Set<String>) {
+    /// Very wide results keep a spare viewport on either side. Small grids stay fully rendered.
+    /// `contents`: the cells, made by the caller; nil, made from the grid as they are needed.
+    func configure(row r: Int, geometry g: GridColumnGeometry, contents c: [GridCellContent]? = nil, live l: Set<String>) {
         row = r
         if r != paintedRow { paint(); needsDisplay = true }
-        contents = c
+        contents = c ?? Array(repeating: nil, count: g.ids.count)
         live = l
         if g !== geometry { setGeometry(g) }
         showCells()
@@ -370,6 +381,11 @@ final class GridRowView: NeutralRowView {
 
     /// Only a new geometry can leave old layers behind. Row reuse and pointer moves keep the same columns.
     private func setGeometry(_ g: GridColumnGeometry) {
+        if geometry?.ids != g.ids {
+            for part in parts.values { part.remove() }
+            parts.removeAll()
+            rendered = 0..<0
+        }
         geometry = g
         for (id, p) in parts where g.index[id] == nil { p.remove(); parts[id] = nil }
         linesPath()
@@ -381,7 +397,7 @@ final class GridRowView: NeutralRowView {
         if old.ids != g.ids {
             contents = g.ids.map { id in
                 if let i = old.index[id], i < contents.count { return contents[i] }
-                return grid?.content(row: row, id: id) ?? GridCellContent()
+                return nil
             }
         }
         setGeometry(g)
@@ -401,7 +417,7 @@ final class GridRowView: NeutralRowView {
     /// rendered shows empty). Nil when the row has no such column.
     func cellState(_ id: String) -> (string: String, drawn: String?, pending: Bool)? {
         guard let i = geometry?.index[id], i < contents.count, let p = parts[id] else { return nil }
-        return (contents[i].text, p.drawn, p.text.needsDisplay())
+        return (cell(i).text, p.drawn, p.text.needsDisplay())
     }
 
     /// What is visible on the row's own layers, excluding the overlay of a live cell (checks).
@@ -413,7 +429,7 @@ final class GridRowView: NeutralRowView {
     /// How a column's cell is aligned, and how its text layer is (checks). Nil when the row has no such column.
     func cellAlignment(_ id: String) -> (content: NSTextAlignment, layer: CATextLayerAlignmentMode)? {
         guard let i = geometry?.index[id], i < contents.count, let p = parts[id] else { return nil }
-        return (contents[i].alignment, p.text.alignmentMode)
+        return (cell(i).alignment, p.text.alignmentMode)
     }
 
     /// Cells the row shows itself.
@@ -426,15 +442,36 @@ final class GridRowView: NeutralRowView {
         lines.path = path
     }
 
-    private func showCells(force: Bool = false) {
+    private var rendered = 0..<0
+
+    func updateViewport() {
+        guard let g = geometry, g.ids.count > 72 else { return }
+        showCells(scrolling: true)
+    }
+
+    private func showCells(force: Bool = false, scrolling: Bool = false) {
         guard let g = geometry, let layer = host.layer else { return }
+        var range = 0..<min(contents.count, g.ids.count)
+        if g.ids.count > 72, let rect = grid?.table?.visibleRect, rect.width > 0 {
+            let buffer = rect.insetBy(dx: -rect.width, dy: 0)
+            let start = g.frames.firstIndex { $0.maxX >= buffer.minX } ?? 0
+            let end = g.frames.lastIndex { $0.minX <= buffer.maxX }.map { $0 + 1 } ?? range.upperBound
+            range = range.clamped(to: start..<max(start, end))
+        }
+        let previous = rendered
+        if scrolling && range == previous { return }
+        rendered = range
+        for i in previous where !range.contains(i) && i < g.ids.count {
+            parts.removeValue(forKey: g.ids[i])?.remove()
+        }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let appearance = effectiveAppearance
         let look = "\(appearance.name.rawValue) \(scale)"
-        for (i, id) in g.ids.enumerated() where i < contents.count {
+        for i in range where !scrolling || !previous.contains(i) {
+            let id = g.ids[i]
             let p = parts[id] ?? { let n = GridCellParts(in: layer); parts[id] = n; return n }()
             if force { p.look = "" }
-            p.show(contents[i], frame: g.frames[i], hidden: live.contains(id), look: look, scale: scale, appearance: appearance, parent: layer)
+            p.show(cell(i), frame: g.frames[i], hidden: live.contains(id), look: look, scale: scale, appearance: appearance, parent: layer)
         }
     }
 
@@ -493,7 +530,7 @@ final class GridRowView: NeutralRowView {
         for (i, id) in g.ids.enumerated() where i < contents.count && !live.contains(id) {
             let f = g.frames[i]
             guard f.maxX >= dirtyRect.minX, f.minX <= dirtyRect.maxX else { continue }
-            let c = contents[i]
+            let c = cell(i)
             if let fill = c.fill { fill.setFill(); f.fill() }
             let r = flipped(c.textFrame(f.size).insetBy(dx: 2, dy: 0), in: f)
             if r.width > 0 {
@@ -528,7 +565,7 @@ final class GridRowView: NeutralRowView {
             var made: [Any] = []
             if let g = geometry {
                 for (i, id) in g.ids.enumerated() where i < contents.count && !live.contains(id) {
-                    let c = contents[i], f = g.frames[i]
+                    let c = cell(i), f = g.frames[i]
                     let cell = GridAccessibilityCell()
                     cell.setAccessibilityRole(.cell)
                     cell.setAccessibilityParent(self)

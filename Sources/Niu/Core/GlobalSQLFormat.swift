@@ -63,7 +63,7 @@ enum GlobalSQLFormat {
         guard let a = b.alias else { return .sqlite }
         switch rules(a) ?? .sql(.sqlite) {
         case .sql(let d): return d
-        case .mongo: return nil
+        case .mongo, .graphql: return nil
         }
     }
 

@@ -18,6 +18,8 @@ enum TabContent {
     /// Global SQL: one query over several open databases (`GlobalSQLTab.swift`).
     case globalSQL(GlobalSQLModel)
     case changes(ChangeHistoryTabModel)
+    /// A GraphQL connection's console (`GraphQLConsoleTab.swift`).
+    case graphQL(GraphQLConsoleModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -536,6 +538,7 @@ final class WorkspaceModel {
         case "redis:keys": openRedisKeys(in: s)
         case "redis:console": openRedisConsole(in: s)
         case "action:shell": openMongoShell(in: s)
+        case "action:graphql": openGraphQLConsole(in: s)
         case "schema:sequences": openSequences(in: s)
         case "schema:enums": openEnumTypes(in: s)
         default:
@@ -556,7 +559,7 @@ final class WorkspaceModel {
         if local == "server:slots" { return features.replicationSlots }
         guard let s = space(sid), s.isOpen else { return false }
         if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil || s.session.api != nil }
-        if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" { return true }
+        if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" || local == "action:graphql" { return true }
         if local == "schema:sequences" || local == "schema:enums" { return features.schemaObjects }
         if local.hasPrefix("table:") { return s.items.contains { "table:\($0.id)" == local } }
         if local.hasPrefix("routine:") { return s.routines.contains { "routine:\($0.id)" == local } }
@@ -729,8 +732,8 @@ final class WorkspaceModel {
             tabs.append(t); selectedTab = t.id
         case .mongo: openMongoShell(initial, in: s)
         case .redis: openRedisConsole(in: s)
-        // An API has no console: its tables are read with their own options.
-        case .api: break
+        // A GraphQL API has a console; the others' tables are read with their own options.
+        case .api: openGraphQLConsole(initial, in: s)
         }
     }
 
@@ -739,6 +742,7 @@ final class WorkspaceModel {
         m.rebind(session: s.session, driver: s.session.sql!, database: s.name,
                  restoring: (kind == .mysql || kind == .mariadb || kind == .sqlserver) && !s.name.isEmpty ? s.name : nil)
         m.catalog = { [weak s] in s?.catalog ?? .empty }
+        m.needColumns = { [weak s] text in s?.fillColumns(named: text) }
         m.objectsChanged = { [weak self, weak s] in self?.refreshObjects(in: s, reloadServerTabs: true) }
         m.openInNewTab = { [weak self, weak s] sql in self?.openQueryTab(sql, in: s) }
         m.databaseChoices = { [weak self] in self?.kind.isFileBased == false ? self?.databases ?? [] : [] }
@@ -776,6 +780,17 @@ final class WorkspaceModel {
         openCollection(name, in: s)
         guard let t = tabs.first(where: { $0.key == s.key("coll:\(name)") }), case .mongoCollection(let m) = t.content else { return }
         if export { m.beginExport() } else { m.beginImport() }
+    }
+
+    func openGraphQLConsole(_ initial: String = "", in space: DatabaseSpace? = nil) {
+        let s = target(space)
+        guard let g = s.session.api?.graph else { return }
+        let n = tabs.filter { if case .graphQL = $0.content { return true }; return false }.count + 1
+        let m = GraphQLConsoleModel(session: s.session, api: g, text: initial)
+        m.ask = { [weak self] c in self?.confirm(c) }
+        let t = WorkspaceTab(title: String(format: L("GraphQL %d"), n), icon: "chevron.left.forwardslash.chevron.right",
+                             content: .graphQL(m), key: UUID().uuidString, spaceID: s.id)
+        tabs.append(t); selectedTab = t.id
     }
 
     func openMongoShell(_ initial: String = "", in space: DatabaseSpace? = nil) {
@@ -1030,8 +1045,17 @@ final class WorkspaceModel {
                         savedDatabases.append(s.name)
                         continue
                     }
+                    // GraphQL: one mutation at a time, no transaction; those before the failure stay saved.
+                    if out.saved > 0 {
+                        let kept = Array(group.prefix(out.saved))
+                        for c in kept { c.saved(1) }
+                        ChangeHistoryStore.shared.record(Self.createdKeys(kept, out.created), config: s.session.config, database: s.name)
+                        restored += Self.restoredTables(group.prefix(out.saved), space: key)
+                        anySaved = true
+                    }
                     var text = out.error ?? ""
                     if let i = out.failedIndex, i < group.count { text = group[i].display + "\n" + text }
+                    if out.saved > 0 { text += "\n" + String(format: L("The %d changes before it were saved: a GraphQL API saves each change on its own."), out.saved) }
                     if several {
                         text = String(format: L("In the database %@:"), s.name) + " " + text
                     }

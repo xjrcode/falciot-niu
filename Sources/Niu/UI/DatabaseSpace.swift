@@ -216,7 +216,7 @@ final class DatabaseSpace: Identifiable {
             let generation = catalogGeneration, db = name
             Task {
                 guard let c = try? await session.perform(origin: .app, { try d.schemaCatalog(db) }) else { return }
-                if generation == catalogGeneration { catalog = c }
+                if generation == catalogGeneration { catalog = c; columnsAsked = [] }
             }
             return
         }
@@ -225,7 +225,27 @@ final class DatabaseSpace: Identifiable {
         let generation = catalogGeneration, schema = currentSchema
         Task {
             guard let c = try? await session.perform(origin: .app, { try SchemaLoader.load(d, currentSchema: schema) }) else { return }
-            if generation == catalogGeneration { catalog = c }
+            if generation == catalogGeneration { catalog = c; columnsAsked = [] }
+        }
+    }
+
+    @ObservationIgnored private var columnsAsked: Set<String> = []
+
+    /// Engines whose catalog lists tables without their columns (Pawrly, BigQuery: one request per table): the columns
+    /// of the tables `text` names, read once each in the background when completion first meets them; the next
+    /// keystroke offers them.
+    func fillColumns(named text: String) {
+        guard case .sql(let d) = session.backend, d is PawrlyDriver || d.dialect == .bigquery else { return }
+        let key = { (t: TableRef) in (t.schema ?? "") + "\u{1f}" + t.name }
+        let refs = catalog.tablesWithoutColumns(named: text).filter { !columnsAsked.contains(key($0)) }.prefix(8)
+        guard !refs.isEmpty else { return }
+        for r in refs { columnsAsked.insert(key(r)) }
+        let generation = catalogGeneration
+        Task {
+            guard let found = try? await session.perform(origin: .app, {
+                refs.map { r in (r, (try? d.columns(of: r))?.map(\.name) ?? []) }
+            }), generation == catalogGeneration else { return }
+            for (r, cols) in found { catalog.setColumns(cols, of: r) }
         }
     }
 

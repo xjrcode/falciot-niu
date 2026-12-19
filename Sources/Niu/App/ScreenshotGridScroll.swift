@@ -26,11 +26,12 @@ extension ScreenshotRunner {
         return w
     }
 
+    private static let gridScrollWidth = min(500, max(10, Int(ProcessInfo.processInfo.environment["NIU_GRID_COLUMNS"] ?? "") ?? 60))
     private static let gridScrollTypes = ["bigint", "text", "numeric", "timestamptz", "text", "jsonb", "boolean", "varchar(255)", "integer", "text"]
 
     private static func gridScrollColumns() -> [ColumnInfo] {
         let names = ["id", "customer", "total", "created_at", "notes", "payload", "paid", "customer_shipping_address_line_2", "quantity", "comment"]
-        return (0..<60).map { i in
+        return (0..<gridScrollWidth).map { i in
             let base = names[i % names.count]
             return ColumnInfo(name: i < names.count ? base : "\(base)_\(i / names.count)", typeName: gridScrollTypes[i % gridScrollTypes.count])
         }
@@ -39,7 +40,7 @@ extension ScreenshotRunner {
     private static func gridScrollRows() -> [[Cell]] {
         let words = ["north", "harbour", "delivery", "pending", "invoice", "orange", "quiet", "window", "ledger", "river"]
         return (0..<500).map { r in
-            (0..<60).map { c -> Cell in
+            (0..<gridScrollWidth).map { c -> Cell in
                 if (r + c) % 7 == 0 { return nil }
                 switch c % 10 {
                 case 0, 8: return "\(r * 37 + c)"
@@ -81,7 +82,9 @@ extension ScreenshotRunner {
             for c in table.columnIndexes(in: vis) {
                 for r in rows.location..<(rows.location + rows.length) {
                     checked += 1
-                    if table.view(atColumn: c, row: r, makeIfNecessary: false) == nil { missing += 1 }
+                    let id = table.tableColumns[c].identifier.rawValue
+                    let row = table.rowView(atRow: r, makeIfNecessary: false) as? GridRowView
+                    if row?.cellState(id)?.drawn == nil && table.view(atColumn: c, row: r, makeIfNecessary: false) == nil { missing += 1 }
                 }
             }
             return ms

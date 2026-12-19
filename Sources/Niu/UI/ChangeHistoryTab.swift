@@ -226,7 +226,11 @@ final class ChangeHistoryTabModel {
             var found: [String] = []
             var api: (place: BusinessCentralDriver.Place, etags: [Int: String])?
             do {
-                if let d = s.session.api {
+                if let d = s.session.api, d.graph != nil {
+                    // GraphQL: its rows carry no version to compare; the restore goes as the inverse mutation.
+                    let db = e.database, table = e.table
+                    api = (try await s.session.perform(origin: .user) { try d.place(db, company: nil, table: table) }, [:])
+                } else if let d = s.session.api {
                     // Each row read by its key as it is now: compared with what the change left, its etag kept for
                     // the request that takes the change back.
                     let db = e.database, company = e.schema, table = e.table
@@ -272,6 +276,18 @@ final class ChangeHistoryTabModel {
         }
     }
 
+    /// A GraphQL change taken back: the old values written by the update mutation, a deleted row created again, an
+    /// inserted row deleted. nil: the table has no such mutation (or mutations are off).
+    static func graphRevert(_ g: GraphQLAPI, _ e: ChangeEntry, _ r: ChangeRow, fields f: Set<String>?) -> BusinessCentralDriver.Write? {
+        func id(_ vs: [ChangeValue]) -> String? { vs.first { $0.name == "id" }?.value ?? nil }
+        switch e.op {
+        case .update:
+            return g.write(.update, table: e.table, id: id(r.keyAfter), values: r.before.filter { f?.contains($0.name) ?? true }.map { ($0.name, $0.value) })
+        case .delete: return g.write(.create, table: e.table, id: nil, values: r.before.map { ($0.name, $0.value) })
+        case .insert: return g.write(.delete, table: e.table, id: id(r.key), values: [])
+        }
+    }
+
     private static func line(_ e: ChangeEntry, _ i: Int, _ text: String) -> String {
         e.rows.count > 1 ? String(format: L("Row %d: %@"), i + 1, text) : text
     }
@@ -287,7 +303,9 @@ final class ChangeHistoryTabModel {
                                       rows: [ChangeRevert.draft(e, r, fields: f)], restores: e.id)
             let key = "history:\(e.id.uuidString):\(i)"
             if let api {
-                guard let w = ChangeRevert.odata(e, r, fields: f, place: api.place, etag: api.etags[i]) else { continue }
+                let write = s.session.api?.graph.map { Self.graphRevert($0, e, r, fields: f) }
+                    ?? ChangeRevert.odata(e, r, fields: f, place: api.place, etag: api.etags[i])
+                guard let w = write else { continue }
                 s.staged.stage(key: key, subject: "history:\(e.id.uuidString)", label: label, icon: "clock.arrow.circlepath",
                                scope: .database, PreparedStatement(w.display, transactional: false), odata: w, history: history)
             } else if e.isMongo {

@@ -46,7 +46,7 @@ struct ConnectionEditor: View {
                         }
                     }
                     fields
-                    if !config.kind.isFileBased && config.kind != .bigquery && !config.kind.isAPI { sshCard.id("ssh") }
+                    if !config.kind.isFileBased && config.kind != .bigquery && !config.kind.isAPI && config.kind != .pawrly { sshCard.id("ssh") }
                 }
                 .padding(20)
             }
@@ -64,7 +64,7 @@ struct ConnectionEditor: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
         }
-        .frame(width: 620)
+        .frame(width: 690)
     }
 
     @ViewBuilder private var testResult: some View {
@@ -109,7 +109,13 @@ struct ConnectionEditor: View {
         if c.name.isEmpty {
             c.name = c.kind.isFileBased ? (c.filePath as NSString).lastPathComponent : c.kind.title
         }
-        if c.kind.isFileBased || c.kind == .bigquery || c.kind.isAPI { c.ssh.enabled = false }
+        if c.kind.isFileBased || c.kind == .bigquery || c.kind.isAPI || c.kind == .pawrly { c.ssh.enabled = false }
+        if c.kind == .duckdb && c.name.isEmpty { c.name = c.kind.title }
+        if c.kind == .odata || c.kind == .graphql || c.kind == .pawrly {
+            c.database = ""
+            if c.kind == .pawrly && !c.opt("pawrly.workspace").isEmpty { c.password = "" }
+            if c.kind == .pawrly && c.opt("service.url").isEmpty { c.options["service.url"] = "http://127.0.0.1:8787" }
+        }
         return Self.movingConnectionString(c)
     }
 
@@ -130,7 +136,7 @@ struct ConnectionEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Databases").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             kindRow(DBKind.databaseKinds)
-            Text("SQL over APIs").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
+            Text("SQL by API").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
             kindRow(DBKind.apiKinds)
         }
     }
@@ -141,6 +147,17 @@ struct ConnectionEditor: View {
                 let selected = config.kind == k
                 Button {
                     let oldDefault = config.kind.defaultPort
+                    if config.kind != k && (config.kind.readOnlySource || k.readOnlySource) {
+                        config.password = ""
+                        config.user = k == .steampipe ? "steampipe" : ""
+                        config.database = k == .steampipe ? "steampipe" : ""
+                        config.host = "127.0.0.1"
+                        config.port = k.defaultPort
+                        config.useTLS = false
+                        config.tlsSkipVerify = false
+                        config.filePath = ""
+                        config.options = [:]
+                    }
                     config.kind = k
                     if config.port == oldDefault || config.port == 0 { config.port = k.defaultPort }
                     if !k.isFileBased && config.host.isEmpty { config.host = "127.0.0.1" }
@@ -181,6 +198,63 @@ struct ConnectionEditor: View {
 
     @ViewBuilder private var fields: some View {
         switch config.kind {
+        case .odata, .pawrly:
+            EditorCard(title: config.kind.title + " · " + L("Read-only connection")) {
+                FieldRow("URL") {
+                    TextField("", text: option("service.url"), prompt: Text(verbatim: config.kind == .odata
+                        ? "https://services.odata.org/V4/TripPinServiceRW/" : "http://127.0.0.1:8787")).textFieldStyle(.roundedBorder)
+                }
+                FieldRow("Bearer token") { SecureField("", text: $config.password).textFieldStyle(.roundedBorder) }
+                if config.kind == .pawrly {
+                    FieldRow("pawrly.yaml") {
+                        TextField("", text: option("pawrly.workspace")).textFieldStyle(.roundedBorder)
+                        Button("Choose…") { if let p = pick(directories: false) { config.options["pawrly.workspace"] = p } }
+                    }
+                    Text("A local pawrly.yaml uses the installed Pawrly CLI instead of the URL. Only open trusted workspaces.")
+                        .font(.caption)
+                }
+            }
+        case .graphql:
+            let mutations = config.opt(GraphQLAPI.mutationsOption) == "1"
+            EditorCard(title: mutations ? "GraphQL" : "GraphQL · " + L("Read-only connection")) {
+                FieldRow("URL") {
+                    TextField("", text: option("service.url"), prompt: Text(verbatim: "https://example.com/graphql")).textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Token")) { SecureField("", text: $config.password).textFieldStyle(.roundedBorder) }
+                FieldRow(L("Token header")) {
+                    TextField("", text: option(GraphQLAPI.tokenHeaderOption), prompt: Text(verbatim: "Authorization")).textFieldStyle(.roundedBorder)
+                }
+                Text("In Authorization a token without a scheme is sent as Bearer. Some APIs take it in a header of their own (X-Access-Token, for example).")
+                    .font(.caption)
+                Toggle("Allow mutations", isOn: Binding(get: { mutations },
+                                                        set: { config.options[GraphQLAPI.mutationsOption] = $0 ? "1" : "0" }))
+                Text("The console runs the mutations you type, and the grid saves its edits with each table's update, create and delete mutations, after Review Changes. A connection tagged production stays read-only.")
+                    .font(.caption)
+            }
+            EditorCard(title: L("Advanced")) {
+                FieldRow(L("Rows per page")) {
+                    TextField("", text: option(GraphQLAPI.pageSizeOption), prompt: Text(verbatim: String(GraphQLAPI.defaultPageSize)))
+                        .textFieldStyle(.roundedBorder)
+                }
+                FieldRow(L("Headers")) {
+                    TextField("", text: option(GraphQLAPI.headersOption), prompt: Text("Optional: one per line, Name: value"), axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                }
+                Text("Every list of the query root is a table, read a page at a time with only the columns shown.")
+                    .font(.caption)
+            }
+        case .steampipe:
+            serverCard(databaseLabel: L("Database"), databasePrompt: "steampipe") {
+                Text(verbatim: "steampipe service start --database-listen local  ·  " + L("Read-only connection")).font(.caption)
+            }
+        case .duckdb:
+            EditorCard(title: "DuckDB · " + L("Read-only connection")) {
+                FieldRow(L("File")) { fileRow(directories: false) }
+                Text("Leave the file empty for an in-memory database.").font(.caption)
+                Toggle("Allow DuckDB to read local files and remote URLs", isOn: Binding(
+                    get: { config.opt("duckdb.external") == "1" },
+                    set: { config.options["duckdb.external"] = $0 ? "1" : "0" }))
+            }
         case .sqlite:
             EditorCard(title: L("Database file")) { FieldRow(L("File")) { fileRow(directories: false) } }
         case .csv:
@@ -516,7 +590,10 @@ struct ConnectionEditor: View {
                     info += " · \(r.string ?? "PONG")"
                 case .api(let d):
                     let companies = (try? await s.perform { try d.companies() }) ?? []
-                    info += " · " + String(format: L("%d companies"), companies.count)
+                    if c.kind == .businesscentral { info += " · " + String(format: L("%d companies"), companies.count) }
+                    if c.kind == .graphql, let t = try? await s.perform({ try d.tables(GraphQLAPI.database) }) {
+                        info += " · " + String(format: L("%d lists"), t.count)
+                    }
                     if let f = try? await s.perform({ try d.families() }) { apiFamilies = f.map(\.path) }
                 }
                 s.close()

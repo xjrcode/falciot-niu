@@ -121,7 +121,9 @@ final class DBSession: @unchecked Sendable {
         tunnel = shared
         tunnelError = planError
         switch config.kind {
-        case .postgres: backend = .sql(PostgresDriver(config: driverConfig))
+        case .duckdb: backend = .sql(DuckDriver(config: driverConfig))
+        case .pawrly: backend = .sql(PawrlyDriver(config: driverConfig))
+        case .postgres, .steampipe: backend = .sql(PostgresDriver(config: driverConfig))
         case .mysql, .mariadb: backend = .sql(MySQLDriver(config: driverConfig))
         case .sqlserver: backend = .sql(SQLServerDriver(config: driverConfig))
         case .sqlite: backend = .sql(SQLiteDriver(config: driverConfig))
@@ -129,7 +131,7 @@ final class DBSession: @unchecked Sendable {
         case .bigquery: backend = .sql(BigQueryDriver(config: driverConfig))
         case .mongo: backend = .mongo(MongoDriver(config: driverConfig, proxyPort: plan?.socksPort))
         case .redis: backend = .redis(RedisDriver(config: driverConfig))
-        case .businesscentral: backend = .api(BusinessCentralDriver(config: driverConfig))
+        case .businesscentral, .odata, .graphql: backend = .api(BusinessCentralDriver(config: driverConfig))
         }
         // Before any work is queued, so this happens before everything that runs on `queue`.
         tap.recorder = recorder
@@ -153,7 +155,7 @@ final class DBSession: @unchecked Sendable {
 
     /// SSH applies to network servers only; files (SQLite, CSV) and BigQuery (web requests) ignore it.
     static func tunnels(_ c: ConnectionConfig) -> Bool {
-        c.ssh.enabled && !c.kind.isFileBased && c.kind != .bigquery && !c.kind.isAPI
+        c.ssh.enabled && !c.kind.isFileBased && c.kind != .bigquery && !c.kind.isAPI && c.kind != .pawrly
     }
 
     /// Local port the drivers use when tunnelled (for checks and display); for MongoDB, the -L port of the official
@@ -242,7 +244,7 @@ final class DBSession: @unchecked Sendable {
     /// connection. Files (SQLite, CSV) and BigQuery (plain web requests) need nothing. Runs on `queue`.
     private func startKeepAlive() {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !closed, !config.kind.isFileBased, config.kind != .bigquery, !config.kind.isAPI else { return }
+        guard !closed, !config.kind.isFileBased, config.kind != .bigquery, !config.kind.isAPI, config.kind != .pawrly else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
         let every = DispatchTimeInterval.seconds(Self.keepAliveSeconds)
         t.schedule(deadline: .now() + every, repeating: every, leeway: .seconds(2))

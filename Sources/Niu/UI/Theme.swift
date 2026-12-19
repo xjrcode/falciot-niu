@@ -23,6 +23,11 @@ enum Theme {
         case .bigquery: return Color(red: 0.26, green: 0.52, blue: 0.96)
         case .redis: return Color(red: 0.84, green: 0.22, blue: 0.17)
         case .mongo: return Color(red: 0.07, green: 0.55, blue: 0.29)
+        case .steampipe: return .indigo
+        case .duckdb: return .orange
+        case .pawrly: return .purple
+        case .odata: return .blue
+        case .graphql: return .pink
         case .businesscentral: return Color(red: 0.00, green: 0.50, blue: 0.52)
         }
     }

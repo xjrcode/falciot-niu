@@ -53,7 +53,8 @@ extension MainModel {
         let aliases = GlobalSQLAlias.make(found.map { ($0.1.name, $0.0.name, $0.2) })
         return zip(found, aliases).map { f, a in
             GlobalSQLSource(alias: a, connectionName: f.1.name, database: f.0.name, kind: f.0.kind, tag: f.1.tag,
-                            session: f.0.session, catalog: f.0.catalog, schema: f.0.kind.isAPI ? f.0.currentSchema : nil)
+                            session: f.0.session, catalog: f.0.catalog, schema: f.0.kind.isAPI ? f.0.currentSchema : nil,
+                            needColumns: { [weak space = f.0] in space?.fillColumns(named: $0) })
         }
     }
 }
@@ -151,6 +152,8 @@ final class GlobalSQLModel {
     @ObservationIgnored let store: ConnectionStore
     @ObservationIgnored private var local: GlobalSQLStore?
     @ObservationIgnored private var loaded: [String: Loaded] = [:]
+    /// What the MongoDB blocks' completion has read, by alias.
+    @ObservationIgnored private var mongoAssist: [String: MongoBlockAssist] = [:]
     @ObservationIgnored private var stopFlag = LockedValue(false)
     @ObservationIgnored private var runID = 0
 
@@ -179,8 +182,14 @@ final class GlobalSQLModel {
             let body: String
             if src.kind == .mongo {
                 body = "db.collection.find({}, { _id: 1, name: 1 })"
+            } else if src.kind == .odata {
+                body = "GET " + (src.catalog.tables.first?.name ?? "Customers")
+            } else if src.kind == .graphql {
+                body = src.graphQLSchema.flatMap(GraphQLAPI.exampleBlock) ?? "{ customers(first: 50) { nodes { id } } }"
             } else if src.kind.isAPI {
                 body = "GET customers?$select=number,displayName"
+            } else if src.kind == .duckdb && src.catalog.tables.isEmpty {
+                body = "SELECT * FROM range(10) AS t(id)"
             } else if let t = src.catalog.tables.first(where: { !$0.isView }) {
                 let table = (t.schema.map { d.quoteIdent($0) + "." } ?? "") + d.quoteIdent(t.name)
                 let cols = t.columns.prefix(4).map { d.quoteIdent($0) }.joined(separator: ", ")
@@ -519,12 +528,24 @@ final class GlobalSQLModel {
     func complete(_ text: String, _ cursor: Int) -> SQLCompletion.Result? {
         let open = byAlias()
         if let (body, start, alias) = Self.block(at: cursor, in: text, rules: { open[$0.lowercased()]?.rules }) {
-            guard let src = open[alias.lowercased()], src.kind != .mongo else { return nil }
+            guard let src = open[alias.lowercased()] else { return nil }
+            if src.kind == .mongo {
+                guard var r = MongoShellAssist.suggest(text: body, cursor: cursor - start, catalog: assist(src).catalog) else { return nil }
+                r.range.location += start
+                return r
+            }
+            if src.kind == .graphql {
+                guard var r = GraphQLCompletion.suggest(text: body, cursor: cursor - start, schema: src.graphQLSchema, mutations: false)
+                else { return nil }
+                r.range.location += start
+                return r
+            }
             if src.kind.isAPI {
                 guard var r = ODataCompletion.suggest(text: body, cursor: cursor - start, catalog: src.catalog) else { return nil }
                 r.range.location += start
                 return r
             }
+            src.needColumns?(body)
             guard var r = SQLCompletion.suggest(text: body, cursor: cursor - start, catalog: src.catalog,
                                                 dialect: GlobalSQLSource.dialect(src.kind)) else { return nil }
             r.range.location += start
@@ -548,6 +569,15 @@ final class GlobalSQLModel {
         return SQLCompletion.suggest(text: plain, cursor: cursor, catalog: q.map { localCatalog($0, open) } ?? .empty, dialect: .sqlite)
     }
 
+    private func assist(_ src: GlobalSQLSource) -> MongoBlockAssist {
+        let key = [src.alias, src.connectionName, src.database].joined(separator: "\u{1f}").lowercased()
+        // The same alias after a reconnect is a new session: the old one is closed, so its reads would fail.
+        if let a = mongoAssist[key], a.session === src.session { return a }
+        let a = MongoBlockAssist(session: src.session, database: src.database, editor: editor)
+        mongoAssist[key] = a
+        return a
+    }
+
     /// The blocks of `q`'s WITH as the local database's tables, for completion in its final statements.
     func localCatalog(_ q: GlobalSQLQuery, _ open: [String: GlobalSQLSource]) -> SchemaCatalog {
         var cat = SchemaCatalog()
@@ -556,9 +586,13 @@ final class GlobalSQLModel {
             if cols.isEmpty, let l = loaded[b.name.lowercased()], l.body == b.body { cols = l.readColumns }
             if cols.isEmpty {
                 if let a = b.alias {
-                    if let src = open[a.lowercased()], src.kind.isAPI {
+                    if let src = open[a.lowercased()], src.kind == .graphql {
+                        cols = GraphQLCompletion.columns(b.body, schema: src.graphQLSchema)
+                    } else if let src = open[a.lowercased()], src.kind.isAPI {
                         cols = ODataCompletion.columns(b.body, catalog: src.catalog)
-                    } else if let src = open[a.lowercased()], src.kind != .mongo {
+                    } else if let src = open[a.lowercased()], src.kind == .mongo {
+                        cols = assist(src).columns(b.body)
+                    } else if let src = open[a.lowercased()] {
                         cols = GlobalSQLColumns.guess(b.body, catalog: src.catalog)
                     }
                 } else {
@@ -693,10 +727,11 @@ struct GlobalSQLButtonLabel: View {
         return HStack(spacing: 4) {
             GlobalSparkles(phase: phase).foregroundStyle(flow)
             Text("Global SQL").font(.callout.weight(.medium))
-                .foregroundStyle(phase != nil ? flow : AnyShapeStyle(Color.paletteIcon))
+                .foregroundStyle(phase != nil ? flow : AnyShapeStyle(Color(nsColor: SecondaryButtonStyle.text)))
         }
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(phase != nil ? flow : AnyShapeStyle(Color.primary.opacity(0.18))))
+        .keyLook()
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(phase != nil ? flow : AnyShapeStyle(Color.clear)))
         .shadow(color: .purple.opacity(glow), radius: 4)
         .contentShape(Rectangle())
         .fixedSize()
@@ -1009,5 +1044,78 @@ private struct GlobalSQLThanksSheet: View {
         }
         .padding(24)
         .environment(\.locale, Localization.locale)
+    }
+}
+
+/// The completion catalog of a MongoDB block in Global SQL: its database's collections and each collection's fields
+/// (from a sample of its newest documents), read once each in the background the first time the cursor needs them,
+/// as the MongoDB shell's own catalog does.
+@MainActor
+final class MongoBlockAssist {
+    let session: DBSession
+    private let database: String
+    private weak var editor: EditorHandle?
+    private var collectionNames: [String: [String]] = [:]
+    private var fieldSamples: [String: [MongoCompletion.Field]] = [:]
+    private var reading: Set<String> = []
+
+    init(session: DBSession, database: String, editor: EditorHandle) {
+        self.session = session
+        self.database = database
+        self.editor = editor
+    }
+
+    var catalog: MongoShellAssist.Catalog {
+        MongoShellAssist.Catalog(
+            databases: { [] },
+            collections: { [weak self] d in self?.collections(d) ?? [] },
+            fields: { [weak self] d, c in self?.fields(d, c) ?? [] })
+    }
+
+    /// The columns of a `db.<collection>.find(…)` block: the top-level fields of the collection's sample (a
+    /// projection or an aggregate's stages are not read; the block's columns are known once it has run).
+    func columns(_ body: String) -> [String] {
+        let pattern = #"db\s*\.\s*(?:getCollection\(\s*['"]([^'"]+)['"]\s*\)|([A-Za-z_$][\w$]*))\s*\.\s*find\b"#
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: body, range: NSRange(location: 0, length: (body as NSString).length)) else { return [] }
+        let ns = body as NSString
+        let coll = m.range(at: 1).location != NSNotFound ? ns.substring(with: m.range(at: 1)) : ns.substring(with: m.range(at: 2))
+        var seen = Set<String>()
+        return fields(nil, coll).map(\.path).filter { !$0.contains(".") && seen.insert($0).inserted }
+    }
+
+    private var current: String {
+        if !database.isEmpty { return database }
+        if case .mongo(let d) = session.backend { return d.defaultDatabase }
+        return ""
+    }
+
+    private func collections(_ name: String?) -> [String] {
+        let target = name ?? current
+        if let n = collectionNames[target] { return n }
+        read("c:" + target) { d in try d.listCollections(db: target).map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+            done: { [weak self] in self?.collectionNames[target] = $0 }
+        return []
+    }
+
+    private func fields(_ name: String?, _ coll: String) -> [MongoCompletion.Field] {
+        let target = name ?? current, key = target + "\u{0}" + coll
+        if let f = fieldSamples[key] { return f }
+        read("f:" + key) { d in
+            try d.find(db: target, coll: coll, filter: BSONDocument(), projection: nil,
+                       sort: BSONDocument([("_id", .int32(-1))]), skip: 0, limit: MongoShellModel.sampleSize)
+        } done: { [weak self] docs in self?.fieldSamples[key] = MongoCompletion.fields(docs) }
+        return []
+    }
+
+    /// A read that fails is not tried again (no request at every key typed); the list offers what it has.
+    private func read<T: Sendable>(_ what: String, _ work: @escaping @Sendable (MongoDriver) throws -> T, done: @escaping (T) -> Void) {
+        guard !reading.contains(what), case .mongo(let d) = session.backend else { return }
+        reading.insert(what)
+        Task {
+            let value = try? await session.perform(origin: .app) { try work(d) }
+            if let value { done(value) }
+            (editor?.textView as? CompletingTextView)?.completionDataChanged()
+        }
     }
 }

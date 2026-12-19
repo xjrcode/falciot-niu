@@ -10,7 +10,8 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
 
     init(config: ConnectionConfig) {
         self.config = config
-        currentDatabase = config.database.isEmpty ? "postgres" : config.database
+        currentDatabase = config.database.isEmpty ? (config.kind == .steampipe ? "steampipe" : "postgres") : config.database
+        if config.kind == .steampipe && config.user.isEmpty { self.config.user = "steampipe" }
     }
 
     deinit { close() }
@@ -38,6 +39,10 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
             let user = config.user.isEmpty ? "postgres" : config.user
             for (k, v) in [("user", user), ("database", currentDatabase), ("application_name", "Niu"), ("client_encoding", "UTF8")] {
                 body.cstring(k); body.cstring(v)
+            }
+            if config.kind == .steampipe {
+                body.cstring("options")
+                body.cstring("-c default_transaction_read_only=on")
             }
             body.u8(0)
             var start = ByteWriter()
@@ -167,6 +172,9 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
     }
 
     func send(_ sql: String) throws -> [ResultSet] {
+        if config.kind == .steampipe && sql != "BEGIN READ ONLY" && sql != "ROLLBACK" {
+            try requireReadQuery(sql)
+        }
         if socket?.canSend != true {
             if tap.holdConnection { throw DBError("The connection was lost; the transaction was not completed.") }
             try connect()
@@ -239,6 +247,7 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
     /// One statement's rows, a batch at a time, without keeping them (see `SQLDriver.stream`). Never reconnects: a
     /// backup reads inside its own transaction.
     func stream(_ sql: String, batch: Int, _ onRows: ([[Cell]]) throws -> Void) throws -> [ColumnInfo] {
+        if config.kind == .steampipe { try requireReadQuery(sql) }
         guard socket != nil else { throw DBError("The connection was lost.") }
         var cols: [ColumnInfo] = []
         var rows: [[Cell]] = []
@@ -365,6 +374,7 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
               AND nspname NOT LIKE 'pg\\_toast%' AND nspname NOT LIKE 'pg\\_temp%'
             ORDER BY nspname
             """)
+        if config.kind == .steampipe { return all.filter { $0 != "public" } + all.filter { $0 == "public" } }
         return all.filter { $0 == "public" } + all.filter { $0 != "public" }
     }
 

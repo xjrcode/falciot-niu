@@ -140,6 +140,7 @@ struct WorkspaceView: View {
         case .enumTypes(let m): EnumTypesTabView(model: m)
         case .globalSQL(let m): GlobalSQLTabView(model: m, title: tab.title)
         case .changes(let m): ChangeHistoryTabView(model: m)
+        case .graphQL(let m): GraphQLConsoleView(model: m, title: tab.title)
         }
     }
 }

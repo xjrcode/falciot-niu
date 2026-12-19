@@ -243,6 +243,17 @@ struct CodeEditor: NSViewRepresentable {
                 }
                 return true
             }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)), !parent.returnRuns, textView.isEditable,
+               textView.selectedRanges.count == 1 {
+                let p = EditorNewline.plan(textView.string as NSString, selection: textView.selectedRange())
+                if textView.shouldChangeText(in: p.replace, replacementString: p.text) {
+                    textView.replaceCharacters(in: p.replace, with: p.text)
+                    textView.didChangeText()
+                    textView.setSelectedRange(NSRange(location: p.replace.location + p.caret, length: 0))
+                    textView.scrollRangeToVisible(textView.selectedRange())
+                }
+                return true
+            }
             if parent.returnRuns, commandSelector == #selector(NSResponder.insertTab(_:)) {
                 textView.window?.selectNextKeyView(nil)
                 return true
@@ -378,5 +389,56 @@ struct CodeEditor: NSViewRepresentable {
             paint(#"--[^\n]*|//[^\n]*|/\*[\s\S]*?\*/"#, .secondaryLabelColor)
             return out
         }
+    }
+}
+
+/// What Return writes in a code editor: the new line keeps the current line's indent, two spaces more when the line
+/// before the cursor leaves a `{`, `(` or `[` open; when a closing one follows the cursor there (`{ id | }`), it goes
+/// to a line of its own, so the cursor lands on an indented empty line between them. Blanks around the cursor go.
+/// Pure: tested.
+enum EditorNewline {
+    struct Plan: Equatable {
+        /// The range replaced (the selection, plus the blanks around the cursor when they go).
+        var replace: NSRange
+        var text: String
+        /// Where the cursor goes, from `replace.location`.
+        var caret: Int
+    }
+
+    static func plan(_ s: NSString, selection: NSRange) -> Plan {
+        let blank: (unichar) -> Bool = { $0 == 32 || $0 == 9 }
+        let lineStart = s.lineRange(for: NSRange(location: selection.location, length: 0)).location
+        var indentEnd = lineStart
+        while indentEnd < selection.location, blank(s.character(at: indentEnd)) { indentEnd += 1 }
+        let indent = s.substring(with: NSRange(location: lineStart, length: indentEnd - lineStart))
+        var start = selection.location
+        while start > indentEnd, blank(s.character(at: start - 1)) { start -= 1 }
+        var end = selection.location + selection.length
+        while end < s.length, blank(s.character(at: end)) { end += 1 }
+        let after: unichar? = end < s.length ? s.character(at: end) : nil
+        // How many brackets the line leaves open before the cursor (strings skipped).
+        var open = 0, inString = false, i = lineStart
+        while i < start {
+            let c = s.character(at: i)
+            if inString { if c == 92 { i += 1 } else if c == 34 || c == 39 { inString = false } }
+            else if c == 34 || c == 39 { inString = true }
+            else if c == 123 || c == 40 || c == 91 { open += 1 }
+            else if c == 125 || c == 41 || c == 93 { open -= 1 }
+            i += 1
+        }
+        let opens = open > 0
+        if start == indentEnd { start = selection.location }          // only blanks before: they stay
+        let replace = NSRange(location: start, length: end - start)
+        if opens, let a = after, a == 125 || a == 41 || a == 93 {
+            let inner = "\n" + indent + "  "
+            return Plan(replace: replace, text: inner + "\n" + indent, caret: (inner as NSString).length)
+        }
+        if after == nil || after == 10 || opens {
+            let text = "\n" + indent + (opens ? "  " : "")
+            return Plan(replace: replace, text: text, caret: (text as NSString).length)
+        }
+        // Text follows the cursor on this line: it moves down at the same indent.
+        let text = "\n" + indent
+        return Plan(replace: replace, text: text, caret: (text as NSString).length)
     }
 }

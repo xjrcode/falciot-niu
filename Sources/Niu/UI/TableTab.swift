@@ -45,6 +45,15 @@ final class TableTabModel: PendingSource {
     var limit = 300
     /// The rows-per-page menu's presets (mechanics.json `table_page_rows_choices`).
     static let pageSizes = [100, 300, 500, 1000, 5000]
+    /// A GraphQL table's presets: what one request may ask for (at most `GraphQLAPI.maxPageSize`).
+    static let graphPageSizes = [25, 50, 100, 250]
+    /// The page menu's presets: an API table's are the rows one page of the API can be, its connection's own size
+    /// among them.
+    var pagePresets: [Int] {
+        guard let api else { return Self.pageSizes }
+        let base = api.graph != nil ? Self.graphPageSizes : Self.pageSizes
+        return Array(Set(base + [api.tablePageSize]).filter { $0 <= api.tablePageMax }).sorted()
+    }
     var order: (column: String, asc: Bool)?
     var error: String?
     var loading = false
@@ -166,6 +175,8 @@ final class TableTabModel: PendingSource {
     @ObservationIgnored var apiCompany: String?
     /// Where the rows are, as the writes need it (read with the first page).
     @ObservationIgnored private var apiPlace: BusinessCentralDriver.Place?
+    /// A GraphQL table: what its mutations let the grid do (nothing while mutations are off for the connection).
+    private(set) var graphWrites = GraphQLAPI.Writes()
     /// Each loaded row's `@odata.etag`, parallel to `originals`: what a change is checked against.
     @ObservationIgnored private var etags: [String?] = []
     /// The next links found so far (page number → its address), for the query of `pageFirst`: the server pages, so a
@@ -190,6 +201,7 @@ final class TableTabModel: PendingSource {
         self.driver = APINoSQLDriver.shared
         self.table = table
         self.api = api
+        limit = api.tablePageSize
         apiCompany = company
         pendingLink = link
         info = Self.infoModel(session: session, driver: APINoSQLDriver.shared, table: table)
@@ -209,6 +221,7 @@ final class TableTabModel: PendingSource {
 
     /// The filter rows as the WHERE of a SQL table, or the `$filter` of a Business Central one.
     func buildFilter(_ rules: [FilterRule], combine: FilterCombine, columns: [FilterColumn], dialect: SQLDialect) throws -> String? {
+        if api?.graph != nil { return try FilterGraphQL.build(rules, combine: combine, columns: columns) }
         if api != nil { return try FilterOData.build(rules, combine: combine, columns: columns, enums: apiEnums) }
         return try FilterSQL.build(rules, combine: combine, columns: columns, dialect: dialect)
     }
@@ -239,6 +252,7 @@ final class TableTabModel: PendingSource {
                     let cols = try await session.perform { try d.columns(db, name) }
                     guard token == loadToken else { return }
                     columns = cols
+                    if let g = d.graph { graphWrites = (try? await session.perform { try g.writes(name) }) ?? GraphQLAPI.Writes() }
                     apiEnums = (try? await session.perform { try d.enumMembers(db, name) }) ?? [:]
                     enumLabels = apiEnums.mapValues { $0.map(BusinessCentralDriver.decodeName) }
                     pagePhase = L("Reading the rows…")
@@ -258,7 +272,7 @@ final class TableTabModel: PendingSource {
                 let select = hidden.isEmpty ? [] : columns.map(\.name).filter { !hidden.contains($0) || primaryKey.contains($0) }
                 var orderBy: [OData.Order] = []
                 if let o = order { orderBy.append(OData.Order(o.column, descending: !o.asc)) }
-                let query = OData.Query(select: select, filter: applied?.sql, orderBy: orderBy, count: true)
+                let query = OData.Query(select: select, filter: applied?.sql, orderBy: orderBy, count: !d.readOnlyAPI)
                 let start = Date()
                 let (place, first) = try await session.perform {
                     let c = try d.company(named: companyName)
@@ -292,7 +306,7 @@ final class TableTabModel: PendingSource {
                 elapsed = Date().timeIntervalSince(start)
                 pageStarted = nil
                 bytes = size
-                lastSQL = "GET " + BusinessCentralDriver.shown(page.url, root: d.root)
+                lastSQL = page.statement ?? "GET " + BusinessCentralDriver.shown(page.url, root: d.root)
                 show(ResultSet(columns: page.columns, rows: page.rows))
                 etags = page.etags
                 if let c = page.count { total = c } else if page.next == nil { total = offset + page.rows.count }
@@ -343,27 +357,53 @@ final class TableTabModel: PendingSource {
             }
             return v
         }
+        // A GraphQL table's: its `<type>Delete`, `Update` and `Create` mutations, by the row's id.
+        let graph = api?.graph
+        func graphID(_ r: Int) -> String? { keyValues(r)["id"] ?? nil }
         for r in grid.deleted.sorted() where !grid.inserted.contains(r) && r < rowIDs.count {
-            guard let path = place.rowPath(keyValues(r)) else { continue }
-            add(key("d", r), .init(method: .delete, path: path, etag: r < etags.count ? etags[r] : nil, body: nil),
+            let w: BusinessCentralDriver.Write
+            if let graph {
+                guard let g = graph.write(.delete, table: table.name, id: graphID(r), values: []) else { continue }
+                w = g
+            } else {
+                guard let path = place.rowPath(keyValues(r)) else { continue }
+                w = .init(method: .delete, path: path, etag: r < etags.count ? etags[r] : nil, body: nil)
+            }
+            add(key("d", r), w,
                 history: ChangeRow(key: keyCells(r), before: rowCells(r, Array(grid.columns.indices)), after: []), op: .delete)
         }
         for (r, cols) in edits.sorted(by: { $0.key < $1.key }) where !grid.deleted.contains(r) && r < rowIDs.count {
-            guard let path = place.rowPath(keyValues(r)) else { continue }
             let sorted = cols.sorted { $0.key < $1.key }
-            let body = BusinessCentralDriver.body(sorted.map { (grid.columns[$0.key].name, $0.value) }, types: place.types, enums: place.enums)
+            let w: BusinessCentralDriver.Write
+            if let graph {
+                guard let g = graph.write(.update, table: table.name, id: graphID(r), values: sorted.map { (grid.columns[$0.key].name, $0.value) })
+                else { continue }
+                w = g
+            } else {
+                guard let path = place.rowPath(keyValues(r)) else { continue }
+                let body = BusinessCentralDriver.body(sorted.map { (grid.columns[$0.key].name, $0.value) }, types: place.types, enums: place.enums)
+                w = .init(method: .patch, path: path, etag: r < etags.count ? etags[r] : nil, body: body)
+            }
             let fields = sorted.map { c, v in
                 PendingField(name: grid.columns[c].name, before: (r < originals.count ? originals[r][c] : nil) ?? "null", after: v ?? "null")
             }
-            add(key("u", r), .init(method: .patch, path: path, etag: r < etags.count ? etags[r] : nil, body: body), fields: fields,
+            add(key("u", r), w, fields: fields,
                 history: ChangeRow(key: keyCells(r), before: rowCells(r, sorted.map(\.key)),
                                    after: sorted.map { ChangeValue(name: grid.columns[$0.key].name, value: $0.value) }), op: .update)
         }
         for r in grid.inserted.sorted() where r < grid.rows.count && r < rowIDs.count {
             let idx = (grid.edited[r] ?? []).sorted().filter { !isDefault(row: r, col: $0) }
-            let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types, enums: place.enums)
+            let w: BusinessCentralDriver.Write
+            if let graph {
+                guard let g = graph.write(.create, table: table.name, id: nil, values: idx.map { (grid.columns[$0].name, grid.rows[r][$0]) })
+                else { continue }
+                w = g
+            } else {
+                let body = BusinessCentralDriver.body(idx.map { (grid.columns[$0].name, grid.rows[r][$0]) }, types: place.types, enums: place.enums)
+                w = .init(method: .post, path: place.setPath, etag: nil, body: body)
+            }
             // The key is the server's: `WorkspaceModel.createdKeys` fills it from the answer once saved.
-            add(key("i", r), .init(method: .post, path: place.setPath, etag: nil, body: body),
+            add(key("i", r), w,
                 history: ChangeRow(key: place.key.map { ChangeValue(name: $0.name, value: nil) }, before: [],
                                    after: idx.map { ChangeValue(name: grid.columns[$0].name, value: grid.rows[r][$0]) }), op: .insert)
         }
@@ -429,9 +469,9 @@ final class TableTabModel: PendingSource {
     }
 
     /// Rows can be added (a table tab's, not a view's nor a query result's).
-    var canAddRows: Bool { !isView && !queryResult }
+    var canAddRows: Bool { !isView && !queryResult && (api?.graph == nil || graphWrites.create) }
     /// Rows can be deleted: a table tab's, and an editable query result's (DELETE … WHERE primary key).
-    var canDeleteRows: Bool { canAddRows || (queryResult && queryEditable) }
+    var canDeleteRows: Bool { (!isView && !queryResult && (api?.graph == nil || graphWrites.delete)) || (queryResult && queryEditable) }
 
     /// A query result: the order its columns were dragged to in the grid (the Row panel's Table order follows it).
     func showColumnOrder(_ names: [String]?) {
@@ -457,9 +497,9 @@ final class TableTabModel: PendingSource {
     var dialect: SQLDialect { driver.dialect }
     var hasChanges: Bool { !edits.isEmpty || !grid.inserted.isEmpty || !grid.deleted.isEmpty }
     var primaryKey: [String] { columns.filter(\.isPrimaryKey).map(\.name) }
-    var isView: Bool { table.kind == .view }
+    var isView: Bool { table.kind == .view || (session.config.kind.readOnlySource && !graphWrites.any) }
     /// The modes of the bottom bar: a view has a Definition too.
-    var modes: [Mode] { api != nil ? [.data] : (isView ? Mode.allCases : [.data, .structure, .info]) }
+    var modes: [Mode] { api != nil || session.config.kind.readOnlySource ? [.data] : (isView ? Mode.allCases : [.data, .structure, .info]) }
     /// Unsaved changes of any kind: rows, or the view's definition.
     var hasAnyChanges: Bool { hasChanges || viewChanged }
 
@@ -692,6 +732,10 @@ final class TableTabModel: PendingSource {
                     referenceCounts = [:]
                     markLinks()
                 }
+                if kind == .steampipe || kind == .pawrly {
+                    total = nil
+                    return
+                }
                 counting = true
                 let countSQL = dialect.count(t, where: whereSQL)
                 let cnt = try? await session.perform { try d.query(countSQL) }
@@ -745,6 +789,7 @@ final class TableTabModel: PendingSource {
             : GridData.numberColumns(g.columns, dialect: dialect)
         // The header shows the sort the page was read in (a remembered one too).
         if let o = order, let i = g.columns.firstIndex(where: { $0.name == o.column }) { g.sorted = GridSort(column: i, ascending: o.asc) }
+        g.unsortable = Set(g.columns.indices.filter { unsortable(g.columns[$0].name, descending: false) != nil })
         grid = g
         selection = []
     }
@@ -938,11 +983,55 @@ final class TableTabModel: PendingSource {
     func sort(column index: Int, asc: Bool) {
         guard index < grid.columns.count else { return }
         let name = grid.columns[index].name
+        // A GraphQL list sorts only by the values of its sortKey: the rows stay as they are, the header as it was.
+        if let why = unsortable(name, descending: !asc) {
+            notice = why
+            grid.sortToken += 1
+            return
+        }
         guarded { [weak self] in
             self?.order = (name, asc)
             self?.sortChanged()
             self?.reload(keepPage: false)
         }
+    }
+
+    /// Sorts by a column of the grid by its name (the Sort popover of the bottom bar).
+    func sortBy(_ name: String, asc: Bool) {
+        guard let i = grid.columns.firstIndex(where: { $0.name == name }) else { return }
+        sort(column: i, asc: asc)
+    }
+
+    /// The grid's columns the table can be sorted by, in the grid's order (the Sort popover lists them).
+    var sortableColumns: [String] {
+        grid.columns.map(\.name).filter { unsortable($0, descending: false) == nil }
+    }
+
+    /// Whether an ORDER BY on a column of this type works on the engine: PostgreSQL's json, xml and geometric types,
+    /// SQL Server's text, ntext, image, xml and spatial types, BigQuery's ARRAY, STRUCT, JSON and GEOGRAPHY have no
+    /// order. Nil dialect (an API): every type. Pure: tested.
+    static func sortable(type: String, dialect: SQLDialect?) -> Bool {
+        guard let d = dialect else { return true }
+        let t = type.lowercased().trimmingCharacters(in: .whitespaces)
+        let base = String(t.prefix { $0 != "(" && $0 != "<" && $0 != " " })
+        switch d {
+        case .postgres: return !["json", "xml", "point", "line", "lseg", "box", "path", "polygon", "circle"].contains(base)
+        case .sqlserver: return !["text", "ntext", "image", "xml", "geography", "geometry"].contains(base)
+        case .bigquery: return !["array", "struct", "record", "json", "geography"].contains(base)
+        case .mysql, .sqlite: return true
+        }
+    }
+
+    /// Why the table can't be sorted by `column` (that way), or nil when it can: a GraphQL list only by its sortKey's
+    /// values, an SQL table by any column whose type has an order.
+    func unsortable(_ column: String, descending: Bool) -> String? {
+        if api == nil, let c = columns.first(where: { $0.name == column }), !Self.sortable(type: c.type, dialect: dialect) {
+            return String(format: L("A %@ column can't be sorted."), c.type)
+        }
+        guard let g = api?.graph, !g.canSort(table.name, by: column, descending: descending) else { return nil }
+        return g.canSort(table.name, by: column, descending: false)
+            ? String(format: L("This GraphQL API can't sort %@ in descending order."), table.name)
+            : String(format: L("This GraphQL API can't sort %@ by %@."), table.name, column)
     }
 
     /// Back to the default order (Settings): the remembered sort is forgotten.
@@ -966,9 +1055,14 @@ final class TableTabModel: PendingSource {
             if !selection.isEmpty { items += filterMenuItems(rows: selection, col: index) }
             items.append(.separator)
         }
+        let name = grid.columns[index].name
         items += [
-            GridMenuItem(title: L("Sort Ascending")) { [weak self] in self?.sort(column: index, asc: true) },
-            GridMenuItem(title: L("Sort Descending")) { [weak self] in self?.sort(column: index, asc: false) },
+            GridMenuItem(title: L("Sort Ascending"), enabled: unsortable(name, descending: false) == nil) { [weak self] in
+                self?.sort(column: index, asc: true)
+            },
+            GridMenuItem(title: L("Sort Descending"), enabled: unsortable(name, descending: true) == nil) { [weak self] in
+                self?.sort(column: index, asc: false)
+            },
         ]
         if order != nil { items.append(GridMenuItem(title: L("Clear Sort")) { [weak self] in self?.clearSort() }) }
         let moved = columnOrderDiffers
@@ -1001,9 +1095,13 @@ final class TableTabModel: PendingSource {
         guarded { [weak self] in guard let self else { return }; offset = max(0, offset - limit); reload() }
     }
 
-    func changeLimit(_ n: Int) { guarded { [weak self] in self?.limit = n; self?.reload(keepPage: false) } }
+    func changeLimit(_ n: Int) {
+        let n = api.map { min(n, $0.tablePageMax) } ?? n
+        guarded { [weak self] in self?.limit = n; self?.reload(keepPage: false) }
+    }
     /// Custom… (`PageSizeMenu`): `n` rows from row `from` + 1, exactly what the next SELECT asks for.
     func setPage(limit n: Int, offset from: Int) {
+        let n = api.map { min(n, $0.tablePageMax) } ?? n
         guarded { [weak self] in guard let self else { return }; limit = n; offset = from; apiPage = from / max(1, n); reload() }
     }
     /// The offset chip: back to the first row, the page size kept.
@@ -1033,7 +1131,8 @@ final class TableTabModel: PendingSource {
     private func restoreSort() {
         sortRead = true
         guard order == nil, let s = TableFilterMemory.state(widthKey)?.sort else { return }
-        if columns.contains(where: { $0.name == s.column }) && !hiddenColumns.contains(s.column) {
+        if columns.contains(where: { $0.name == s.column }) && !hiddenColumns.contains(s.column)
+            && unsortable(s.column, descending: !s.ascending) == nil {
             order = (s.column, s.ascending)
         } else {
             sortChanged()
@@ -1414,6 +1513,8 @@ final class TableTabModel: PendingSource {
         guard !ls.isEmpty else { return }
         try? await Task.sleep(nanoseconds: 250_000_000)
         if let api {
+            // A GraphQL API gives no number of rows: the links open the rows without one.
+            if api.graph != nil { return }
             // Business Central: `$count` of the referencing table, filtered on the key (in the same company).
             let db = database, company = apiCompany
             for l in ls {
@@ -2103,12 +2204,13 @@ struct TableTabView: View {
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                     .help(String(format: L("%d ms"), Int(model.elapsed * 1000)))
                 Spacer(minLength: 4)
+                GridSortButton(model: model)
                 GridColumnsButton(model: model)
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(!model.hasPreviousPage).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
                     .disabled(!model.hasNextPage)
                     .iconControl(L("Next page"))
-                PageSizeMenu(presets: TableTabModel.pageSizes, limit: model.limit, offset: model.offset,
+                PageSizeMenu(presets: model.pagePresets, limit: model.limit, offset: model.offset,
                              choose: { model.changeLimit($0) }, apply: { model.setPage(limit: $0, offset: $1) })
                 Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
                     .accessibilityAddTraits(model.showDetail ? .isSelected : [])

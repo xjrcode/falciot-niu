@@ -296,6 +296,18 @@ enum SelfTestBusinessCentral {
         let full = r.path.removingPercentEncoding ?? r.path
         // The connection's extra parameter: noted, then left out so the demo paths below stay as they are.
         let path = full.replacingOccurrences(of: "&$schemaversion=2.1", with: "").replacingOccurrences(of: "?$schemaversion=2.1", with: "")
+        if path == "/odata/$metadata" {
+            return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/xml"], body: Data(metadata.utf8))
+        }
+        if path == "/odata/customers" { return .json(["value": [["number": "007"]]]) }
+        if path == "/v1/tables" { return .json(["tables": [["name": ["schema": "demo", "table": "items"]]]]) }
+        if path == "/v1/tables/demo.items" {
+            return .json(["columns": [["name": "id", "data_type": "Int64", "nullable": false]]])
+        }
+        if path == "/v1/sql", r.method == "POST" {
+            return .json(["columns": ["id", "tag"], "rows": [["id": 7, "tag": NSNull()]],
+                          "truncated": String(decoding: r.body, as: UTF8.self).contains("incomplete")])
+        }
         let customersA = "/bc/api/v2.0/companies(\(companyA))/customers"
         if r.method != "GET" {
             // Writes: the demo row a-1 is at etag W/"n"; a write naming another etag is refused, as Business Central does.
@@ -394,6 +406,7 @@ enum SelfTestBusinessCentral {
         guard spin(5, until: { ready.get() }), let port = listener.port?.rawValue else { check(false, "bc: loopback listener ready"); return }
         let base = "http://127.0.0.1:\(port)"
 
+        SelfTestConnectors.run(base, check)
         var c = ConnectionConfig()
         c.kind = .businesscentral
         c.name = "Demo BC"

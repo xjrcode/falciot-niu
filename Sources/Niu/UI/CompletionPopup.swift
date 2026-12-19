@@ -61,6 +61,30 @@ final class CompletingTextView: NSTextView {
 
     var lineNotes: [LineNote] = [] { didSet { if lineNotes != oldValue { needsDisplay = true } } }
 
+    /// Never shorter than what the scroll view shows: lines taken out at the end are drawn over by the text view
+    /// itself, not left on the clip view's last frame until something else redraws it.
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if let clip = enclosingScrollView?.contentView { size.height = max(size.height, clip.bounds.height) }
+        super.setFrameSize(size)
+    }
+
+    private var clipObserver: NSObjectProtocol?
+
+    /// The scroll view grown taller (its split dragged): the text view grows with it (`setFrameSize`).
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let o = clipObserver { NotificationCenter.default.removeObserver(o); clipObserver = nil }
+        guard let clip = enclosingScrollView?.contentView else { return }
+        clip.postsFrameChangedNotifications = true
+        clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let clip = self.enclosingScrollView?.contentView, self.frame.height < clip.bounds.height else { return }
+                self.setFrameSize(self.frame.size)
+            }
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         drawLineNotes(dirtyRect)
@@ -272,7 +296,7 @@ final class CompletingTextView: NSTextView {
         guard back > 0 else { return }
         // The cursor goes inside what was put in, and the values known for that place are offered at once.
         setSelectedRange(NSRange(location: max(0, selectedRange().location - back), length: 0))
-        if completer?(string, selectedRange().location)?.values == true { refresh(open: true, byHand: true) }
+        if let r = completer?(string, selectedRange().location), r.values || r.prefix.isEmpty { refresh(open: true, byHand: true) }
     }
 }
 

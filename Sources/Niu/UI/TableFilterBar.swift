@@ -54,7 +54,7 @@ struct TableFilterBar: View {
             if r.target != .raw {
                 FilterPopup(title: L(r.op.rawValue), included: r.enabled, width: 130, label: L("Operator")) {
                     Picker("", selection: f.op) {
-                        ForEach(model.api != nil ? FilterOp.offeredOData : FilterOp.offered(model.dialect)) { Text(verbatim: L($0.rawValue)).tag($0) }
+                        ForEach(model.api?.graph != nil ? FilterOp.offeredGraphQL : model.api != nil ? FilterOp.offeredOData : FilterOp.offered(model.dialect)) { Text(verbatim: L($0.rawValue)).tag($0) }
                     }
                     .pickerStyle(.inline).labelsHidden()
                 }

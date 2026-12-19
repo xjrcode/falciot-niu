@@ -4,6 +4,7 @@ set -e
 cd "$(dirname "$0")"
 # No Keychain or netrc lookups: every package, Sparkle's binary included, is public (SwiftPM otherwise asks the
 # Keychain for credentials before it downloads a binary artifact).
+sh tools/duckdb.sh
 swift build -c release --disable-keychain --disable-netrc
 # The version: shown in About, and the one updates compare (MECHANICS.md, "Updates"): change it to publish an update.
 # BUILD, the build number (the release workflow's run number), is shown in About and is never offered as an update.
@@ -149,6 +150,7 @@ SPARKLE=$(find .build/artifacts -type d -path '*/Sparkle.xcframework/macos-*/Spa
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$APP/Contents/Frameworks"
 mkdir -p "$APP/Contents/Frameworks"
+cp -f .build/duckdb/libduckdb.dylib "$APP/Contents/Frameworks/libduckdb.dylib"
 ditto "$SPARKLE" "$FW"
 # Include the project licence and third-party notices before code signing.
 cp LICENSE NOTICE "$APP/Contents/Resources/"
@@ -161,6 +163,7 @@ rm -rf "$FWV/XPCServices" "$FW/XPCServices"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 if [ "$SIGN_IDENTITY" = "-" ]; then APP_SIGN_FLAGS=(); NESTED_FLAGS=(-o runtime)
 else APP_SIGN_FLAGS=(-o runtime --timestamp); NESTED_FLAGS=(-o runtime --timestamp); fi
+codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$APP/Contents/Frameworks/libduckdb.dylib"
 codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FWV/Autoupdate"
 codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FWV/Updater.app"
 codesign --force --sign "$SIGN_IDENTITY" "${NESTED_FLAGS[@]}" "$FW"

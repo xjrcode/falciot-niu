@@ -14,7 +14,7 @@ import AppKit
 /// grid-columns-subset (ScreenshotFilterColumns.swift), column-order (ScreenshotColumnOrder.swift), editor-tls, editor-tls-insecure, editor-tls-off, failed-tls, password-held,
 /// restore-commands (ScreenshotSecurity.swift), sidebar-long-names (ScreenshotSidebarNames.swift), sidebar-icons
 /// (ScreenshotSidebarIcons.swift), settings-fonts,
-/// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), global-sql (ScreenshotGlobalSQL.swift, four test servers), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
+/// settings-font-family, settings-font-face, grid-numbers, grid-number-alignment (ScreenshotFonts.swift), multidb, multidb-vertical, tabs-vertical, grid-font (ScreenshotMultiDB.swift), global-sql (ScreenshotGlobalSQL.swift, four test servers), api-sql, api-table (ScreenshotAPI.swift, the GraphQL test server), struct-triggers, struct-trigger-edit, struct-sequence, struct-sequences, struct-enums,
 /// struct-enum-add, struct-review, history, saved-queries, save-query, table-bar, table-narrow (ScreenshotStructure.swift), queue-board,
 /// bull-jobs (ScreenshotQueueBoard.swift, invented queues and no server), and the development aids mongo:host:port[/db],
 /// redis:host:port, redis-keys:host:port. Also run-band (two statements, the band behind the one Run would send).
@@ -365,6 +365,9 @@ enum ScreenshotRunner {
             frames = 600
         case _ where globalSQLViews.contains(view):
             globalSQLScene(app: app, view: view)
+            frames = 720
+        case _ where apiViews.contains(view):
+            apiScene(app: app, view: view)
             frames = 720
         case _ where slowTableViews.contains(view):
             slowTableScene(app: app, path: path)

@@ -93,6 +93,9 @@ enum GlobalSQLParser {
     enum Rules: Equatable {
         case sql(SQLDialect)
         case mongo
+        /// A GraphQL document: `#` comments and `"…"` strings (with backslash escapes) are skipped; an apostrophe in
+        /// them does not open a string.
+        case graphql
     }
 
     static var startsWithWITH: String {
@@ -492,6 +495,9 @@ enum GlobalSQLParser {
             case .mongo:
                 return SQLReadOnly.Lexer.Options(single: .always, double: true, hashComments: false, nestedComments: false,
                                                  strictDashComments: false, dollarQuotes: false, bracketIdentifiers: false)
+            case .graphql:
+                return SQLReadOnly.Lexer.Options(single: .never, double: true, hashComments: true, nestedComments: false,
+                                                 strictDashComments: true, dollarQuotes: false, bracketIdentifiers: false)
             }
         }
     }

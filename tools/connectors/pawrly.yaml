@@ -1,0 +1,7 @@
+version: 1
+name: niu
+sources:
+  - name: data
+    kind: file
+    config:
+      path: ./demo.csv

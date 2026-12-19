@@ -169,7 +169,7 @@ struct MCPTools {
                     // The API families are the databases, the companies the schemas, the entity sets the tables.
                     let families = try d.families().map(\.path)
                     let db = database ?? families.first ?? "api/v2.0"
-                    return ["note": "Business Central read as a database: each API family is a database, each company a schema, each entity set a table. Rows are read in Niu, not through run_query.",
+                    return ["note": d.graph != nil ? "A GraphQL API read as a database: each list of its query root is a table. Rows are read in Niu, not through run_query." : "Business Central read as a database: each API family is a database, each company a schema, each entity set a table. Rows are read in Niu, not through run_query.",
                             "database": db, "databases": families, "schemas": try d.companies().map(\.schema),
                             "tables": try d.tables(db).map { ["name": $0.name, "type": "table"] }] as [String: Any]
                 }
@@ -240,6 +240,13 @@ struct MCPTools {
                 case .api(let d):
                     let first = try d.families().first?.path ?? "api/v2.0"
                     let db = database ?? first
+                    if d.graph != nil {
+                        let keys = try d.foreignKeys(db, name)
+                        return ["table": name, "database": db,
+                                "columns": try d.columns(db, name).map { ["name": $0.name, "type": $0.type, "nullable": $0.nullable, "primary_key": $0.isPrimaryKey] as [String: Any] },
+                                "primary_key": ["id"],
+                                "relations": keys.outgoing.map { ["name": $0.name, "column": $0.columns.first ?? "", "table": $0.refTable.name] }] as [String: Any]
+                    }
                     let e = try d.entity(db, name)
                     return ["table": name, "database": db,
                             "columns": try d.columns(db, name).map { ["name": $0.name, "type": $0.type, "nullable": $0.nullable, "primary_key": $0.isPrimaryKey] as [String: Any] },
@@ -254,6 +261,7 @@ struct MCPTools {
         let c = try connection(a)
         let sql = try string(a, "sql")
         let max = limit(a), database = optional(a, "database")
+        guard !c.kind.readOnlySource else { throw MCPToolError(message: "This connector only runs queries in Niu.") }
         guard c.kind.isSQL else {
             throw MCPToolError(message: c.kind == .mongo ? "run_query is for SQL connections; use mongo_find for MongoDB."
                                                        : "run_query is for SQL connections; Redis commands are not available through MCP (list_tables and describe_table show keys).")

@@ -32,6 +32,8 @@ final class QueryTabModel: PendingSource {
     var exportSheet: TableExportModel?
     /// The workspace's schema catalog, for completion.
     @ObservationIgnored var catalog: () -> SchemaCatalog = { .empty }
+    /// Asks for the columns of the tables a text names, where the catalog lists tables without them.
+    @ObservationIgnored var needColumns: (String) -> Void = { _ in }
     /// After a run that succeeded and created, changed or dropped objects: the workspace reloads its sidebar and catalog.
     @ObservationIgnored var objectsChanged: () -> Void = {}
     /// Opens SQL in a new query tab of the same connection (history and saved queries).
@@ -172,7 +174,8 @@ final class QueryTabModel: PendingSource {
 
     /// Completion for the editor: the catalog of the moment, the driver's dialect.
     func complete(_ text: String, _ cursor: Int) -> SQLCompletion.Result? {
-        SQLCompletion.suggest(text: text, cursor: cursor, catalog: catalog(), dialect: driver.dialect)
+        needColumns(text)
+        return SQLCompletion.suggest(text: text, cursor: cursor, catalog: catalog(), dialect: driver.dialect)
     }
 
     /// Format (⌘I) / Compact (⇧⌘I): the selection, else the statement under the cursor, in place, as one edit

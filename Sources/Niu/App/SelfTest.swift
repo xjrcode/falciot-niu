@@ -41,6 +41,7 @@ enum SelfTest {
             SelfTestMongoQueryBuilder.run(check)
             SelfTestFilterWords.run(check)
             SelfTestMongoShellAssist.run(check)
+            SelfTestEditorCompletion.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
@@ -459,6 +460,7 @@ enum SelfTest {
         SelfTestMongoQueryBuilder.run(check)
         SelfTestFilterWords.run(check)
         SelfTestMongoShellAssist.run(check)
+        SelfTestEditorCompletion.run(check)
         SelfTestNewObjects.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)

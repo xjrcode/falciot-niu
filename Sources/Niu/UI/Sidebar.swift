@@ -867,12 +867,22 @@ private struct SpaceItems: View {
         .sidebarRow(tag("routine:\(r.id)"))
     }
 
-    /// An API (Business Central): the company picker (its schemas), then the entity sets of the family as tables.
+    /// An API (Business Central, OData, GraphQL): the company picker (its schemas), the Console (GraphQL), then the
+    /// API's lists as tables: in a Tables folder with their count when objects are grouped by type, as a database's
+    /// tables are, else one list (the count then beside the connection or database).
     @ViewBuilder private var api: some View {
         let tables = filtered(space.items)
         if !space.schemas.isEmpty { SchemaSwitcherRow(space: space).sidebarLeveled() }
+        if space.session.config.kind == .graphql {
+            Label { Text("Console") } icon: { SidebarSymbolIcon(.code).foregroundStyle(Color.paletteIcon) }
+                .sidebarRow(tag("action:graphql"))
+        }
         if space.itemsError != nil || space.items.isEmpty { listState(empty: L("No tables")) }
-        ForEach(tables) { t in tableRow(t) }
+        if grouped && !space.items.isEmpty {
+            folder("tables", L("Tables"), tables.count) { ForEach(tables) { t in tableRow(t) } }
+        } else {
+            ForEach(tables) { t in tableRow(t) }
+        }
     }
 
     @ViewBuilder private var mongo: some View {
