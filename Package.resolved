@@ -1,13 +1,13 @@
 {
-  "originHash" : "3057be937a7ddced28b6edc7ebc5b1d6fd4dbfb568fbb0f49f4ce3ee66dfb6e7",
+  "originHash" : "03bd90882de701fbba81140c487509c58a611dff05812809ee60acc7b0048aa0",
   "pins" : [
     {
       "identity" : "falciot-core",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/xjrcode/falciot-core.git",
       "state" : {
-        "revision" : "a1c096a36b501716330cca055efb13c59291d02c",
-        "version" : "0.1.0"
+        "revision" : "614355acdf630f40038beca35d273f620823ccc2",
+        "version" : "0.2.0"
       }
     },
     {
