@@ -2,7 +2,56 @@ import Foundation
 
 @MainActor
 enum SelfTestConnectors {
+    private static func failureCases(_ base: String, _ check: (Bool, String) -> Void) {
+        var config = ConnectionConfig()
+        config.kind = .pawrly
+        config.password = "demo-token"
+        for url in ["https://", "ftp://example.org", "http://example.org", "https://user@example.org",
+                    "https://user:pass@example.org", "https://example.org/?q=1", "https://example.org/#fragment",
+                    "https://example.org:99999"] {
+            config.options["service.url"] = url
+            check((try? config.checkedServiceURL()) == nil, "Resilience: invalid endpoint \(url)")
+        }
+        config.options["service.url"] = base
+        let driver = PawrlyDriver(config: config)
+        for key in ["missing", "extra", "duplicate", "empty", "flag", "partial", "rows", "error"] {
+            do {
+                _ = try driver.query("SELECT broken_\(key) FROM demo.items")
+                check(false, "Resilience: Pawrly \(key)")
+            } catch {
+                let expected = key == "partial" ? L("Pawrly returned an incomplete result. Filter the query or add LIMIT.")
+                                                : L("Unexpected Pawrly response.")
+                check(error.localizedDescription == expected, "Resilience: Pawrly \(key)")
+            }
+        }
+        typealias G = GraphQLAPI
+        let replies: [(String, [String: Any])] = [
+            ("no data", [:]), ("scalar data", ["data": 3]), ("empty data", ["data": [String: Any]()]),
+            ("wrong alias", ["data": ["other": true]]), ("null result", ["data": ["result": NSNull()]]),
+            ("invalid errors", ["data": ["result": true], "errors": "failed"]),
+            ("empty message", ["errors": [["message": ""]]]),
+            ("user error", ["data": ["result": ["userErrors": [["message": "invalid"]]]]])
+        ]
+        for (name, reply) in replies {
+            check(G.mutationProblem(reply)?.isEmpty == false, "Resilience: GraphQL mutation \(name)")
+        }
+        let state = G.State(table: "items", after: "last")
+        let pages: [(String, [String: Any])] = [
+            ("repeated cursor", ["nodes": [["id": 1]], "pageInfo": ["hasNextPage": true, "endCursor": "last"]]),
+            ("missing cursor", ["nodes": [["id": 1]], "pageInfo": ["hasNextPage": true]]),
+            ("invalid nodes", ["nodes": "invalid"]), ("invalid edges", ["edges": [["bad": 1]]])
+        ]
+        for (name, reply) in pages {
+            let page = try? G.page(reply, state: state, byID: false, columns: [], first: 1, endpoint: URL(fileURLWithPath: "/"))
+            check(page == nil, "Resilience: GraphQL \(name)")
+        }
+        for sql in ["UPDATE demo.items SET id = 0", "DROP TABLE demo.items"] {
+            check((try? requireReadQuery(sql)) == nil, "Resilience: read-only \(sql)")
+        }
+    }
+
     static func run(_ base: String, _ check: (Bool, String) -> Void) {
+        failureCases(base, check)
         var c = ConnectionConfig()
         c.kind = .odata
         c.password = "demo-token"

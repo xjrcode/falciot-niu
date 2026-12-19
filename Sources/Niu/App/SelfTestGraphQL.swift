@@ -68,7 +68,7 @@ enum SelfTestGraphQL {
               && G.operations("subscription S { e }") == ["subscription"], "GraphQL: the operations of a document")
         check(G.userErrors(["result": ["userErrors": [["field": ["title"], "message": "bad"], ["field": NSNull(), "message": "whole"]]]] as [String: Any])
               == ["title: bad", "whole"], "GraphQL: a payload's user errors")
-        check(G.mutationProblem(["data": ["r": ["userErrors": [] as [Any]]]] as [String: Any]) == nil
+        check(G.mutationProblem(["data": ["result": ["userErrors": [] as [Any]]]] as [String: Any]) == nil
               && G.mutationProblem(["errors": [["message": "no"]]] as [String: Any]) == "no", "GraphQL: whether a mutation was kept")
         if let schema = G.Schema(json: ["__schema": ["queryType": ["name": "Q"],
                                                      "types": [["name": "E", "kind": "ENUM", "enumValues": [["name": "A"]]]]]] as [String: Any]) {

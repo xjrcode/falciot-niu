@@ -632,7 +632,7 @@ final class GraphQLAPI: @unchecked Sendable {
                 throw DBError(errors.isEmpty ? L("The GraphQL API answered something that is not a result.") : errors.map(\.message).joined(separator: "\n"))
             }
             if !errors.isEmpty && Self.value(data, path) == nil { throw DBError(errors.map(\.message).joined(separator: "\n")) }
-            var page = Self.page(Self.value(data, path), state: s, byID: path == ["row"], columns: cols, first: first, endpoint: u)
+            var page = try Self.page(Self.value(data, path), state: s, byID: path == ["row"], columns: cols, first: first, endpoint: u)
             page.statement = doc
             return page
         }
@@ -719,22 +719,34 @@ final class GraphQLAPI: @unchecked Sendable {
     }
 
     /// The rows of a page from what the request gave at its path: one object (a read by id), a connection or a list.
-    static func page(_ found: Any?, state s: State, byID: Bool, columns: [Column], first: Int, endpoint u: URL) -> BusinessCentralDriver.Page {
+    static func page(_ found: Any?, state s: State, byID: Bool, columns: [Column], first: Int, endpoint u: URL) throws -> BusinessCentralDriver.Page {
+        let invalid = DBError(L("Invalid GraphQL page."))
         var objects: [[String: Any]] = []
         var next: URL?
         if byID {
-            if let o = found as? [String: Any] { objects = [o] }
-        } else if let c = found as? [String: Any], c["nodes"] != nil || c["edges"] != nil {
-            objects = (c["nodes"] as? [[String: Any]]) ?? (c["edges"] as? [[String: Any]] ?? []).compactMap { $0["node"] as? [String: Any] }
-            let info = c["pageInfo"] as? [String: Any]
-            if info?["hasNextPage"] as? Bool == true, let cursor = info?["endCursor"] as? String {
+            if let found {
+                guard let row = found as? [String: Any] else { throw invalid }
+                objects = [row]
+            }
+        } else if let c = found as? [String: Any] {
+            if let nodes = c["nodes"] as? [[String: Any]] {
+                objects = nodes
+            } else if let edges = c["edges"] as? [[String: Any]] {
+                objects = try edges.map {
+                    guard let node = $0["node"] as? [String: Any] else { throw invalid }
+                    return node
+                }
+            } else { throw invalid }
+            guard let info = c["pageInfo"] as? [String: Any], let more = info["hasNextPage"] as? Bool else { throw invalid }
+            if more {
+                guard let cursor = info["endCursor"] as? String, !cursor.isEmpty, cursor != s.after else { throw invalid }
                 var n = s
                 n.after = cursor
                 next = address(n, endpoint: u)
             }
         } else {
-            let all = found as? [[String: Any]] ?? []
-            let start = Int(s.after ?? "") ?? 0
+            guard let all = found as? [[String: Any]], first > 0,
+                  let start = Int(s.after ?? "0"), start >= 0 else { throw invalid }
             objects = Array(all.dropFirst(start).prefix(first))
             if start + objects.count < all.count {
                 var n = s
@@ -970,12 +982,18 @@ final class GraphQLAPI: @unchecked Sendable {
     /// Why a mutation's answer is a failure: its errors, or the user errors its payload lists. nil: it was kept.
     /// Pure: tested.
     static func mutationProblem(_ reply: Any) -> String? {
-        let errs = errors(reply)
-        if !errs.isEmpty { return errs.map(\.message).joined(separator: "\n") }
-        guard let data = (reply as? [String: Any])?["data"], !(data is NSNull) else {
-            return L("The GraphQL API answered something that is not a result.")
+        let invalid = L("The GraphQL API answered something that is not a result.")
+        guard let response = reply as? [String: Any] else { return invalid }
+        if let raw = response["errors"] {
+            guard let list = raw as? [[String: Any]] else { return invalid }
+            if !list.isEmpty {
+                let messages = errors(reply).map(\.message).filter { !$0.isEmpty }
+                return messages.isEmpty ? invalid : messages.joined(separator: "\n")
+            }
         }
-        let user = userErrors(data)
+        // Every generated grid mutation uses the alias "result". An absent payload cannot confirm a save.
+        guard let data = response["data"] as? [String: Any], let result = data["result"], !(result is NSNull) else { return invalid }
+        let user = userErrors(result)
         return user.isEmpty ? nil : user.joined(separator: "\n")
     }
 

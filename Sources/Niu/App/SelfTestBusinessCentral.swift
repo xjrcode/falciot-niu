@@ -305,6 +305,19 @@ enum SelfTestBusinessCentral {
             return .json(["columns": [["name": "id", "data_type": "Int64", "nullable": false]]])
         }
         if path == "/v1/sql", r.method == "POST" {
+            let body = String(decoding: r.body, as: UTF8.self)
+            if body.contains("broken_") {
+                var response: [String: Any] = ["columns": ["id"], "rows": [["id": 7]], "truncated": false]
+                if body.contains("broken_missing") { response["rows"] = [["other": 1]] }
+                if body.contains("broken_extra") { response["rows"] = [["id": 1, "other": 2]] }
+                if body.contains("broken_duplicate") { response["columns"] = ["id", "id"] }
+                if body.contains("broken_empty") { response["columns"] = []; response["rows"] = [] }
+                if body.contains("broken_flag") { response["truncated"] = 0 }
+                if body.contains("broken_partial") { response["truncated"] = true }
+                if body.contains("broken_rows") { response["rows"] = "invalid" }
+                if body.contains("broken_error") { response["error"] = ["message": "failed"] }
+                return .json(response)
+            }
             return .json(["columns": ["id", "tag"], "rows": [["id": 7, "tag": NSNull()]],
                           "truncated": String(decoding: r.body, as: UTF8.self).contains("incomplete")])
         }

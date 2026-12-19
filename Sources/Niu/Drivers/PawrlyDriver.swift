@@ -10,6 +10,7 @@ extension ConnectionConfig {
 
     func checkedServiceURL() throws -> URL {
         guard let url = URL(string: serviceRoot), BusinessCentralDriver.secure(url),
+              url.port.map({ (1...65535).contains($0) }) ?? true,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
             throw DBError(L("Enter an HTTPS service URL without credentials or query parameters. HTTP is allowed on localhost."))
         }
@@ -93,11 +94,16 @@ final class PawrlyDriver: SQLDriver, @unchecked Sendable {
         let start = Date()
         if !workspace.isEmpty { return [try local(sql, start: start)] }
         let json = try request(["sql"], sql: sql)
-        guard json["truncated"] as? Bool == false else {
+        guard json["error"] == nil || json["error"] is NSNull,
+              let truncated = json["truncated"] as? NSNumber, CFGetTypeID(truncated) == CFBooleanGetTypeID() else { throw malformed }
+        guard !truncated.boolValue else {
             throw DBError(L("Pawrly returned an incomplete result. Filter the query or add LIMIT."))
         }
-        guard let names = json["columns"] as? [String], Set(names).count == names.count,
+        guard let names = json["columns"] as? [String], !names.isEmpty, Set(names).count == names.count,
               let rows = json["rows"] as? [Object] else { throw malformed }
+        // A missing value must not be presented as an explicit JSON null.
+        let fields = Set(names)
+        guard rows.allSatisfy({ $0.count == fields.count && fields.isSuperset(of: $0.keys) }) else { throw malformed }
         let columns = names.map { name -> ColumnInfo in
             var type = "text"
             if let value = rows.lazy.compactMap({ $0[name] }).first(where: { !($0 is NSNull) }) as? NSNumber {
