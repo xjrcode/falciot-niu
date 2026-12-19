@@ -635,7 +635,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Connection editor
 
-- A sheet: kind (two rows under the headings Databases and SQL over APIs; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
+- A sheet: kind (two rows under the headings Databases and SQL by API; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
   secondary text under "Redis", `DBKind.alsoCovers`, since the kind connects to both: nothing else is named or stored
   for it; every tile is 64 pt tall with its badge and name at the same place from the top), then cards. Connection: name, group (free text with the groups in use as
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
@@ -954,12 +954,25 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - Columns read (the bottom bar's Columns button, before the page arrows; `GridColumnsPopover`, `GridColumns`): a
   popover with a search field ("Search columns", matched as the filter's Column list matches), the column order
   (Table / A–Z, the same control as there) and a checkbox per column (its type dim at the right, a key on the
-  primary key's), in that order; Select All, Select None, "n of N" and Apply (Return) below. Nothing changes until
+  primary key's), in that order; below, one checkbox for all (`Toggle(sources:)`, the system's mixed state: ticked
+  when every column shows, empty when only the columns needed to find a row do, a dash between; a click shows all, or
+  from all leaves out all it may), "n of N" and Apply (Return). The tab strip's SQL and Global SQL buttons are drawn
+  as keys (`keyLook`: the push buttons' fill and edge), so they read as enabled beside them. Nothing changes until
   Apply; closing the popover drops the draft. Apply reads the page again (asking first about unsaved changes, as a
   new page size does) with a SELECT that lists the chosen columns in the chosen order instead of `*`
   (`SQLDialect.selectPage(columns:)`, every SQL engine and BigQuery, each quoting as it quotes; MongoDB collections
   and Redis keys have their own views and no Columns button). Nothing left out in table order reads `SELECT *` as
   before. While columns are left out the button shows "12/45" with the filled symbol.
+- Sort (the bottom bar's Sort button, before Columns; `GridSortButton`, `GridSortPopover`): while a sort holds (a
+  remembered one too) it shows "column ↑" or "↓" with the filled symbol, else just the symbol. Its popover has a
+  search field, the direction (↑ ↓; turning it re-sorts the current column that way), the grid's columns the table
+  can be sorted by (`TableTabModel.sortableColumns`, the current one ticked; a click sorts and closes), a line saying
+  how many can't be sorted or are left out of the grid, and Default Order (`clearSort`). What can't be sorted
+  (`unsortable`): on a GraphQL API what its sortKey has no value for (or descending without `reverse`); on SQL a
+  column whose type has no order (`TableTabModel.sortable(type:dialect:)`: PostgreSQL json, xml and geometric types;
+  SQL Server text, ntext, image, xml, geography, geometry; BigQuery ARRAY, STRUCT/RECORD, JSON, GEOGRAPHY). Those
+  columns are marked in the header too (`GridData.unsortable`: tooltip, Sort items of the title's menu disabled, a
+  click shows why and keeps the rows).
   - Always read: the columns edits and deletes find a row by (`TableTabModel.whereFor`): the primary key, and every
     column of a table without one. They stay ticked and cannot be unticked (tooltip says why); a table without a
     primary key can only change the order (the popover says so). A view is read-only in the tab: any column can be
@@ -1249,7 +1262,11 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   14.7 → 1.1–1.5 ms, on a real 71-column one 33.8 ms, p95 218 ms → 2.4 ms, p95 2.6 ms):
   - rows are reusable views (`GridRowView`, made once and used again as rows scroll in; a new row view per row was
     most of the cost);
-  - the row shows every cell of its row itself, as layers of its own: no view per cell. NSTableView makes a cell for
+  - above 72 columns the row retains layers for the viewport and an extra viewport on each side. Scrolling moves
+    this range and creates layers for entering columns only. Row data remains complete for printing and VoiceOver.
+    Set `NIU_GRID_COLUMNS=180` in the grid-scroll scene to exercise this path. The probe checks row layers as well
+    as live views. Smaller grids keep all their cells rendered.
+  - the row shows cells as its own layers. NSTableView makes a cell for
     every column of every row in view, not only the columns in view: with a view per cell, about 3,000 views (plus
     their buttons) for 60 rows of 50 columns, and each vertical step went through all of them several times in AppKit
     (the window's drag-region walk under the full-size title bar, the layer tree, layout, the scroll's hit test; stack
@@ -1280,7 +1297,21 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
     arrays, NULL-heavy, numerics, timestamps) at 1,000 a page. It prints step and whole run-loop turn times for
     horizontal and vertical steps and for scroll-wheel flings, the cells in view without their text at the end of a
     turn, selecting a row with the Row panel open, scrolling the panel, and vertical steps with the panel open and
-    closed (with how often the panel's views were evaluated meanwhile).
+    closed (with how often the panel's views were evaluated meanwhile). `NIU_TABLE_PERF=erp` adds a third: an ERP
+    record as an API returns it, 300 columns (dates, long text, booleans, decimals, codes; a foreign key on every other
+    one) and 500 rows on one page. `NIU_TABLE_PERF_SAMPLE=1` or `v` repeats the horizontal or vertical steps for about
+    8 s, `NIU_TABLE_PERF_SELECTS` the row selections, so that `sample` can be taken meanwhile.
+  - a row view makes a cell's content (`GridCellContent`) when it first shows or draws it (`GridRowView.cell(_:)`),
+    not all of the row's cells when it is filled: a row of a wide result shows a few dozen of its hundreds of cells,
+    and making them all was most of a vertical step (300 columns: 9.8 ms a 3-row step, 3.3 ms made as needed).
+  - the tab header's controls (`TabHeader`'s trailing views, a table tab's sections in a `ViewThatFits`) are an
+    overlay, and the title leaves them the width they took (measured with `onGeometryChange`). AppKit asks the window's
+    hosting view for its minimum size on every layout, a grid scroll step included, and that pass measured each choice
+    of the `ViewThatFits`: half of a vertical step in a wide table and a third of a row selection. An overlay is not
+    part of its parent's size, so that pass no longer reaches it.
+  - the Row panel draws a long text or a JSON value (`TallValueSummary`) with AppKit (`TallValueText`, an
+    `NSAttributedString` drawn in a view that takes no clicks, kept in a cache of 400): SwiftUI `Text` resolved every
+    colour run of a highlighted JSON value on each selection (40% of selecting a row in the 250-column table).
 - The Row panel draws its fields as summaries (`FieldSummary`: SwiftUI text and shapes, no AppKit view) and gives the
   real editor (text field, value list, menus, the code editor) only to a live field (`RowPanelLive`): the one the
   pointer rests on (after 0.08 s, never while the panel scrolls), the one last clicked, focused or reached with Tab,
@@ -2102,19 +2133,29 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   (`SQLFormatter.sameTokens`): one that would change is left as it is, with a note above the editor. One edit Undo
   takes back.
 - **Completion.** Only the statement under the cursor is read (the others are blanked). Inside a block that runs on a
-  database: that database's tables and columns, in its dialect (none for MongoDB). Elsewhere (a final statement,
+  database: that database's tables and columns, in its dialect; a Business Central or OData block, its options
+  (`ODataCompletion`); a GraphQL block, the schema's fields (`GraphQLCompletion`); a MongoDB block, the shell's
+  completion with that database's collections and each collection's fields (`MongoBlockAssist`, read once each in the
+  background, as the shell does). Engines whose catalog lists tables only (Pawrly, BigQuery) read the columns of the
+  tables a statement names when completion first meets them (`DatabaseSpace.fillColumns`, at most 8 at a time, once
+  each; the next key typed offers them), in query tabs and blocks alike. GraphQL blocks are scanned with their own
+  rules (`#` comments, `"…"` strings), so an apostrophe in a comment does not open a string. Elsewhere (a final statement,
   local blocks): SQLite's, with the blocks of the statement's group as tables, on the text with the `AT @alias` parts
   blanked so the `WITH` reads as plain SQL; in a final statement the whole `WITH` before
   it is blanked too, or SQL completion would take the blocks for CTEs and look for their columns in their bodies. A block's columns are the ones it returned when
   last read as it is now; before that, a guess from its select list (`GlobalSQLColumns`: the names and aliases it
-  lists, `*` and `t.*` from its database's catalog; an expression without an alias is left out). A column list after
+  lists, `*` and `t.*` from its database's catalog; an expression without an alias is left out; a GraphQL block, the
+  fields of the first list its selection reads, `field.sub` for an object as `GraphQLAPI.flatten` does; a MongoDB
+  `db.<c>.find(…)`, the top-level fields of the collection's sample). A column list after
   the block's name wins over both.
 - **Colours.** Only in this editor, `AT` before an `@alias` is a keyword and the `@alias` has a colour of its own.
 - **Saved Global SQL queries** are a list of their own, `global-queries.json` in the app's folder (same format and
   writing rules as `saved-queries.json`), shown in the tab's side pane (the bookmark button). Save Query… saves the
   tab's text under a name; with the name it was opened with, it saves over it. Double-click opens one in the tab.
 - **Guide.** A new tab starts with a short explanation and the open databases' aliases, and a query made from the
-  first three open databases (a table and up to four columns each). Closing the explanation hides it in every later
+  first three open databases (a table and up to four columns each; a GraphQL API's block is a root list without
+  required arguments, preferring customers, orders, products, users or items, with up to four of its scalar fields,
+  `GraphQLAPI.exampleBlock`). Closing the explanation hides it in every later
   tab (`globalSQL.guideHidden` in the settings).
 - **Thank-you note.** Every 10th run that read at least one database and succeeded (the 10th, 20th, 30th…) shows a
   note ("An advanced feature of great value") with Make a Donation (opens the project's donation page in the
@@ -2658,9 +2699,124 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - Checked offline only (the request bodies, paths, the location choice and the error recognition), not against
   BigQuery.
 
+## Read-only connectors
+
+- Steampipe uses the PostgreSQL driver with read-only transactions by default, foreign tables and plugin schemas.
+  Steampipe and Pawrly skip the automatic COUNT after fetching a page. A full page enables Next.
+- DuckDB uses the pinned C API through NiuDuck. The packaged library is opened only from the app's Frameworks
+  folder. Each session has a database handle and a connection. Global SQL reads batches from a materialised result.
+  The connection locks the external-access setting on open. The in-memory connection is independent per block.
+- tools/duckdb.sh compiles the library from DuckDB's pinned source tarball (SHA-256 checked) without CMake:
+  DuckDB's package_build.py lists the sources and unity files, as its language packages use it, and clang builds
+  them in parallel. arm64 only, -Os, with core_functions, parquet, json and httpfs linked in and
+  DUCKDB_DISABLE_EXTENSION_LOAD, so INSTALL, LOAD and autoloading fail and nothing is downloaded. httpfs comes from
+  duckdb-httpfs at the commit DuckDB 1.5.3 pins (its httpfs.cmake), described to package_build.py by a config the
+  script writes (the repository's own lacks the curl client). Its TLS is OpenSSL 3.5 LTS and libcurl (HTTP only),
+  both built from pinned tarballs and linked statically, so the hardened runtime never has to load a foreign
+  library; curl checks servers against /etc/ssl/cert.pem, and OVERRIDE_ENCRYPTION_UTILS gives DuckDB OpenSSL's AES as
+  DuckDB's own builds do. httpfs options (ca_cert_file, s3_*) are settings for SET, not open-time config: the driver
+  locks the configuration on open, so S3 credentials come only from AWS_* variables or public objects. Only the
+  duckdb_* functions load.c binds are exported (the list is read from its BIND lines), so -dead_strip drops the
+  rest: about 28 MB stripped, against 107 MB for the official universal library, and some 5-10% slower on large
+  scans. A stamp (the script, load.c and the clang version) skips the build; CI caches the result by the same files.
+  Binding a new duckdb_* function in load.c rebuilds the library with that function exported.
+- Pawrly reads JSON over HTTP, or invokes the local CLI for a named workspace. The CLI describes the projection
+  and adds a null flag per field because its JSON output represents NULL as an empty string. Both modes cap each
+  result at 100,000 rows and refuse partial results. The CLI receives SQL via standard input.
+- OData shares the BC metadata, table and paging code. Its service root is the entity container, with no company
+  or API family prefix. Authentication is anonymous or bearer. Only GET is supported.
+- GraphQL: see "GraphQL" below.
+- The four connectors are available to Global SQL. MCP run_query stays disabled for them. The BC self-test
+  covers the connectors too. Optional local fixtures use NIU_TEST_PAWRLY (workspace with data.demo),
+  NIU_TEST_STEAMPIPE_PASSWORD (localhost port 29193 with csv.demo) and NIU_TEST_DUCKDB (fixture directory).
+  `docker compose run --rm duckdb` (tools/connectors) also writes out/store.duckdb, a small invented store with keys,
+  foreign keys and a view to try DuckDB by hand, and the same orders and customers as orders.parquet and customers.csv.
+
+## GraphQL
+
+In the sidebar an API connection (Business Central, OData, GraphQL) lists its company picker, its Console (GraphQL)
+and its tables; with Group objects by type on the tables are in a Tables folder with their count, as a database's are,
+else one list with the count beside the connection or database (`SpaceItems.api`).
+
+A `.graphql` connection goes through the API backend (`BusinessCentralDriver`, as OData does), which hands every read
+and write to `GraphQLAPI` (Drivers/GraphQLAPI.swift). No companies, one database (`graphql`). Read-only unless the
+connection's `graphql.mutations` is "1" (Allow mutations) and it is not tagged production (`mutationsAllowed`).
+- Schema: one introspection query per connection (`GraphQLAPI.introspection`, types, fields with their arguments,
+  enum values, interfaces; descriptions left out to keep large schemas small). A server that limits query depth (an
+  error whose message says "depth", as an HTTP error or in a 200 answer without a schema) is read with two shallower
+  queries instead: the types with three levels of type references (`introspectionTypes`) and the fields' arguments
+  with two (`introspectionArgs`), merged by `Type.field` (`mergeArguments`).
+- Tables: each query-root field without required arguments that lists objects: a Relay connection (an object with
+  `pageInfo` and `nodes`, or `edges { node }`, taking `first`) or a plain list. A list is read whole and paged in the
+  app; a connection by `first`/`after`.
+- Columns: the row type's non-deprecated fields without required arguments: scalars and enums as they are (lists of
+  them as JSON), an object field with an `ID` `id` as `<field>.id` (a foreign key when a table lists its type and a
+  root field reads it by id, `product(id:)`, or `node(id:)` with a fragment), any other object one level flattened
+  (`price.amount`). Connections and lists of objects are not columns; they are the "Referenced by" side.
+- A page's request lives in its address: the endpoint with `#niu-page:<base64 JSON State>` (table, columns, query,
+  order, cursor), so `TableTab.reloadAPI`'s page links work unchanged. `Page.statement` carries the GraphQL document
+  for the query log and the tab. Only the shown columns (plus `id`) are selected; `first` is the tab's page size, at
+  most 250 (`GraphQLAPI.maxPageSize`). A table tab starts at the connection's Rows per page (default 50,
+  `BusinessCentralDriver.tablePageSize`); its page menu offers 25, 50, 100, 250 and that size
+  (`TableTabModel.pagePresets`), and a custom size is held to 250 (`tablePageMax`).
+- Filters (`FilterGraphQL`) become the list's `query: String` in the common search syntax: `field:value` (snake
+  case), `-`, `<`, `>`, `<=`, `>=`, `value*`, `field:*`, `OR`. Without a `query` argument any filter is refused.
+  `id:"x"` is read by id instead, and `<field>.id:"x"` lists the parent's own field of this type
+  (`customer(id:) { orders(first:, after:) }`): that is how a link and "Referenced by" open. Counts are not offered
+  (GraphQL has no standard count), so "Referenced by" shows the links without a number.
+- Sort: the list's `sortKey` enum value named like the column (`CREATED_AT`), else the value with the same words in
+  another order, else the one value whose words are all in the column's; descending needs `reverse`. The columns it
+  can't sort (`GraphQLAPI.canSort`) are known before asking: shown in `GridData.unsortable`, their title's tooltip
+  says so and the header menu's Sort items are disabled; a click on such a title shows a notice ("This GraphQL API
+  can't sort …") and keeps the rows and the sort as they were; a remembered sort it can't do is dropped on open.
+- Errors: a field named in an error's path under the rows is remembered as refused for the table and the page is
+  asked again without it (permission-scoped fields); `MAX_COST_EXCEEDED` halves `first` and retries; `THROTTLED`
+  and HTTP 429 say to wait. HTTPS only (or http to this Mac), redirects not followed, the token in `Authorization`
+  (`Bearer` added to a bare token) or in the header the connection names.
+- Global SQL: a block is a GraphQL query sent as it is (a mutation is refused); its rows are the first list of
+  objects in the answer, one level flattened; each column is typed from its values (`GraphQLAPI.jsonType`: Int when
+  every value that is not null is a whole number, Float with a fraction, Boolean, otherwise String), so the final
+  statement compares and sorts numbers as numbers.
+- Console (`GraphQLConsoleTab.swift`, ⌘T or the sidebar's Console row): the selection or the whole document with its
+  variables (a JSON object). `GraphQLAPI.operations` reads which operations the document defines (comments, strings and
+  fragments skipped); a subscription is refused, a mutation only runs where allowed and after a confirmation showing
+  what is sent. The answer shows as rows (its first list of objects) or as JSON; `errors` and any `userErrors` in a
+  mutation's data show as the failure.
+- Completion (`GraphQLCompletion`, pure, on the schema the connection has read, `GraphQLAPI.loadedSchema`; the console
+  reads it once in the background when no read has): the document before the cursor is read as a stack of places
+  (comments and strings skipped). In a selection: its type's fields (deprecated ones left out) and `__typename`; after
+  `... on`, the types it may be. Inside a field's `(`: its arguments, then after `:` what the argument's type takes
+  (enum values, `true`/`false`, the operation's `$variables`, `null` unless required); an input object's fields the
+  same way, also inside lists. In the variable definitions, after `:`, the input types. At the top: `query`,
+  `fragment`, and `mutation` where mutations are allowed (never in a Global SQL block). Choosing a field writes what
+  it needs (`GraphQLCompletion.snippet`), the caret left where to type next (`|`): its required arguments
+  `order(id: |) { id name }`, an object's braces `shop { name | }`, a connection taking `first` without required
+  arguments `products(first: 10) { nodes { id title | } }` (or `edges { node { } }`), never an empty selection (up to
+  two of the row's scalar fields, `GraphQLAPI.leafFields`), and opens the list again inside; nothing is added when `(`
+  or `{` already follows. A document with an empty selection (`nodes { }`) is refused before it is sent, naming the
+  field (`GraphQLAPI.emptySelection`), in the Console and in Global SQL blocks.
+- Return in a code editor (`EditorNewline.plan`, every `CodeEditor` that does not run on Return): the new line keeps
+  the line's indent, two spaces more when the line leaves a `{`, `(` or `[` open before the cursor; a closing one
+  right after the cursor goes to a line of its own (`shop { | }` becomes three lines, the cursor indented between).
+- Writes: `GraphQLAPI.mutation(verb, type:)` finds `<type>Update`/`Create`/`Delete` (or `update<Type>`, …) on the
+  mutation root by name and shape: the id as an `id: ID` argument or a field of its one input-object argument, no
+  other required argument; its payload selects `userErrors`/`errors` (with `field` when it has one) and the row's
+  `id`. A column is editable when the update input takes it (`inputPath`: its own field, a nested input object's field
+  for `seo.title`, `<field>Id` for a link `<field>.id`); the others stay read only (`ColumnDef.extra`). The table tab
+  keeps `graphWrites` (update, create, delete) and is editable only with one of them. A row's change is a `Write` whose
+  `graphql` is the mutation and `body` its variables (typed by the input: Int, Float, Boolean, lists and JSON parsed,
+  the rest as text), shown in Review Changes. `GraphQLAPI.save` sends them one by one: no transaction, so a failure
+  keeps those before it (`SaveOutcome.saved`, marked saved by `WorkspaceModel.applyPending`). A created row's id is
+  read back for Change History, whose restore sends the inverse mutation (`ChangeHistoryTabModel.graphRevert`)
+  without checking the row first (GraphQL rows carry no version).
+- Self-test: `SelfTestGraphQL.pure` always; `.live` and `.writes` against tools/connectors/graphql (graphql-core 3.2.5
+  server with invented store data kept in memory, port 28081, token header X-Access-Token; its mutations take the id
+  inside the input for products and orders and as its own argument for customers) when NIU_TEST_GRAPHQL is set
+  (tools/connectors/test.sh). The write checks put every value back.
+
 ## Business Central
 
-An API read as a database: the connection is under "SQL over APIs" in the connection editor (a second row of kinds, below
+An API read as a database: the connection is under "SQL by API" in the connection editor (a second row of kinds, below
 the databases; `DBKind.apiKinds`), and the sidebar shows it with the shapes of a database. Code:
 `Drivers/BusinessCentralDriver.swift`, `UI/TableTab.swift` (`TableTabModel.api`), `Core/TableFilter.swift`
 (`FilterOData`); the OData and catalogue pieces it shares with Falciot

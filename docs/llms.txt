@@ -1,15 +1,16 @@
 # Niu
 
-> Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV files, BigQuery, Redis and MongoDB. Connections are plain YAML files in a folder the user chooses. No account, no cloud, no telemetry.
+> Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV files, BigQuery, Redis, MongoDB, Steampipe and Pawrly, and for Business Central, OData and GraphQL APIs. Connections are plain YAML files in a folder the user chooses. No account, no cloud, no telemetry.
 
 - Platform: macOS 26 or later, Apple silicon. Signed with a Developer ID and notarised by Apple. Updates itself.
-- Price and licence: free, Apache License 2.0.
+- Price and licence: free, Apache License 2.0. Third-party licences (Sparkle, Yams, LibYAML, DuckDB and its libraries, OpenSSL, curl) in NOTICE.
 - Languages: English, Spanish, Catalan.
 
 ## Features
 
-- Global SQL: with two or more databases open, one query joins them whatever their engine (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, MongoDB). Each `WITH name AT @alias AS ( … )` block runs read-only on its database in that database's own SQL (MongoDB in shell syntax); the final SELECT joins the results on the Mac.
-- Engines: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV and TSV files queried with SQL, BigQuery, Redis (and Valkey), MongoDB. Niu's own drivers; nothing else to install.
+- Global SQL: with two or more databases open, one query joins them whatever their engine (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV, BigQuery, MongoDB, Steampipe, Pawrly, and Business Central, OData and GraphQL APIs). Each `WITH name AT @alias AS ( … )` block runs read-only on its database in that database's own SQL (MongoDB in shell syntax); the final SELECT joins the results on the Mac.
+- SQL by API: Business Central, OData and GraphQL APIs (plus Steampipe's cloud and SaaS plugins and Pawrly workspaces) open as tables read from the API's own schema ($metadata or introspection): browse, filter, sort and follow links; filters, sorting and paging done by the API; edits through Review Changes (Business Central with ETags, GraphQL mutations once allowed, never on Production); Global SQL blocks in the API's own language (an OData GET, a GraphQL query) joined with any open database; completion from the schema and a GraphQL console.
+- Engines: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB (built in, with CSV, Parquet and JSON), CSV and TSV files queried with SQL, BigQuery, Redis (and Valkey), MongoDB, Steampipe and Pawrly. Niu's own drivers; nothing else to install, except the Steampipe service or Pawrly command you already run.
 - Rows: a grid with a row panel, filters without SQL, sorting, paging, foreign keys followed in both directions, column order and chosen columns remembered per table. Export CSV, JSON and SQL INSERT; import CSV with a dry run.
 - Safety: every row edit and structure change is staged and shown as the exact statements in Review Changes before it is saved; saves run in one transaction where the engine allows it.
 - Structure: columns, indexes, keys, triggers, sequences, enum types, view definitions, auto-increment values, table information.

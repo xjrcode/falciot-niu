@@ -3,7 +3,7 @@
 # Falciot Niu
 
 **Niu** (Navigable Insight Utility for databases) is a native database client for macOS. It opens PostgreSQL, MySQL,
-MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis and MongoDB in one Mac app, and keeps your connections as plain
+MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis, MongoDB, DuckDB, Business Central, OData, GraphQL APIs, Steampipe and Pawrly. It keeps connections as plain
 files in a folder you choose: no account, no cloud, no telemetry.
 
 **[Website](https://xjrcode.github.io/falciot-niu/)** · **[Download](https://github.com/xjrcode/falciot-niu/releases/latest)** · [Buy me a coffee](https://buymeacoffee.com/xjrcode)
@@ -19,6 +19,7 @@ files in a folder you choose: no account, no cloud, no telemetry.
 - [SQL editor](#sql-editor)
 - [MongoDB](#mongodb)
 - [Global SQL™: one query, every database](#global-sql-one-query-every-database)
+- [SQL by API: your APIs as tables](#sql-by-api-your-apis-as-tables)
 - [Redis and queues](#redis-and-queues)
 - [Backups and restores](#backups-and-restores)
 - [Connections](#connections)
@@ -43,7 +44,7 @@ A database client can do real damage in one click, so Niu shows what is about to
 
 ## Engines
 
-Each engine is spoken to directly by Niu's own drivers, so there is nothing else to install.
+Niu includes DuckDB. Steampipe and Pawrly use an existing installation or service.
 
 | Engine | What you get |
 | --- | --- |
@@ -55,8 +56,32 @@ Each engine is spoken to directly by Niu's own drivers, so there is nothing else
 | BigQuery | Projects and datasets with a service-account key or your Mac's gcloud sign-in |
 | Redis | Keys of every type with their TTL, a console, Bull and BullMQ queues. Works with Valkey |
 | MongoDB | Collections as cards, as a tree, as JSON or as a table, with a shell, aggregations and indexes |
+| DuckDB | Open a `.duckdb` file or leave the file blank for an in-memory session |
+| Business Central | Microsoft Entra sign-in, API families, companies, entity sets and editable rows ([SQL by API](#sql-by-api-your-apis-as-tables)) |
+| OData | OData v4 service root, XML `$metadata`, optional bearer token, filters and server paging |
+| GraphQL | Any GraphQL API with introspection: its lists as tables, objects as foreign keys, cursor paging ([SQL by API](#sql-by-api-your-apis-as-tables)) |
+| Steampipe | The PostgreSQL endpoint of a Steampipe service and its plugin schemas |
+| Pawrly | A local `pawrly.yaml` workspace or a server with the JSON v1 API |
 
 Several databases of one server open side by side, each with its own tabs.
+
+### Read-only sources
+
+DuckDB, Steampipe and Pawrly join other sources in Global SQL. Use credentials with read access only.
+A provider can call another service even when the query is a SELECT. Apply filters inside each block to reduce traffic.
+
+- **DuckDB** opens files in read-only mode. Enable external access on that connection to read other files, for example
+  `SELECT * FROM read_parquet('/path/sales.parquet')`. Enable it only for trusted queries. Niu's DuckDB has CSV, Parquet,
+  JSON and httpfs built in and loads no other extensions: with external access on it reads `https://` and `s3://` URLs
+  too (public objects, or credentials from the AWS_* environment variables; HTTPS is verified against
+  `/etc/ssl/cert.pem`).
+- **Steampipe** uses the plugins you configure. Run `steampipe service start --database-listen local` and use the
+  connection details from `steampipe service status --show-password`. The usual port is 9193.
+- **Pawrly 0.1.0** uses the installed `pawrly` CLI. Choose a trusted local `pawrly.yaml` and use a SELECT or WITH query.
+  Niu runs the CLI in the workspace folder. For servers providing JSON at `/v1/tables` and `/v1/sql`, leave the file
+  blank and enter the server URL and optional bearer token. A truncated response stops the query.
+
+Business Central, OData and GraphQL APIs have their own section: [SQL by API](#sql-by-api-your-apis-as-tables).
 
 ## Rows
 
@@ -121,35 +146,99 @@ collection from one server to another with every type, `_id` and index.
 
 ## Global SQL™: one query, every database
 
-With two or more databases open, a Global SQL™ tab joins them in one query, whatever their engine: PostgreSQL, MySQL,
-MariaDB, SQL Server, SQLite, CSV, BigQuery and MongoDB. Each block of a `WITH` runs on its own database, in that
-database's own SQL, and the final `SELECT` joins the results on your Mac. Nothing to export, nothing to import.
+With two or more supported sources open, a Global SQL™ tab joins them in one query. Each block runs on its source
+using SQL, MongoDB shell syntax, a GraphQL query or an OData GET. The final `SELECT` joins the results on your Mac.
+Nothing to export, nothing to import.
 
-![Global SQL: one query joining MongoDB, PostgreSQL, MySQL and a CSV file](docs/img/global-sql-light.png)
+Global SQL reads PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, MongoDB and DuckDB, and every
+[SQL by API](#sql-by-api-your-apis-as-tables) source: Business Central, OData, GraphQL, Steampipe and Pawrly.
+
+![Global SQL: one query joining PostgreSQL, MySQL, MongoDB and a GraphQL API](docs/img/global-sql-light.png)
 
 ```sql
 WITH
   clients AT @shop AS (      -- PostgreSQL
-    SELECT id, name, country FROM customers
+    SELECT id, name, email, country FROM customers
   ),
   invoices AT @billing AS (   -- MySQL
-    SELECT customer_id, total FROM invoices
+    SELECT customer_id, SUM(total) AS spent FROM invoices GROUP BY customer_id
   ),
   signups AT @events AS (    // MongoDB
     db.events.find({ kind: "signup" }, { _id: 0, user_id: 1, signed_at: 1 })
+  ),
+  web AT @store AS (         # GraphQL
+    { orders(first: 250) { nodes { name customer { email } } } }
   )
-SELECT c.name, c.country, s.signed_at, SUM(i.total) AS spent
+SELECT c.name, c.country, s.signed_at, i.spent, COUNT(w.name) AS web_orders
 FROM clients c
 JOIN signups s ON s.user_id = c.id
 LEFT JOIN invoices i ON i.customer_id = c.id
+LEFT JOIN web w ON w."customer.email" = c.email
 GROUP BY c.id
-ORDER BY spent DESC
+ORDER BY i.spent DESC
 ```
 
 - **Name the database.** `name AT @alias AS ( … )` runs the block on that open database, in its own dialect. Aliases
   come from the connections' names and the tab's guide lists them; a block without one is a plain CTE.
 - **MongoDB in shell syntax.** A block can be a `find`, `findOne`, `aggregate`, `countDocuments` or `distinct`,
   written as in the shell. Each top-level field becomes a column.
+- **APIs in their own language.** A GraphQL block is a query, a Business Central or OData block a `GET` with its
+  options, and a Steampipe or Pawrly block plain SQL over its tables.
+- **Read once.** Each block's rows are kept until its text changes, so the final `SELECT` can be reworked without
+  asking the sources again.
+
+## SQL by API: your APIs as tables
+
+> [!TIP]
+> **APIs that read like a database.** Business Central, OData and GraphQL APIs open in Niu as tables you browse,
+> filter, sort, follow and edit, their columns and links read from the API's own schema. Steampipe brings the APIs of
+> cloud services and SaaS tools as SQL tables, and Pawrly the sources of its workspace. In a Global SQL™ tab a block
+> reads each API in its own language, and the final `SELECT` joins it with any database or file you have open. No
+> export, no sync job, no copy of the data.
+
+![SQL by API: a public GraphQL API's countries opened as a table](docs/img/api-table-light.png)
+
+```sql
+WITH
+  orders AT @store AS (    # GraphQL
+    { orders(first: 250, query: "financial_status:paid") { nodes { name total { amount } customer { email } } } }
+  ),
+  ledger AT @erp AS (
+    GET customers?$select=number,email,balanceDue&$filter=balanceDue gt 0
+  )
+SELECT o.name, l.number, o."total.amount", l.balanceDue
+FROM orders o
+JOIN ledger l ON l.email = o."customer.email"
+```
+
+- **Tables from the schema.** The `$metadata` of Business Central and OData, or a GraphQL API's introspection, gives
+  the tables, columns, types, enum values and links. Small objects are flattened (`total.amount`); an object with an
+  id is a link (`customer.id`) you follow to its row, and back through the parent's own list (a customer's orders).
+- **The API does the work.** Filters and sorting become `$filter` and `$orderby`, or a GraphQL list's `query` search
+  (`status:active created_at:>2026-01-01`) and `sortKey`. Pages follow the server's own paging (`@odata.nextLink`,
+  GraphQL cursors) and ask only for the columns on screen.
+- **Edits, reviewed first.** Business Central rows are saved with their ETag and kept in Change History. A GraphQL
+  API's rows can be edited, added and deleted once you turn on **Allow mutations** in the connection (never on one
+  tagged production), when the API has mutations named after the type (`productUpdate` or `updateProduct`,
+  `…Create`, `…Delete`): one mutation per row, listed in Review Changes, with the API's `userErrors` shown as the
+  failure.
+- **Global SQL blocks in the API's language.** A Business Central or OData block is a GET
+  (`GET Products?$select=ID,Name&$filter=ID gt 10`), every page up to the row limit; a GraphQL block is a query, its
+  rows the first list in the answer, its columns typed from the values. Blocks complete tables, options, fields,
+  arguments and values from the API's schema, and the final `SELECT` completes the blocks' columns.
+- **A console for GraphQL.** The connection's Console runs any query, with variables and completion: choosing a
+  field writes its required arguments and braces, with the cursor where to type next. With mutations allowed it runs
+  the mutations you type too, each after a confirmation.
+- **Steampipe and Pawrly.** A Steampipe service's plugins (cloud accounts, GitHub, your SaaS tools) and a Pawrly
+  workspace's sources show as schemas and tables, read-only, with SQL completion and Global SQL blocks.
+
+![SQL by API: a GraphQL API and a stock count file joined in one query](docs/img/api-sql-light.png)
+
+Connecting: **Business Central** signs in with Microsoft Entra and lets you pick the API family (the standard v2.0 or
+your own) and the company. **OData** takes the service root without `/$metadata` and an optional bearer token; use
+HTTPS, or HTTP on localhost. **GraphQL** takes the API's address and a token, sent as `Bearer` in `Authorization` or
+in the header you name (such as `X-Access-Token`). Use credentials with no more access than you need, and filter
+inside each block: an API may count every request.
 
 ## Redis and queues
 
@@ -214,7 +303,9 @@ You need macOS 26 with Xcode 26 or later.
 ./build-app.sh
 ```
 
-That leaves `build/Niu.app`. To run the checks:
+The build downloads DuckDB's pinned source release, verifies its SHA-256, compiles a small arm64 library from it, with OpenSSL
+and curl built from their pinned releases for httpfs (about five minutes the first time, then reused), and signs it inside `build/Niu.app`.
+For a standalone `swift build`, run `sh tools/duckdb.sh` first to enable DuckDB. Run the checks with
 
 ```bash
 make test
@@ -225,8 +316,7 @@ How each part of the app behaves is written down in [MECHANICS.md](MECHANICS.md)
 ## Privacy
 
 No account, no analytics, no crash reporting. Connections are YAML files in a folder you choose, and saved passwords
-are encrypted. Besides the databases you connect to, the only network traffic is the update check, and only if you
-allow it: once a day, one request to GitHub carrying Niu's version and your language ([MECHANICS.md](MECHANICS.md),
+are encrypted. Connectors may contact their configured APIs, plugins and data sources. DuckDB never downloads extensions. If you allow update checks, Niu sends once a day one request to GitHub carrying Niu's version and your language ([MECHANICS.md](MECHANICS.md),
 "Updates").
 
 ## Support
@@ -237,7 +327,8 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 ## Licence
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of Sparkle, Yams and LibYAML. Falciot Niu is an
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of the software Niu includes: Sparkle, Yams and LibYAML, and DuckDB
+with the libraries built into it, among them OpenSSL and curl. Falciot Niu is an
 independent project, not affiliated with any of the database engines, companies or products mentioned on this page.
 
 Global SQL™ was designed by xjrcode for Falciot Niu.\
@@ -245,8 +336,8 @@ Technical specification © 2026 xjrcode.\
 [Safe Creative #2612187984264](https://www.safecreative.org/work/2612187984264-global-sql) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 PostgreSQL is a trademark of the PostgreSQL Community Association of Canada. MySQL is a trademark of Oracle Corporation.
-MariaDB is a trademark of MariaDB plc. SQL Server is a trademark of Microsoft Corporation. BigQuery is a trademark of Google LLC.
-Redis is a trademark of Redis Ltd. MongoDB is a trademark of MongoDB, Inc. TablePlus is a trademark of TablePlus Inc.
+MariaDB is a trademark of MariaDB plc. SQL Server, Dynamics 365 Business Central and Microsoft Entra are trademarks of Microsoft Corporation. BigQuery is a trademark of Google LLC.
+Redis is a trademark of Redis Ltd. MongoDB is a trademark of MongoDB, Inc. DuckDB is a trademark of the DuckDB Foundation. TablePlus is a trademark of TablePlus Inc.
 DBeaver is a trademark of DBeaver Corp. Studio 3T is a trademark of 3T Software Labs. Claude is a trademark of Anthropic, PBC.
 Apple, Mac and macOS are trademarks of Apple Inc. GitHub is a trademark of GitHub, Inc. All other names are the property of their
 respective owners and are used only to describe compatibility.
