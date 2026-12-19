@@ -532,6 +532,42 @@ enum SelfTestBusinessCentral {
         check(m.foreignKeys.incoming.contains { $0.table.name == "salesOrders" && $0.columns == ["customerId"] },
               "bc: the customers' incoming key from the orders (\(m.foreignKeys.incoming.map(\.table.name)))")
 
+        // A relation pointing at another column (a document number) also marks the row's key, which lists them all.
+        var lg = GridData(columns: [ColumnInfo(name: "systemId", typeName: "Edm.Guid"), ColumnInfo(name: "no", typeName: "Edm.String")], rows: [])
+        var lfks = TableForeignKeys()
+        lfks.incoming = [ForeignKey(name: "header", table: TableRef(schema: nil, name: "lines", kind: .table), columns: ["documentNo"],
+                                    refTable: TableRef(schema: nil, name: "headers", kind: .table), refColumns: ["no"])]
+        TableTabModel.markLinks(&lg, lfks, rowKey: ["systemId"])
+        var lg2 = lg
+        TableTabModel.markLinks(&lg2, TableForeignKeys(), rowKey: ["systemId"])
+        check(lg.inLinks == [0, 1] && lg2.inLinks.isEmpty, "bc: the row's key carries the incoming mark when something points at the row (\(lg.inLinks))")
+
+        // Global SQL: a block on Business Central completes from the $metadata.
+        var oc = SchemaCatalog()
+        oc.tables = [.init(schema: nil, name: "customers", isView: false, columns: ["id", "displayName", "blocked", "taxable"]),
+                     .init(schema: nil, name: "salesOrders", isView: false, columns: ["id", "customerId"])]
+        oc.values[SchemaCatalog.valuesKey(nil, "customers", "blocked")] = .init(labels: ["_x0020_", "Ship", "All"])
+        oc.values[SchemaCatalog.valuesKey(nil, "customers", "taxable")] = .init(boolean: true)
+        oc.relations["customers"] = ["salesOrders"]
+        func oTexts(_ t: String) -> [String] { ODataCompletion.suggest(text: t, cursor: t.utf16.count, catalog: oc)?.items.map(\.text) ?? [] }
+        let oTable = oTexts("GET cus"), oOpts = oTexts("GET customers?"), oSel = oTexts("customers?$select=id,dis")
+        let oOps = oTexts("customers?$filter=blocked "), oEnum = oTexts("customers?$filter=blocked eq "), oIn = oTexts("customers?$filter=blocked eq 'Sh")
+        let oBool = oTexts("customers?$top=5&$filter=taxable eq "), oAnd = oTexts("customers?$filter=taxable eq true "), oOrd = oTexts("customers?$orderby=id ")
+        let oExp = oTexts("customers?$expand="), oStart = oTexts("customers?$filter=")
+        let oR = ODataCompletion.suggest(text: "customers?$filter=blocked eq 'Sh", cursor: 32, catalog: oc)
+        check(oTable == ["customers"] && oOpts.first == "$filter=" && oSel == ["displayName"] && oOps.first == "eq"
+              && oEnum == ["'_x0020_'", "'Ship'", "'All'"] && oIn == ["Ship"] && oR?.range == NSRange(location: 30, length: 2)
+              && oBool == ["true", "false"] && oAnd == ["and", "or"] && oOrd == ["asc", "desc"] && oExp == ["salesOrders"]
+              && oStart.contains("displayName") && oStart.contains("contains(") && oR?.odata == true,
+              "bc: Global SQL completes a block's table, options, columns, operators and values (\(oTable) \(oSel) \(oEnum) \(oIn) \(oOrd))")
+        check(ODataCompletion.columns("GET customers?$select=id,displayName&$top=3", catalog: oc) == ["id", "displayName"]
+              && ODataCompletion.columns("customers", catalog: oc) == ["id", "displayName", "blocked", "taxable"],
+              "bc: a block's columns for the final statement: its $select, else its table's")
+        let sc = try? m.api?.schemaCatalog("api/v2.0")
+        let scCustomers = sc?.tables.first { $0.name == "customers" }
+        check(scCustomers?.columns.contains("displayName") == true && sc?.relations["customers"]?.contains("salesOrders") == true,
+              "bc: the API's catalog for Global SQL: tables, columns and relations (\(sc?.tables.map { $0.name } ?? []))")
+
         // The change history records what Business Central kept.
         if SecretStore.keys == nil { try? SecretStore.use(key: "selftest-key-ABCDE-12345") }
         ChangeHistoryStore.shared.enabled = true

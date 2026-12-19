@@ -352,6 +352,26 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     /// The same members as the `$metadata` names them: what a filter or a write must send.
+    /// What Global SQL completes in a block on this API: its tables with their columns, a boolean's and an enum's values
+    /// (the members as the `$metadata` names them, which is what a `$filter` sends), and each table's relations.
+    func schemaCatalog(_ database: String) throws -> SchemaCatalog {
+        let f = family(database)
+        let c = try catalog(f)
+        var cat = SchemaCatalog()
+        for t in c.targets(webServices: f.isWebServices) {
+            guard let type = c.entityType(t.type) else { continue }
+            cat.tables.append(SchemaCatalog.Table(schema: nil, name: t.name, isView: false, columns: type.properties.map(\.name)))
+            let enums = Self.enumMembers(Entity(target: t, type: type, catalog: c))
+            for p in type.properties {
+                let key = SchemaCatalog.valuesKey(nil, t.name, p.name)
+                if p.type == "Edm.Boolean" { cat.values[key] = .init(boolean: true) } else if let m = enums[p.name] { cat.values[key] = .init(labels: m) }
+            }
+            if !type.navigation.isEmpty { cat.relations[t.name.lowercased()] = type.navigation.map(\.name) }
+        }
+        cat.tables.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return cat
+    }
+
     func enumMembers(_ database: String, _ name: String) throws -> [String: [String]] {
         Self.enumMembers(try entity(database, name))
     }

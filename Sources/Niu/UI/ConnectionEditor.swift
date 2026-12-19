@@ -17,6 +17,10 @@ struct ConnectionEditor: View {
     static var screenshotShowsSSH = false
 
     enum TestState: Equatable { case idle, running, ok(String), failed(String) }
+    /// Business Central: the APIs the environment has, offered in the API field (read by Test, or when an existing
+    /// connection with its secret opens).
+    @State private var apiFamilies: [String] = []
+    @State private var readingFamilies = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -254,7 +258,22 @@ struct ConnectionEditor: View {
                 FieldRow(L("API")) {
                     TextField("", text: $config.database, prompt: Text("Optional: the API opened first, e.g. api/v2.0"))
                         .textFieldStyle(.roundedBorder)
+                    Menu {
+                        if apiFamilies.isEmpty {
+                            Button(readingFamilies ? L("Reading the APIs…") : L("Read the APIs from Business Central")) { readFamilies() }
+                                .disabled(readingFamilies)
+                        } else {
+                            Button("The standard API (first)") { config.database = "" }
+                            Divider()
+                            ForEach(apiFamilies, id: \.self) { f in Button(f) { config.database = f } }
+                        }
+                    } label: {
+                        if readingFamilies { ProgressView().controlSize(.small) } else { Image(systemName: "chevron.down") }
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help(L("The APIs of this environment (read with the connection's sign-in)"))
                 }
+                .onAppear { if !isNew && !config.password.isEmpty && apiFamilies.isEmpty { readFamilies() } }
             }
             EditorCard(title: L("App registration (Microsoft Entra)")) {
                 FieldRow(L("Client ID")) {
@@ -462,6 +481,21 @@ struct ConnectionEditor: View {
         return p.url?.path
     }
 
+    /// Signs in with the fields as they are and lists the environment's APIs for the API field. A failure leaves the
+    /// list empty (Test says why).
+    private func readFamilies() {
+        guard config.kind == .businesscentral, !readingFamilies else { return }
+        readingFamilies = true
+        let c = finalized
+        Task {
+            let s = DBSession(config: c)
+            defer { s.close(); readingFamilies = false }
+            guard (try? await s.connect()) != nil, case .api(let d) = s.backend,
+                  let f = try? await s.perform({ try d.families() }) else { return }
+            apiFamilies = f.map(\.path)
+        }
+    }
+
     private func test() {
         testState = .running
         let c = finalized
@@ -483,6 +517,7 @@ struct ConnectionEditor: View {
                 case .api(let d):
                     let companies = (try? await s.perform { try d.companies() }) ?? []
                     info += " · " + String(format: L("%d companies"), companies.count)
+                    if let f = try? await s.perform({ try d.families() }) { apiFamilies = f.map(\.path) }
                 }
                 s.close()
                 testState = .ok(info)

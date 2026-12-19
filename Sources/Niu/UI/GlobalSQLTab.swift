@@ -520,6 +520,11 @@ final class GlobalSQLModel {
         let open = byAlias()
         if let (body, start, alias) = Self.block(at: cursor, in: text, rules: { open[$0.lowercased()]?.rules }) {
             guard let src = open[alias.lowercased()], src.kind != .mongo else { return nil }
+            if src.kind.isAPI {
+                guard var r = ODataCompletion.suggest(text: body, cursor: cursor - start, catalog: src.catalog) else { return nil }
+                r.range.location += start
+                return r
+            }
             guard var r = SQLCompletion.suggest(text: body, cursor: cursor - start, catalog: src.catalog,
                                                 dialect: GlobalSQLSource.dialect(src.kind)) else { return nil }
             r.range.location += start
@@ -551,7 +556,11 @@ final class GlobalSQLModel {
             if cols.isEmpty, let l = loaded[b.name.lowercased()], l.body == b.body { cols = l.readColumns }
             if cols.isEmpty {
                 if let a = b.alias {
-                    if let src = open[a.lowercased()], src.kind != .mongo { cols = GlobalSQLColumns.guess(b.body, catalog: src.catalog) }
+                    if let src = open[a.lowercased()], src.kind.isAPI {
+                        cols = ODataCompletion.columns(b.body, catalog: src.catalog)
+                    } else if let src = open[a.lowercased()], src.kind != .mongo {
+                        cols = GlobalSQLColumns.guess(b.body, catalog: src.catalog)
+                    }
                 } else {
                     cols = GlobalSQLColumns.guess(b.body, catalog: cat)
                 }

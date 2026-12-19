@@ -821,3 +821,120 @@ enum GlobalSQLColumns {
         return out
     }
 }
+
+/// What a Global SQL block on Business Central completes (`GET customers?$filter=…`): the API's tables before the
+/// `?`; the query options after it; in `$select` and `$orderby` the table's columns (then `asc`/`desc`); in `$expand`
+/// its relations; in `$filter` its columns, then the operators, then a boolean's or an enum's values (in quotes, as
+/// the `$metadata` names them), then `and`/`or`. Names match what was typed, case-insensitive, at their start first,
+/// then anywhere. Pure: tested.
+enum ODataCompletion {
+    static let options = ["$filter=", "$select=", "$orderby=", "$expand=", "$top=", "$count=true", "$schemaversion="]
+    static let operators = ["eq", "ne", "gt", "ge", "lt", "le"]
+    static let functions = ["contains(", "startswith(", "endswith(", "not "]
+
+    static func suggest(text: String, cursor: Int, catalog: SchemaCatalog) -> SQLCompletion.Result? {
+        let u = Array(text.utf16)
+        guard cursor >= 0, cursor <= u.count else { return nil }
+        let before = String(decoding: u[..<cursor], as: UTF16.self)
+        // What is typed of the word: letters, digits, `_` and `$`.
+        var start = cursor
+        while start > 0, let s = Unicode.Scalar(u[start - 1]), CharacterSet.alphanumerics.contains(s) || s == "_" || s == "$" { start -= 1 }
+        let prefix = String(decoding: u[start..<cursor], as: UTF16.self)
+        let head = String(decoding: u[..<start], as: UTF16.self)
+        func result(_ items: [SQLCompletion.Suggestion], open: Bool = true, from: Int? = nil, typed: String? = nil) -> SQLCompletion.Result? {
+            let p = typed ?? prefix
+            let lower = p.lowercased()
+            let ranked = items.filter { p.isEmpty || $0.text.lowercased().hasPrefix(lower) }
+                + items.filter { !p.isEmpty && !$0.text.lowercased().hasPrefix(lower) && $0.text.lowercased().contains(lower) }
+            guard !ranked.isEmpty else { return nil }
+            let at = from ?? start
+            var r = SQLCompletion.Result(range: NSRange(location: at, length: cursor - at), items: Array(ranked.prefix(SQLCompletion.maxItems)),
+                                         prefix: p, qualified: false)
+            r.values = open
+            r.odata = open
+            return r
+        }
+        // The table, before the `?` (after an optional `GET`).
+        guard let q = before.firstIndex(of: "?") else {
+            var t = head.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.uppercased() == "GET" { t = "" }
+            guard t.isEmpty else { return nil }
+            return result(catalog.tables.map { .init(text: $0.name, kind: .table) }, open: false)
+        }
+        let tableName = before[..<q].trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"(?i)^GET\s+"#, with: "", options: .regularExpression)
+        let table = catalog.tables.first { $0.name.caseInsensitiveCompare(tableName) == .orderedSame }
+        let columns = table?.columns ?? []
+        func cols() -> [SQLCompletion.Suggestion] { columns.map { .init(text: $0, kind: .column, detail: table?.name ?? "") } }
+        func values(_ c: String) -> SchemaCatalog.ColumnValues? { table.flatMap { catalog.values[SchemaCatalog.valuesKey(nil, $0.name, c)] } }
+        // The option the cursor is in: after the last `&` outside quotes.
+        let query = String(before[before.index(after: q)...])
+        var segStart = query.startIndex
+        var quoted = false
+        for i in query.indices {
+            if query[i] == "'" { quoted.toggle() } else if query[i] == "&" && !quoted { segStart = query.index(after: i) }
+        }
+        let segment = String(query[segStart...])
+        guard let eq = segment.firstIndex(of: "=") else {
+            return result(options.map { .init(text: $0, kind: .keyword) })
+        }
+        let name = segment[..<eq].lowercased()
+        let value = String(segment[segment.index(after: eq)...])
+        let last = { (s: String) in s.components(separatedBy: ",").last ?? "" }
+        switch name {
+        case "$select":
+            return result(cols())
+        case "$expand":
+            return result((table.flatMap { catalog.relations[$0.name.lowercased()] } ?? []).map { .init(text: $0, kind: .table) })
+        case "$orderby":
+            let item = last(value).trimmingCharacters(in: .whitespaces)
+            if item.contains(" ") || (prefix.isEmpty && !item.isEmpty && value.hasSuffix(" ")) {
+                return result(["asc", "desc"].map { .init(text: $0, kind: .keyword) })
+            }
+            return result(cols())
+        case "$count":
+            return result(["true", "false"].map { .init(text: $0, kind: .value) })
+        case "$filter":
+            break
+        default:
+            return nil
+        }
+        // In quotes: the values of the column compared (an enum's members).
+        if value.filter({ $0 == "'" }).count % 2 == 1, let open = value.lastIndex(of: "'") {
+            let inside = String(value[value.index(after: open)...])
+            let lead = value[..<open].trimmingCharacters(in: .whitespaces)
+            let words = lead.split(whereSeparator: \.isWhitespace)
+            guard words.count >= 2, operators.contains(words[words.count - 1].lowercased()) else { return nil }
+            let labels = values(String(words[words.count - 2]).trimmingCharacters(in: CharacterSet(charactersIn: "(")))?.labels ?? []
+            return result(labels.map { .init(text: $0, kind: .value) }, from: cursor - inside.utf16.count, typed: inside)
+        }
+        let typedBefore = String(value.dropLast(prefix.count))
+        let words = typedBefore.split(whereSeparator: { $0.isWhitespace || $0 == "(" }).map(String.init)
+        let previous = words.last ?? ""
+        let lowerPrev = previous.lowercased()
+        if previous.isEmpty || ["and", "or", "not"].contains(lowerPrev) || typedBefore.hasSuffix("(") {
+            return result(cols() + functions.map { .init(text: $0, kind: .function) })
+        }
+        if columns.contains(previous) {
+            return result(operators.map { .init(text: $0, kind: .keyword) })
+        }
+        if operators.contains(lowerPrev), words.count >= 2 {
+            let v = values(words[words.count - 2])
+            if v?.boolean == true { return result(["true", "false"].map { .init(text: $0, kind: .value) }) }
+            if let l = v?.labels, !l.isEmpty { return result(l.map { .init(text: "'\($0)'", kind: .value) }) }
+            return nil
+        }
+        return result(["and", "or"].map { .init(text: $0, kind: .keyword) }, open: prefix.isEmpty ? typedBefore.hasSuffix(" ") : true)
+    }
+
+    /// The columns a block returns, for completion in the final statement: those its `$select` names, else every
+    /// column of its table.
+    static func columns(_ body: String, catalog: SchemaCatalog) -> [String] {
+        guard let (table, query) = try? BusinessCentralDriver.blockRequest(body) else { return [] }
+        let q = query.removingPercentEncoding ?? query
+        for part in q.components(separatedBy: "&") where part.lowercased().hasPrefix("$select=") {
+            return part.dropFirst(8).components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        return catalog.tables.first { $0.name.caseInsensitiveCompare(table) == .orderedSame }?.columns ?? []
+    }
+}

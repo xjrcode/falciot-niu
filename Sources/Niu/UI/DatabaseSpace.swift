@@ -210,6 +210,16 @@ final class DatabaseSpace: Identifiable {
 
     /// Reads the schema catalog for completion, on this space's session (logged as the app's own query).
     func loadCatalog() {
+        if case .api(let d) = session.backend {
+            // Business Central: the `$metadata`'s tables, columns and relations (Global SQL's blocks).
+            catalogGeneration += 1
+            let generation = catalogGeneration, db = name
+            Task {
+                guard let c = try? await session.perform(origin: .app, { try d.schemaCatalog(db) }) else { return }
+                if generation == catalogGeneration { catalog = c }
+            }
+            return
+        }
         guard case .sql(let d) = session.backend else { return }
         catalogGeneration += 1
         let generation = catalogGeneration, schema = currentSchema

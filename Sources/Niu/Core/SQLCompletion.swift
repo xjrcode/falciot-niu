@@ -43,6 +43,8 @@ enum SQLCompletion {
         var qualified: Bool
         /// The list leads with a column's values (after `status = `, inside its quotes): shown without a word typed.
         var values = false
+        /// A Business Central block: the list also opens right after `?`, `&`, `=` and `,` (`ODataCompletion`).
+        var odata = false
     }
 
     static let maxItems = 80

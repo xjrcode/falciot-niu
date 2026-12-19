@@ -34,6 +34,8 @@ struct SchemaCatalog: Sendable, Equatable {
     }
     /// By `valuesKey(schema, table, column)`.
     var values: [String: ColumnValues] = [:]
+    /// Business Central: each table's relations (navigation properties), by lowercased table name, for `$expand`.
+    var relations: [String: [String]] = [:]
 
     static func valuesKey(_ schema: String?, _ table: String, _ column: String) -> String {
         [(schema ?? ""), table, column].map { $0.lowercased() }.joined(separator: "\u{1f}")

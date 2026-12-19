@@ -2677,7 +2677,9 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token` with the scope
   `https://api.businesscentral.dynamics.com/.default`, kept until a minute before it expires. Advanced: another root
   (`bc.root`, for an on-premises server), the API opened first (the Database field, `config.database`, e.g.
-  `api/<publisher>/<group>/v2.0`; one the environment does not list falls back to the first, the standard API), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
+  `api/<publisher>/<group>/v2.0`; one the environment does not list falls back to the first, the standard API; the
+  arrow beside it lists the environment's APIs, read with the fields as they are, or by Test, or when an existing
+  connection opens), token URL (`bc.tokenURL`), scope (`bc.scope`) and rows per page
   (`bc.pageSize`, 500), the read-only replica (`bc.readReplica`, "1"), extra headers (`bc.headers`, one `Name: value`
   a line) and extra query parameters (`bc.params`, one `name=value` a line, e.g. `$schemaversion=2.1`). The extra
   headers and parameters go with every request; a header Niu sets itself (Authorization, Accept, Content-Type,
@@ -2731,12 +2733,18 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   - Relations: a single-valued navigation property is a foreign key, its columns from its `ReferentialConstraint` or,
     without one, the `<navigation>Id` property of a one-column key (`BusinessCentralDriver.link`); outgoing keys are
     the table's own, incoming ones the other entity types' navigations to it. The Row panel's arrows follow them
-    either way (the target tab opens filtered), and "Referenced by" counts with `$top=0&$count=true`.
+    either way (the target tab opens filtered), and "Referenced by" counts with `$top=0&$count=true`. In the grid the
+    incoming mark also sits in the row's key (`TableTabModel.apiRowKey`), whose menu lists every relation pointing at
+    the row: they often point at another column (a document number) while the key is the first column.
 - Choosing another company in the sidebar reads the open tabs' first page again in that company.
 - Global SQL reads it: a block is `GET <table>?<options>` (`WITH c AT @bc AS (GET customers?$filter=balance gt 0)`),
   read in the open family and company, every page up to the row limit; any other method is refused before a request.
   The options are percent-encoded once (what is already encoded stays so). Column types come from `$metadata`
-  (`BusinessCentralDriver.typeClass`).
+  (`BusinessCentralDriver.typeClass`). Completion in a block (`ODataCompletion`) comes from the space's catalog, read
+  from `$metadata` (`BusinessCentralDriver.schemaCatalog`): the tables before the `?`; then the options; the columns in
+  `$select`, `$orderby` (then `asc`/`desc`) and `$filter` (then the operators, a boolean's or an enum's values as the
+  `$metadata` names them, then `and`/`or`); the relations in `$expand`. The list opens after `?`, `&`, `=` and `,` too.
+  In the final statement a block's columns are those its `$select` names, else its table's.
 - The MCP server's `list_tables` lists the families, companies and tables, `describe_table` an entity's columns, key
   and relations; `run_query` does not read it.
 - Not offered: query tabs, Export and Import of rows, backups, SSH tunnels.

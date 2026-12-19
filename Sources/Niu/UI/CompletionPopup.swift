@@ -158,8 +158,8 @@ final class CompletingTextView: NSTextView {
         if typed.unicodeScalars.count == 1, let ch = typed.unicodeScalars.first,
            ch == "." || ch == "_" || CharacterSet.alphanumerics.contains(ch) {
             refresh(open: true)
-        } else if ["$", " ", "'", "\"", "(", "["].contains(typed), let r = completer?(self.string, selectedRange().location),
-                  typed == "$" ? r.prefix.hasSuffix("$") : r.values {
+        } else if ["$", " ", "'", "\"", "(", "[", "?", "&", "=", ","].contains(typed), let r = completer?(self.string, selectedRange().location),
+                  typed == "$" ? r.prefix.hasSuffix("$") : ["?", "&", "=", ","].contains(typed) ? r.odata : r.values {
             // An operator of MongoDB starts with a dollar; after `paid = ` or `createdAt: ` what the column can be is known;
             // after `getCollection(` or `use ` the names it takes.
             refresh(open: true)

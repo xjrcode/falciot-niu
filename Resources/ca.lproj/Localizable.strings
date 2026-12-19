@@ -2560,3 +2560,7 @@
 "“%@” is not a value of type %@." = "«%@» no és un valor de tipus %@.";
 "API" = "API";
 "Optional: the API opened first, e.g. api/v2.0" = "Opcional: l'API que s'obre primer, p. ex. api/v2.0";
+"Read the APIs from Business Central" = "Llegeix les API de Business Central";
+"Reading the APIs…" = "Llegint les API…";
+"The APIs of this environment (read with the connection's sign-in)" = "Les API d'aquest entorn (llegides amb l'inici de sessió de la connexió)";
+"The standard API (first)" = "L'API estàndard (la primera)";

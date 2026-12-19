@@ -736,7 +736,7 @@ final class TableTabModel: PendingSource {
         g.version = grid.version + 1
         g.rowSet = grid.rowSet + 1
         referenceCounts = [:]
-        Self.markLinks(&g, foreignKeys)
+        Self.markLinks(&g, foreignKeys, rowKey: apiRowKey)
         Self.markChoices(&g, columns: columns, enumLabels: enumLabels, kind: session.config.kind, sources: sourceColumns)
         // A query result: its columns that are not plain columns of its table are not typed into, nor offered values.
         if queryResult { Self.markReadOnly(&g, sources: queryEditable ? sourceColumns : nil) }
@@ -751,8 +751,10 @@ final class TableTabModel: PendingSource {
 
     /// The grid's link marks: an arrow in the columns of the table's own foreign keys, the "referenced by" mark in the
     /// columns other keys point at.
-    static func markLinks(_ g: inout GridData, _ fks: TableForeignKeys) {
-        let out = fks.outgoingColumns, inc = fks.incomingColumns
+    /// `rowKey`: Business Central, the row's key, which carries the mark of every relation pointing at the row (they
+    /// often point at another column, such as the document number, while the key is what one looks at first).
+    static func markLinks(_ g: inout GridData, _ fks: TableForeignKeys, rowKey: [String] = []) {
+        let out = fks.outgoingColumns, inc = fks.incomingColumns.union(fks.incoming.isEmpty ? [] : rowKey)
         g.outLinks = Set(g.columns.indices.filter { out.contains(g.columns[$0].name) })
         g.inLinks = Set(g.columns.indices.filter { inc.contains(g.columns[$0].name) })
     }
@@ -761,7 +763,7 @@ final class TableTabModel: PendingSource {
     /// columns, see GridCell), which for a wide result is noticeable.
     private func markLinks() {
         let before = (grid.outLinks, grid.inLinks)
-        Self.markLinks(&grid, foreignKeys)
+        Self.markLinks(&grid, foreignKeys, rowKey: apiRowKey)
         if before != (grid.outLinks, grid.inLinks) { grid.version += 1 }
     }
 
@@ -1340,6 +1342,9 @@ final class TableTabModel: PendingSource {
         return .some(grid.rows[row][i])
     }
 
+    /// Business Central: the key's columns, which list every relation pointing at the row.
+    var apiRowKey: [String] { api == nil ? [] : apiPlace?.key.map(\.name) ?? [] }
+
     /// Where row `row` links to through column `col` (nil: every column), one per foreign key that can be followed.
     func links(row: Int, col: Int?, direction: GridLinkDirection) -> [(fk: ForeignKey, filter: LinkFilter)] {
         guard row < grid.rows.count else { return [] }
@@ -1352,7 +1357,7 @@ final class TableTabModel: PendingSource {
         case .incoming:
             // A new row is not saved: nothing references it yet.
             guard !grid.inserted.contains(row) else { return [] }
-            let fks = name.map { foreignKeys.incoming(column: $0) } ?? foreignKeys.incoming
+            let fks = name.map { apiRowKey.contains($0) ? foreignKeys.incoming : foreignKeys.incoming(column: $0) } ?? foreignKeys.incoming
             return fks.compactMap { fk in ForeignKeyCatalog.incoming(fk, database: database, value: value).map { (fk, $0) } }
         }
     }
