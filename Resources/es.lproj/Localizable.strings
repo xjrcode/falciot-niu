@@ -323,7 +323,7 @@
 "Data folder" = "Carpeta de datos";
 "Reveal" = "Mostrar";
 "Use This Folder" = "Usar esta carpeta";
-"No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version." = "Sin telemetría, sin cuentas y sin servicios en la nube: Niu se conecta a las bases de datos que abres y, si lo permites, a GitHub para buscar una versión nueva.";
+"Niu has no accounts or telemetry. Connections can contact databases, APIs and sign-in services. MCP clients can receive query results." = "Niu no tiene cuentas ni telemetría. Las conexiones pueden contactar con bases de datos, API y servicios de autenticación. Los clientes MCP pueden recibir resultados de consultas.";
 "Encryption key" = "Clave de cifrado";
 "Encrypts the saved passwords. To open them on another Mac, set this same key there. If it is lost, the passwords encrypted with it cannot be recovered." = "Cifra las contraseñas guardadas. Para abrirlas en otro Mac, pon allí esta misma clave. Si se pierde, las contraseñas cifradas con ella no se pueden recuperar.";
 "Hide" = "Ocultar";
@@ -2128,7 +2128,7 @@
 "Check for Updates…" = "Buscar actualizaciones…";
 "Updates" = "Actualizaciones";
 "Automatically check for updates" = "Buscar actualizaciones automáticamente";
-"Once a day Niu asks GitHub, where it is published, whether there is a new version. GitHub sees your IP address and the request carries Niu's version and your language, nothing more. Also Niu › Check for Updates…" = "Una vez al día Niu pregunta a GitHub, donde se publica, si hay una versión nueva. GitHub ve tu dirección IP y la petición lleva la versión de Niu y tu idioma, nada más. También en Niu › Buscar actualizaciones…";
+"Daily or manual checks contact GitHub. GitHub sees your IP address and may receive your language and the Niu and Sparkle versions." = "Las comprobaciones diarias o manuales contactan con GitHub, que ve tu dirección IP y puede recibir tu idioma y las versiones de Niu y Sparkle.";
 "Automatically download and install" = "Descargar e instalar automáticamente";
 "A new version is downloaded in the background and installed when you quit Niu." = "La versión nueva se descarga en segundo plano y se instala al salir de Niu.";
 "Updates are off in this copy of Niu: it was built without the key that checks them." = "Las actualizaciones están desactivadas en esta copia de Niu: se compiló sin la clave que las verifica.";

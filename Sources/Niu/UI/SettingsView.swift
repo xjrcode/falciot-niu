@@ -233,7 +233,7 @@ struct GeneralSettings: View {
                 }
             }
             UpdateSettingsCard()
-            Text("No telemetry, no accounts and no cloud services: Niu connects to the databases you open and, if you allow it, to GitHub to look for a new version.")
+            Text("Niu has no accounts or telemetry. Connections can contact databases, APIs and sign-in services. MCP clients can receive query results.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
         }
     }
@@ -281,7 +281,7 @@ struct UpdateSettingsCard: View {
     var body: some View {
         SettingCard(title: L("Updates")) {
             SettingRow(title: L("Automatically check for updates"),
-                       detail: updater.offExplanation ?? L("Once a day Niu asks GitHub, where it is published, whether there is a new version. GitHub sees your IP address and the request carries Niu's version and your language, nothing more. Also Niu › Check for Updates…")) {
+                       detail: updater.offExplanation ?? L("Daily or manual checks contact GitHub. GitHub sees your IP address and may receive your language and the Niu and Sparkle versions.")) {
                 Toggle("", isOn: Binding(get: { updater.automaticChecks }, set: { v in updater.setAutomaticChecks(v) }))
                     .toggleStyle(.switch)
                     .disabled(updater.off != nil)

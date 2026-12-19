@@ -4,7 +4,7 @@
 
 **Niu** (Navigable Insight Utility for databases) is a native database client for macOS. It opens PostgreSQL, MySQL,
 MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis, MongoDB, DuckDB, Business Central, OData, GraphQL APIs, Steampipe and Pawrly. It keeps connections as plain
-files in a folder you choose: no account, no cloud, no telemetry.
+files in a folder you choose: no Niu account or Niu telemetry.
 
 **[Website](https://xjrcode.github.io/falciot-niu/)** · **[Download](https://github.com/xjrcode/falciot-niu/releases/latest)** · [Buy me a coffee](https://buymeacoffee.com/xjrcode)
 
@@ -271,7 +271,7 @@ An assistant on your Mac can list connections, look at tables and run queries th
 
 - Read-only unless you allow writes; connections tagged Production are always read-only.
 - Loopback only, and every call needs a token that Niu generates.
-- Passwords, connection strings and key files are never part of what it returns.
+- Connection details omit saved credentials. Query results can still contain secrets.
 - Every statement it sends shows up in the query log with an MCP badge.
 - Settings › MCP adds Niu to Claude Code or Codex in one click, and removes it again.
 
@@ -285,14 +285,13 @@ data and another for code, and optional **Liquid Glass** panels (Settings › Ap
 Download the `.dmg` (or the `.zip`) from the [latest release](https://github.com/xjrcode/falciot-niu/releases/latest),
 open it and drag Niu to Applications. Requires macOS 26 or later on Apple silicon.
 
-Niu is signed with a Developer ID and notarised by Apple, so macOS opens it without a warning.
+Check the release notes for Apple notarisation status. Local builds use an ad hoc signature.
 
 ### Updates
 
 Niu can update itself, with [Sparkle](https://sparkle-project.org): Niu › Check for Updates…, or once a day if you say
 yes when Niu asks on its second launch (Settings › General changes it). Only a new version is offered, never a rebuild
-of the one you have, and only a download signed with Niu's own update key is installed. Each
-update is signed and notarised like the first download.
+of the one you have, and only a download signed with Niu's own update key is installed.
 The update window lists what changed in that version and in every version since the one you have.
 
 ## Build it yourself
@@ -315,9 +314,16 @@ How each part of the app behaves is written down in [MECHANICS.md](MECHANICS.md)
 
 ## Privacy
 
-No account, no analytics, no crash reporting. Connections are YAML files in a folder you choose, and saved passwords
-are encrypted. Connectors may contact their configured APIs, plugins and data sources. DuckDB never downloads extensions. If you allow update checks, Niu sends once a day one request to GitHub carrying Niu's version and your language ([MECHANICS.md](MECHANICS.md),
-"Updates").
+Niu has no account system, sync server, usage analytics or crash reporting. It encrypts saved passwords.
+Connection YAML, history, logs and saved queries can contain sensitive data. Check folder permissions before
+sharing or syncing files. An MCP client can send results to its AI provider.
+
+Connections can send credentials, queries and edits to databases, APIs and identity providers. Plugins and
+DuckDB queries with external access can contact other services. Their providers’ privacy policies apply.
+
+Manual and optional daily update checks contact GitHub. GitHub sees your IP address and may receive your
+language and the Niu and Sparkle versions. Checks and downloads can involve redirects to GitHub’s distribution
+network. See [Updates](MECHANICS.md#updates) and [GitHub’s privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Support
 
@@ -327,8 +333,8 @@ Niu is free and open source. If it is useful to you, you can buy me a coffee:
 
 ## Licence
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of the software Niu includes: Sparkle, Yams and LibYAML, and DuckDB
-with the libraries built into it, among them OpenSSL and curl. Falciot Niu is an
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the licences of the software Niu includes: Falciot Core, Sparkle, Yams and LibYAML, and DuckDB
+with the libraries built into it, among them Apache Thrift, OpenSSL and curl. Falciot Niu is an
 independent project, not affiliated with any of the database engines, companies or products mentioned on this page.
 
 Global SQL™ was designed by xjrcode for Falciot Niu.\

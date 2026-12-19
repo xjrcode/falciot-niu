@@ -1,9 +1,9 @@
 # Niu
 
-> Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV files, BigQuery, Redis, MongoDB, Steampipe and Pawrly, and for Business Central, OData and GraphQL APIs. Connections are plain YAML files in a folder the user chooses. No account, no cloud, no telemetry.
+> Niu (Navigable Insight Utility for databases, project name Falciot Niu) is a free, open source, native macOS database client for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV files, BigQuery, Redis, MongoDB, Steampipe and Pawrly, and for Business Central, OData and GraphQL APIs. Connections are plain YAML files in a folder the user chooses. No Niu account or Niu telemetry.
 
-- Platform: macOS 26 or later, Apple silicon. Signed with a Developer ID and notarised by Apple. Updates itself.
-- Price and licence: free, Apache License 2.0. Third-party licences (Sparkle, Yams, LibYAML, DuckDB and its libraries, OpenSSL, curl) in NOTICE.
+- Platform: macOS 26 or later, Apple silicon. Check the release notes for signing and notarisation status. Optional updates via Sparkle.
+- Price and licence: free, Apache License 2.0. Bundled component licences (Falciot Core, Sparkle, Yams, LibYAML, DuckDB and its libraries, including Apache Thrift, OpenSSL and curl) in NOTICE.
 - Languages: English, Spanish, Catalan.
 
 ## Features
@@ -20,7 +20,7 @@
 - Redis: keys of every type with TTL, a console, Bull and BullMQ queues with a queue board, retry, promote and clean.
 - Backups and restores: PostgreSQL, MySQL, MariaDB, SQLite and MongoDB, with Niu's own engine or the official tools; a restore inspects a non-empty database first and Production asks twice.
 - Connections: groups, environment tags from Local to Production, SSH tunnels through the Mac's own ssh, verified TLS, import from TablePlus, DBeaver and Studio 3T.
-- AI assistants: a local Model Context Protocol (MCP) server, off by default, loopback only, token required, read-only unless allowed, Production always read-only, secrets never returned.
+- AI assistants: a local Model Context Protocol (MCP) server, off by default, loopback only, token required, read-only unless allowed, Production always read-only, query results can contain sensitive data.
 - Query log: every statement sent on every connection, including those of an MCP client.
 - Appearance: light, dark, optional Liquid Glass panels, tabs on top or on the side, separate fonts for data and code.
 

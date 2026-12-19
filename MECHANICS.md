@@ -2723,6 +2723,8 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - Pawrly reads JSON over HTTP, or invokes the local CLI for a named workspace. The CLI describes the projection
   and adds a null flag per field because its JSON output represents NULL as an empty string. Both modes cap each
   result at 100,000 rows and refuse partial results. The CLI receives SQL via standard input.
+  HTTP results must explicitly report a boolean truncation flag and match the declared columns in every row.
+  An omitted column is an invalid response, distinct from an explicit JSON null.
 - OData shares the BC metadata, table and paging code. Its service root is the entity container, with no company
   or API family prefix. Authentication is anonymous or bearer. Only GET is supported.
 - GraphQL: see "GraphQL" below.
@@ -2748,7 +2750,8 @@ connection's `graphql.mutations` is "1" (Allow mutations) and it is not tagged p
   with two (`introspectionArgs`), merged by `Type.field` (`mergeArguments`).
 - Tables: each query-root field without required arguments that lists objects: a Relay connection (an object with
   `pageInfo` and `nodes`, or `edges { node }`, taking `first`) or a plain list. A list is read whole and paged in the
-  app; a connection by `first`/`after`.
+  app; a connection by `first`/`after`. The app rejects malformed rows and requires a nonempty cursor
+  different from the current cursor when the server reports another page.
 - Columns: the row type's non-deprecated fields without required arguments: scalars and enums as they are (lists of
   them as JSON), an object field with an `ID` `id` as `<field>.id` (a foreign key when a table lists its type and a
   root field reads it by id, `product(id:)`, or `node(id:)` with a fragment), any other object one level flattened
@@ -2806,8 +2809,8 @@ connection's `graphql.mutations` is "1" (Allow mutations) and it is not tagged p
   keeps `graphWrites` (update, create, delete) and is editable only with one of them. A row's change is a `Write` whose
   `graphql` is the mutation and `body` its variables (typed by the input: Int, Float, Boolean, lists and JSON parsed,
   the rest as text), shown in Review Changes. `GraphQLAPI.save` sends them one by one: no transaction, so a failure
-  keeps those before it (`SaveOutcome.saved`, marked saved by `WorkspaceModel.applyPending`). A created row's id is
-  read back for Change History, whose restore sends the inverse mutation (`ChangeHistoryTabModel.graphRevert`)
+  keeps those before it (`SaveOutcome.saved`, marked saved by `WorkspaceModel.applyPending`). A missing or null
+  `data.result` cannot confirm a generated mutation. A created row's id is read back for Change History, whose restore sends the inverse mutation (`ChangeHistoryTabModel.graphRevert`)
   without checking the row first (GraphQL rows carry no version).
 - Self-test: `SelfTestGraphQL.pure` always; `.live` and `.writes` against tools/connectors/graphql (graphql-core 3.2.5
   server with invented store data kept in memory, port 28081, token header X-Access-Token; its mutations take the id
@@ -3455,14 +3458,13 @@ Sparkle's standard windows. Code: `Sources/Niu/App/Updates.swift`; build: `build
   with a 302 to a signed, short-lived address on `release-assets.githubusercontent.com`; the zip of an update comes
   the same way. Checked with `curl -IL` (December 2026): those are the only hosts. While the latest release has no
   `appcast.xml`, the first address answers 404 and no update is found.
-- Each check is one `GET` of the feed. The request carries `User-Agent: Niu/<version> Sparkle/2.10.1` and the
-  system's `Accept-Language`, nothing else (seen in the end-to-end test below); GitHub also sees the address it comes
+- Each check starts with a `GET` of the feed and follows redirects. The request carries `User-Agent: Niu/<version> Sparkle/2.10.1` and the
+  system's `Accept-Language` (seen in the end-to-end test below); GitHub also sees the address it comes
   from. `SUEnableSystemProfiling` is false: no system profile, no query string.
 - When: `SUEnableAutomaticChecks` is left out of Info.plist, so Sparkle asks on the second launch whether to check
   automatically (its own question; per its documentation nothing is checked before that answer or Niu › Check for
-  Updates…). The choice is the person's; Settings › General › Updates changes it later. Asking rather than checking by default: Niu
-  otherwise only talks to the databases you open, and a silent request to GitHub would change that without telling
-  anyone. Automatic checks run once a day (Sparkle's default interval, 86 400 s).
+  Updates…). The choice is the person's; Settings › General › Updates changes it later. Update checks are separate
+  from connections to databases, APIs and authentication services. Automatic checks run once a day (Sparkle's default interval, 86 400 s).
 - "Automatically download and install" (`SUAutomaticallyUpdate`, off unless turned on there): a new version is
   downloaded in the background and installed when Niu quits; otherwise Sparkle's window offers it.
 
