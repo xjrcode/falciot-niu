@@ -814,8 +814,8 @@ enum GlobalSQLColumns {
             let parts = ns.substring(with: m.range(at: 1)).components(separatedBy: ".").map(unquote)
             let name = parts.last?.lowercased() ?? ""
             let schema = parts.count > 1 ? parts[parts.count - 2].lowercased() : nil
-            let found = catalog.tables.first { $0.name.lowercased() == name && (schema == nil || $0.schema?.lowercased() == schema) }
-                ?? catalog.tables.first { $0.name.lowercased() == name }
+            let candidates = catalog.tables(named: name)
+            let found = candidates.first { schema == nil || $0.schema?.lowercased() == schema } ?? candidates.first
             guard let t = found else { continue }
             var alias: String?
             if m.range(at: 2).location != NSNotFound {

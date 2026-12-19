@@ -467,14 +467,16 @@ enum CSVParser {
 
     static func uniqueNames(_ header: [String], width: Int) -> [String] {
         var used = Set<String>()
+        var nextSuffix: [String: Int] = [:]
         return (0..<width).map { i in
             var base = i < header.count ? header[i].trimmingCharacters(in: .whitespaces) : ""
             if base.isEmpty { base = "column\(i + 1)" }
-            var name = base
-            var n = 2
-            while used.contains(name.lowercased()) { name = "\(base)_\(n)"; n += 1 }
-            used.insert(name.lowercased())
-            return name
+            let key = base.lowercased()
+            if used.insert(key).inserted { return base }
+            var n = nextSuffix[key] ?? 2
+            while !used.insert("\(key)_\(n)").inserted { n += 1 }
+            nextSuffix[key] = n + 1
+            return "\(base)_\(n)"
         }
     }
 

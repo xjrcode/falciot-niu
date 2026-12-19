@@ -15,9 +15,38 @@ struct SchemaCatalog: Sendable, Equatable {
         var name: String
     }
 
-    var tables: [Table] = []
+    // Catalogs are shared by editor snapshots. Keep positions, not copies of mutable column lists.
+    private var entries: [Table] = []
+    private var byName: [String: [Int]] = [:]
+    private var bySchema: [String: [Int]] = [:]
+    var tables: [Table] {
+        get { entries }
+        set {
+            entries = newValue
+            byName = Dictionary(grouping: entries.indices, by: { entries[$0].name.lowercased() })
+            bySchema = Dictionary(grouping: entries.indices.filter { entries[$0].schema != nil },
+                                  by: { entries[$0].schema?.lowercased() ?? "" })
+        }
+    }
+
+    mutating func appendTable(_ table: Table) {
+        let i = entries.count
+        entries.append(table)
+        byName[table.name.lowercased(), default: []].append(i)
+        if let schema = table.schema { bySchema[schema.lowercased(), default: []].append(i) }
+    }
+
+    func tables(named name: String) -> [Table] {
+        (byName[name.lowercased()] ?? []).map { entries[$0] }
+    }
+
+    func tableIndices(in schema: String) -> [Int] { bySchema[schema.lowercased()] ?? [] }
+
     /// Functions and procedures (no system or extension ones): offered after a few letters, and after `schema.`.
-    var routines: [Routine] = []
+    var routines: [Routine] = [] {
+        didSet { routineSchemas = Set(routines.compactMap { $0.schema?.lowercased() }) }
+    }
+    private(set) var routineSchemas = Set<String>()
     /// Schema names (PostgreSQL, SQL Server schemas; MySQL databases; BigQuery datasets).
     var schemas: [String] = []
     /// Where unqualified names resolve (`public`, `dbo`, the MySQL database); its tables are offered unqualified.
@@ -51,14 +80,20 @@ extension SchemaCatalog {
     /// reads tables only (Pawrly, BigQuery). Pure: tested.
     func tablesWithoutColumns(named text: String) -> [TableRef] {
         let words = Set(text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init))
-        return tables.filter { $0.columns.isEmpty && words.contains($0.name.lowercased()) }
-            .map { TableRef(schema: $0.schema, name: $0.name, kind: $0.isView ? .view : .table) }
+        // Preserve catalog order even when the query mentions several schemas or repeats a table.
+        return words.flatMap { byName[$0] ?? [] }.sorted().compactMap { i in
+            let t = entries[i]
+            guard t.columns.isEmpty else { return nil }
+            return TableRef(schema: t.schema, name: t.name, kind: t.isView ? .view : .table)
+        }
     }
 
     /// A table's columns, read after the catalog (`tablesWithoutColumns`); none read leaves it as it was.
     mutating func setColumns(_ columns: [String], of table: TableRef) {
-        guard !columns.isEmpty, let i = tables.firstIndex(where: { $0.schema == table.schema && $0.name == table.name }) else { return }
-        tables[i].columns = columns
+        guard !columns.isEmpty, let i = byName[table.name.lowercased()]?.first(where: {
+            entries[$0].schema == table.schema && entries[$0].name == table.name
+        }) else { return }
+        entries[i].columns = columns
     }
 }
 

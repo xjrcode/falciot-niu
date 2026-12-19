@@ -599,7 +599,7 @@ final class GlobalSQLModel {
                     cols = GlobalSQLColumns.guess(b.body, catalog: cat)
                 }
             }
-            cat.tables.append(SchemaCatalog.Table(schema: nil, name: b.name, isView: false, columns: cols))
+            cat.appendTable(SchemaCatalog.Table(schema: nil, name: b.name, isView: false, columns: cols))
         }
         return cat
     }

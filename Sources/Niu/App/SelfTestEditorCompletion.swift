@@ -157,6 +157,18 @@ enum SelfTestEditorCompletion {
         check(paw.tablesWithoutColumns(named: "items").isEmpty
               && SQLCompletion.suggest(text: "SELECT  FROM demo.items", cursor: 7, catalog: paw, dialect: .postgres)?.items.prefix(2).map(\.text) == ["id", "code"],
               "Completion: columns read later are offered")
+        var copy = paw
+        copy.appendTable(.init(schema: "archive", name: "items", isView: false, columns: []))
+        copy.defaultSchema = "archive"
+        check(copy.tablesWithoutColumns(named: "items OTHER items").map(\.schema) == ["demo", "archive"]
+              && paw.tables(named: "ITEMS").count == 1, "Completion: catalog order and independent snapshots")
+        copy.setColumns(["legacy"], of: TableRef(schema: "archive", name: "items"))
+        check(sqlOffered("SELECT i.| FROM items i", copy, .postgres).first == "legacy"
+              && sqlOffered("SELECT i.| FROM demo.items i", copy, .postgres).first == "id",
+              "Completion: default and explicit schemas with the same table name")
+        copy.tables = paw.tables
+        check(copy.tableIndices(in: "archive").isEmpty && copy.tables(named: "items").count == 1,
+              "Completion: replacing a catalog removes old entries")
     }
 
     private static func sqlOffered(_ marked: String, _ cat: SchemaCatalog, _ d: SQLDialect) -> [String] {

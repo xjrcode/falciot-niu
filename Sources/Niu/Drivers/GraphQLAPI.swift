@@ -403,7 +403,7 @@ final class GraphQLAPI: @unchecked Sendable {
         var cat = SchemaCatalog()
         for t in c.tables {
             let cols = c.columns[t.name] ?? []
-            cat.tables.append(SchemaCatalog.Table(schema: nil, name: t.name, isView: false, columns: cols.map(\.name)))
+            cat.appendTable(SchemaCatalog.Table(schema: nil, name: t.name, isView: false, columns: cols.map(\.name)))
             for col in cols {
                 let key = SchemaCatalog.valuesKey(nil, t.name, col.name)
                 if col.type == "Boolean" { cat.values[key] = .init(boolean: true) }

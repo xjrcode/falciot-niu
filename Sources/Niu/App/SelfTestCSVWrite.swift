@@ -16,6 +16,9 @@ enum SelfTestCSVWrite {
     @MainActor
     static func run(_ root: URL, _ check: (Bool, String) -> Void) {
         let fm = FileManager.default
+        let names = CSVParser.uniqueNames(["Code", "code_2", "CODE", "Code", "code_2", "", "column6"], width: 7)
+        check(names == ["Code", "code_2", "CODE_3", "Code_4", "code_2_2", "column6", "column6_2"],
+              "CSV: duplicate headers skip occupied suffixes, preserving case and generated names")
         let dir = root.appendingPathComponent("csv-write", isDirectory: true)
         try? fm.removeItem(at: dir)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)

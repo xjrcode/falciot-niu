@@ -154,9 +154,17 @@ enum SQLCompletion {
     /// after `<`, `>`, `<=`, `>=` and BETWEEN, and writes the date as a literal.
     static func suggest(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect,
                         now: Date = Date(), calendar: Calendar = .current) -> Result? {
-        let values = valueSuggestions(text: text, cursor: rawCursor, catalog: catalog, dialect: d, now: now, calendar: calendar)
+        let u = Array(text.utf16)
+        let cursor = min(max(0, rawCursor), u.count)
+        let all = tokenize(u, dialect: d)
+        var stmtStart = 0, stmtEnd = all.count
+        for (i, t) in all.enumerated() where t.k == .punct && u[t.start] == 59 {
+            if t.end <= cursor { stmtStart = i + 1 } else { stmtEnd = i; break }
+        }
+        let toks = Array(all[stmtStart..<stmtEnd])
+        let values = valueSuggestions(u, toks, cursor: cursor, catalog: catalog, dialect: d, now: now, calendar: calendar)
         if let v = values, v.inString { return v.items.isEmpty ? nil : v.result }
-        let plain = suggestPlain(text: text, cursor: rawCursor, catalog: catalog, dialect: d)
+        let plain = suggestPlain(u, toks, cursor: cursor, catalog: catalog, dialect: d)
         guard let v = values, !v.items.isEmpty else { return plain }
         // The values replace what the plain list replaces (the word being typed), or are inserted at the cursor.
         var r = plain ?? v.result
@@ -167,24 +175,16 @@ enum SQLCompletion {
     }
 
     /// Values of the column compared just before the cursor; `inString`: the cursor is inside a string literal.
-    static func valueSuggestions(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect,
+    private static func valueSuggestions(_ u: [UInt16], _ toks: [Token], cursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect,
                                  now: Date = Date(), calendar: Calendar = .current)
         -> (result: Result, items: [Suggestion], inString: Bool)? {
         guard !catalog.values.isEmpty else { return nil }
-        let u = Array(text.utf16)
-        let cursor = min(max(0, rawCursor), u.count)
-        let all = tokenize(u, dialect: d)
         func str(_ t: Token) -> String { String(decoding: u[t.start..<t.end], as: UTF16.self) }
         func name(_ t: Token) -> String {
             guard t.k == .quoted else { return str(t) }
             let inner = u[(t.start + 1)..<(t.closed ? t.end - 1 : t.end)]
             return String(decoding: inner, as: UTF16.self)
         }
-        var stmtStart = 0, stmtEnd = all.count
-        for (i, t) in all.enumerated() where t.k == .punct && u[t.start] == 59 {
-            if t.end <= cursor { stmtStart = i + 1 } else { stmtEnd = i; break }
-        }
-        let toks = Array(all[stmtStart..<stmtEnd])
         // Where the value starts: a string the cursor is in, a word being typed, or nothing yet.
         var anchor = toks.firstIndex { $0.start >= cursor } ?? toks.count
         var typed = ""
@@ -256,10 +256,7 @@ enum SQLCompletion {
         return (Result(range: range, items: items, prefix: typed, qualified: false, values: true), items, inString)
     }
 
-    static func suggestPlain(text: String, cursor rawCursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect) -> Result? {
-        let u = Array(text.utf16)
-        let cursor = min(max(0, rawCursor), u.count)
-        let all = tokenize(u, dialect: d)
+    private static func suggestPlain(_ u: [UInt16], _ toks: [Token], cursor: Int, catalog: SchemaCatalog, dialect d: SQLDialect) -> Result? {
         func str(_ t: Token) -> String { String(decoding: u[t.start..<t.end], as: UTF16.self) }
         func name(_ t: Token) -> String {
             guard t.k == .quoted else { return str(t) }
@@ -270,7 +267,7 @@ enum SQLCompletion {
         }
 
         // Inside a string or a comment: nothing.
-        for t in all where t.start < cursor {
+        for t in toks where t.start < cursor {
             switch t.k {
             case .string, .comment:
                 if cursor < t.end || (!t.closed && cursor <= t.end) || (t.k == .comment && u[t.start] != 47 && cursor <= t.end) { return nil }
@@ -280,12 +277,6 @@ enum SQLCompletion {
             }
         }
 
-        // The statement under the cursor.
-        var stmtStart = 0, stmtEnd = all.count
-        for (i, t) in all.enumerated() where t.k == .punct && u[t.start] == 59 {
-            if t.end <= cursor { stmtStart = i + 1 } else { stmtEnd = i; break }
-        }
-        let toks = Array(all[stmtStart..<stmtEnd])
 
         // The word being typed.
         var partialIndex: Int?
@@ -354,7 +345,7 @@ enum SQLCompletion {
         func findTable(schema: String?, _ t: String) -> SchemaCatalog.Table? {
             let lt = t.lowercased()
             if schema == nil, let cols = ctes[lt] { return SchemaCatalog.Table(schema: nil, name: t, isView: false, columns: cols) }
-            let candidates = catalog.tables.filter { $0.name.lowercased() == lt }
+            let candidates = catalog.tables(named: lt)
             if let s = schema?.lowercased() { return candidates.first { $0.schema?.lowercased() == s } }
             return candidates.first { $0.schema == nil || $0.schema == catalog.defaultSchema } ?? candidates.first
         }
@@ -496,13 +487,12 @@ enum SQLCompletion {
                 let q = quals[0]
                 if let m = byAlias[q.lowercased()], let t = findTable(schema: m.schema, m.table) { addColumns(t, rank: 0, loose: true) }
                 else if let t = findTable(schema: nil, q) { addColumns(t, rank: 0, loose: true) }
-                if catalog.schemas.contains(where: { $0.lowercased() == q.lowercased() }) || catalog.tables.contains(where: { $0.schema?.lowercased() == q.lowercased() }) {
-                    for t in catalog.tables where t.schema?.lowercased() == q.lowercased() {
-                        guard let m = tier(t.name) else { continue }
-                        items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: q), 1, m))
-                    }
+                for i in catalog.tableIndices(in: q) {
+                    let t = catalog.tables[i]
+                    guard let m = tier(t.name) else { continue }
+                    items.append((Suggestion(text: ident(t.name), kind: t.isView ? .view : .table, detail: q), 1, m))
                 }
-                if catalog.routines.contains(where: { $0.schema?.lowercased() == q.lowercased() }) { addRoutines(schema: q, rank: 2) }
+                if catalog.routineSchemas.contains(q.lowercased()) { addRoutines(schema: q, rank: 2) }
             }
         } else {
             let tableWords: Set<String> = ["FROM", "JOIN", "INTO", "UPDATE", "TABLE", "DESCRIBE", "TRUNCATE"]
@@ -549,22 +539,27 @@ enum SQLCompletion {
         // defines them), the rest alphabetically. The name typed in full stays in the list: a short column (`no`) among
         // longer ones that contain it (`ref_no`) is then still the one Return takes.
         let typedLower = typed.lowercased()
-        let ranked = items.enumerated()
+        // The same names participate in many comparisons, especially after FROM on large catalogs.
+        let lowerNames = items.map { $0.0.text.lowercased() }
+        let sorted = items.enumerated()
             .sorted { x, y in
                 let (a, b) = (x.element, y.element)
                 if a.rank != b.rank { return a.rank < b.rank }
-                let ae = a.0.text.lowercased() == typedLower, be = b.0.text.lowercased() == typedLower
+                let ae = lowerNames[x.offset] == typedLower, be = lowerNames[y.offset] == typedLower
                 if ae != be { return ae }
                 if a.tier != b.tier { return a.tier < b.tier }
                 let ac = a.0.kind == .column, bc = b.0.kind == .column
                 if ac != bc { return ac }
-                return ac ? x.offset < y.offset : a.0.text.lowercased() < b.0.text.lowercased()
+                return ac ? x.offset < y.offset : lowerNames[x.offset] < lowerNames[y.offset]
             }
-            .map(\.element.0)
-            .filter { seenText.insert($0.text).inserted }
+        var ranked: [Suggestion] = []
+        for candidate in sorted where seenText.insert(candidate.element.0.text).inserted {
+            ranked.append(candidate.element.0)
+            if ranked.count == maxItems { break }
+        }
         // Only the name typed in full: nothing to offer.
         guard !ranked.isEmpty, !(ranked.count == 1 && ranked[0].text == typed) else { return nil }
-        return Result(range: NSRange(location: replaceFrom, length: cursor - replaceFrom), items: Array(ranked.prefix(maxItems)),
+        return Result(range: NSRange(location: replaceFrom, length: cursor - replaceFrom), items: ranked,
                       prefix: prefix, qualified: !quals.isEmpty)
     }
 

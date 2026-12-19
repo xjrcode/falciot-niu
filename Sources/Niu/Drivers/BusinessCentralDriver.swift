@@ -390,7 +390,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var cat = SchemaCatalog()
         for t in c.targets(webServices: f.isWebServices) {
             guard let type = c.entityType(t.type) else { continue }
-            cat.tables.append(SchemaCatalog.Table(schema: nil, name: t.name, isView: false, columns: type.properties.map(\.name)))
+            cat.appendTable(SchemaCatalog.Table(schema: nil, name: t.name, isView: false, columns: type.properties.map(\.name)))
             let enums = Self.enumMembers(Entity(target: t, type: type, catalog: c))
             for p in type.properties {
                 let key = SchemaCatalog.valuesKey(nil, t.name, p.name)
@@ -621,7 +621,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
         var page = try self.page(first, first: first, entity: e, database: database)
         var seen: Set<URL> = [first]
         while true {
-            (columns, rows) = Self.merged(columns, rows, page.columns, page.rows)
+            Self.appendPage(&columns, &rows, page.columns, page.rows)
             guard rows.count <= maxRows, let link = page.next, !cancelled() else { break }
             let next: URL?
             do {
@@ -667,14 +667,29 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The rows so far with a page under them; a page with another key widens the grid. Pure: tested (through
     /// `ODataTableModel.merged`).
     static func merged(_ columns: [ColumnInfo], _ rows: [[Cell]], _ pageColumns: [ColumnInfo], _ pageRows: [[Cell]]) -> ([ColumnInfo], [[Cell]]) {
-        let names = columns.map(\.name)
-        if pageColumns.map(\.name) == names { return (columns, rows + pageRows) }
+        var result = columns, data = rows
+        appendPage(&result, &data, pageColumns, pageRows)
+        return (result, data)
+    }
+
+    /// Keep the accumulated buffer across pages. Only a genuinely new column touches previous rows.
+    static func appendPage(_ columns: inout [ColumnInfo], _ rows: inout [[Cell]], _ pageColumns: [ColumnInfo], _ pageRows: [[Cell]]) {
+        if columns.elementsEqual(pageColumns, by: { $0.name == $1.name }) {
+            rows.append(contentsOf: pageRows)
+            return
+        }
+        let names = Set(columns.map(\.name))
         let added = pageColumns.filter { !names.contains($0.name) }
-        let all = columns + added
-        let widened = rows.map { $0 + Array(repeating: nil, count: added.count) }
+        if !added.isEmpty {
+            columns.append(contentsOf: added)
+            let padding = [Cell](repeating: nil, count: added.count)
+            for i in rows.indices { rows[i].append(contentsOf: padding) }
+        }
         let index = Dictionary(pageColumns.enumerated().map { ($1.name, $0) }, uniquingKeysWith: { a, _ in a })
-        let mapped = pageRows.map { r in all.map { c in index[c.name].flatMap { $0 < r.count ? r[$0] : nil } } }
-        return (all, widened + mapped)
+        let offsets = columns.map { index[$0.name] }
+        for row in pageRows {
+            rows.append(offsets.map { offset in offset.flatMap { $0 < row.count ? row[$0] : nil } })
+        }
     }
 
     /// Rows of JSON objects as a grid: the entity's properties in their order (those the rows have, or all of them

@@ -184,6 +184,12 @@ enum SelfTestBusinessCentral {
         check(mc.map(\.name) == ["id", "number", "extra"] && mr == [["c-1", "C001", nil], ["c-3", "C003", "x"]],
               "bc: a page with a new key widens the grid, rows in the grid's order")
 
+        var acc = mc, data = mr
+        D.appendPage(&acc, &data, [ColumnInfo(name: "number"), ColumnInfo(name: "id")], [["C004", "c-4"], ["C005"]])
+        D.appendPage(&acc, &data, mc, [["c-6", "C006", "last"]])
+        check(acc == mc && data == mr + [["c-4", "C004", nil], [nil, "C005", nil], ["c-6", "C006", "last"]],
+              "bc: accumulating sparse, reordered and matching pages leaves old rows intact")
+
         // Enum members: `_xHHHH_` decoded to read, the $metadata's own name sent back.
         check(D.decodeName("_x0020_") == " " && D.decodeName("Sales_x0020_Order") == "Sales Order" && D.decodeName("Demo_x0027_s")
               == "Demo's" && D.decodeName("a_x00") == "a_x00" && D.decodeName("_x0001F600_") == "😀" && D.decodeName("Plain") == "Plain",
