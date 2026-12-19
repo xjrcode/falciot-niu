@@ -188,6 +188,17 @@ final class ConnectionStore {
     /// The store keeps the order of loading; a new or moved connection goes to its place by group and name.
     func sortConnections() { connections.sort(by: Self.order) }
 
+    /// A connection file's text as a connection. A file of more than 1,000 lines or 1 MB is not read: one is a few
+    /// dozen lines, and the YAML reader takes time that grows with the square of a mapping's keys (a file of 20,000
+    /// options, in a data folder shared with others, would hold the launch for minutes).
+    nonisolated static func decodeFile(_ text: String) throws -> ConnectionFile {
+        let utf8 = text.utf8
+        guard utf8.count <= 1_000_000, utf8.lazy.filter({ $0 == 10 }).count <= 1_000 else {
+            throw DBError(L("It is too long for a connection file (over 1,000 lines or 1 MB), so it was not read."))
+        }
+        return try YAMLDecoder().decode(ConnectionFile.self, from: text)
+    }
+
     func load() {
         let fm = FileManager.default
         var list: [ConnectionConfig] = [], errs: [String] = secretKeyProblem.map { [$0] } ?? []
@@ -226,7 +237,7 @@ final class ConnectionStore {
             // Files of any other kind are left alone.
             guard text.contains(ConnectionFile.typePrefix) else { continue }
             do {
-                let file = try YAMLDecoder().decode(ConnectionFile.self, from: text)
+                let file = try Self.decodeFile(text)
                 guard ConnectionFile.isConnectionType(file.type), let raw = file.config else { continue }
                 if let first = files[raw.id] {
                     errs.append(String(format: L("%@ has the same id as %@ and was not loaded."), name, first.lastPathComponent)); continue

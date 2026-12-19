@@ -19,6 +19,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=robust: hostile input alone (SelfTestRobustness).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "robust" {
+            SelfTestRobustness.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=globalsql: Global SQL's parser, values and local database alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "globalsql" {
             SelfTestGlobalSQL.run(check)
@@ -461,6 +467,7 @@ enum SelfTest {
         SelfTestFilterWords.run(check)
         SelfTestMongoShellAssist.run(check)
         SelfTestEditorCompletion.run(check)
+        SelfTestRobustness.run(check)
         SelfTestNewObjects.run(check)
         SelfTestMongoTree.run(check)
         SelfTestMongoDrill.run(check)

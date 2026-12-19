@@ -2637,3 +2637,6 @@
 "Sorted by %@, %@. Choose the column and the direction" = "Ordenado por %@, %@. Elige la columna y el sentido";
 "ascending" = "ascendente";
 "descending" = "descendente";
+"The GraphQL API answered an error without a message." = "La API GraphQL ha respondido un error sin mensaje.";
+"A value can't be sent as JSON." = "Un valor no se puede enviar como JSON.";
+"It is too long for a connection file (over 1,000 lines or 1 MB), so it was not read." = "Es demasiado largo para ser un archivo de conexión (más de 1.000 líneas o 1 MB), y no se ha leído.";

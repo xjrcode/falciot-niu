@@ -768,7 +768,8 @@ final class GraphQLAPI: @unchecked Sendable {
     static func errors(_ reply: Any) -> [Problem] {
         ((reply as? [String: Any])?["errors"] as? [[String: Any]] ?? []).map { e in
             let ext = e["extensions"] as? [String: Any]
-            return Problem(message: e["message"] as? String ?? "", path: (e["path"] as? [Any] ?? []).map { "\($0)" },
+            let text = (e["message"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            return Problem(message: text ?? L("The GraphQL API answered an error without a message."), path: (e["path"] as? [Any] ?? []).map { "\($0)" },
                            code: (ext?["code"] as? String).map { $0.uppercased() })
         }
     }
@@ -870,7 +871,7 @@ final class GraphQLAPI: @unchecked Sendable {
         if s.types[t.base]?.kind == "ENUM" { return v }
         switch t.base {
         case "Int": return Int(v) ?? text
-        case "Float": return Double(v) ?? text
+        case "Float": return Double(v).flatMap { $0.isFinite ? $0 : nil } ?? text
         case "Boolean":
             switch v.lowercased() {
             case "true", "1", "yes": return true
@@ -1018,25 +1019,59 @@ final class GraphQLAPI: @unchecked Sendable {
 
     // MARK: console
 
-    /// The operations a document defines (`query`, `mutation`, `subscription`; a bare `{ … }` is a query), comments
-    /// and strings skipped, fragments not counted. Pure: tested.
+    /// The document with its strings (`"…"` with backslash escapes, `"""…"""` block strings) and `#` comments turned
+    /// into spaces, line breaks kept, read by Unicode scalar as a GraphQL server reads it: what is left is the code
+    /// the server parses. A string not closed runs to its line's end (a block string to the end). Pure: tested.
+    static func code(_ doc: String) -> String.UnicodeScalarView {
+        let u = Array(doc.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        let space: Unicode.Scalar = " ", quote: Unicode.Scalar = "\"", backslash: Unicode.Scalar = "\\"
+        func newline(_ c: Unicode.Scalar) -> Bool { c == "\n" || c == "\r" }
+        func triple(_ i: Int) -> Bool { i + 2 < u.count && u[i] == quote && u[i + 1] == quote && u[i + 2] == quote }
+        var i = 0
+        while i < u.count {
+            let c = u[i]
+            if c == "#" {
+                while i < u.count && !newline(u[i]) { out.append(space); i += 1 }
+            } else if triple(i) {
+                out.append(contentsOf: [space, space, space]); i += 3
+                while i < u.count {
+                    if u[i] == backslash && triple(i + 1) { out.append(contentsOf: [space, space, space, space]); i += 4; continue }
+                    if triple(i) { out.append(contentsOf: [space, space, space]); i += 3; break }
+                    out.append(newline(u[i]) ? u[i] : space); i += 1
+                }
+            } else if c == quote {
+                out.append(space); i += 1
+                while i < u.count && !newline(u[i]) {
+                    if u[i] == backslash { out.append(space); i += 1; if i < u.count && !newline(u[i]) { out.append(space); i += 1 }; continue }
+                    out.append(space)
+                    i += 1
+                    if u[i - 1] == quote { break }
+                }
+            } else {
+                out.append(c); i += 1
+            }
+        }
+        return out
+    }
+
+    private static func isNameScalar(_ c: Unicode.Scalar, first: Bool) -> Bool {
+        (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_" || (!first && c >= "0" && c <= "9")
+    }
+
+    /// The operations a document defines (`query`, `mutation`, `subscription`; a bare `{ … }` is a query), comments,
+    /// strings and block strings skipped (`code`), fragments not counted. Pure: tested.
     static func operations(_ doc: String) -> [String] {
         var out: [String] = []
         var depth = 0
         var word = ""
         var pending: String?
-        var inString = false, inComment = false
-        var prev: Character = " "
         func endWord() {
             if depth == 0, ["query", "mutation", "subscription", "fragment"].contains(word), pending == nil { pending = word }
             word = ""
         }
-        for ch in doc {
-            if inComment { if ch == "\n" { inComment = false }; continue }
-            if inString { if ch == "\"" && prev != "\\" { inString = false }; prev = ch; continue }
+        for ch in code(doc) {
             switch ch {
-            case "#": endWord(); inComment = true
-            case "\"": endWord(); inString = true
             case "{":
                 endWord()
                 if depth == 0 {
@@ -1047,35 +1082,40 @@ final class GraphQLAPI: @unchecked Sendable {
                 depth += 1
             case "}": endWord(); depth = max(0, depth - 1)
             default:
-                if ch.isLetter || ch == "_" || (ch.isNumber && !word.isEmpty) { word.append(ch) } else { endWord() }
+                if isNameScalar(ch, first: word.isEmpty) { word.unicodeScalars.append(ch) } else { endWord() }
             }
-            prev = ch
         }
         return out
     }
 
-    /// The field whose selection is empty (`nodes { }`), or "" for an empty operation; nil when every `{ }` holds
-    /// something. Comments and strings are skipped. Pure: tested.
+    /// The field whose selection is empty (`nodes { }`), or the operation's name or keyword ("" for a bare `{ }`);
+    /// nil when every `{ }` holds something. Strings and comments are skipped (`code`), and so are arguments and
+    /// variables in brackets (an empty input object `{}` there is a value, not a selection). Pure: tested.
     static func emptySelection(_ doc: String) -> String? {
-        var inString = false, inComment = false, prev: Character = " "
         var lastWord = "", word = ""
         var waiting: String?    // just after a `{`: the field it belongs to
-        for ch in doc {
-            if inComment { if ch == "\n" { inComment = false }; continue }
-            if inString { if ch == "\"" && prev != "\\" { inString = false }; prev = ch; continue }
-            prev = ch
-            if ch == "#" { inComment = true; continue }
-            if ch.isWhitespace || ch == "," { if !word.isEmpty { lastWord = word; word = "" }; continue }
-            if ch == "}" , let w = waiting { return w }
-            if ch == "{" {
-                if !word.isEmpty { lastWord = word; word = "" }
-                waiting = lastWord
+        var parens = 0
+        var directive = false
+        func endWord() {
+            if !word.isEmpty { if !directive { lastWord = word }; directive = false; word = "" }
+        }
+        for ch in code(doc) {
+            if parens > 0 {
+                if ch == "(" { parens += 1 } else if ch == ")" { parens -= 1 }
                 continue
             }
+            if ch == "(" { endWord(); parens = 1; continue }
+            if ch == " " || ch == "\n" || ch == "\r" || ch == "\t" || ch == "," || ch == "\u{FEFF}" { endWord(); continue }
+            if ch == "}", let w = waiting { return w }
+            if ch == "{" { endWord(); waiting = lastWord; continue }
             waiting = nil
-            if ch.isLetter || ch.isNumber || ch == "_" { word.append(ch) }
-            else { if !word.isEmpty { lastWord = word; word = "" }; if ch == "(" || ch == ")" || ch == ":" || ch == "$" || ch == "!" { continue }; lastWord = "" }
-            if ch == "\"" { inString = true }
+            if isNameScalar(ch, first: word.isEmpty) { word.unicodeScalars.append(ch); continue }
+            endWord()
+            switch ch {
+            case ":", "$", "!": continue
+            case "@": directive = true
+            default: lastWord = ""
+            }
         }
         return nil
     }
@@ -1132,7 +1172,7 @@ final class GraphQLAPI: @unchecked Sendable {
 
     /// Objects as rows: each object's fields as columns, an object one level deep as `field.sub`, deeper values as JSON.
     static func flatten(_ objects: [[String: Any]], maxRows: Int) -> ([ColumnInfo], [[Cell]]) {
-        let flat = objects.prefix(maxRows).map { o -> [String: Any] in
+        let flat = objects.prefix(max(0, maxRows)).map { o -> [String: Any] in
             var row: [String: Any] = [:]
             for (k, v) in o {
                 if let sub = v as? [String: Any], !sub.isEmpty, sub["nodes"] == nil, sub["edges"] == nil {
@@ -1217,6 +1257,9 @@ final class GraphQLAPI: @unchecked Sendable {
         }
         var body: [String: Any] = ["query": query]
         if !variables.isEmpty { body["variables"] = variables }
+        // JSONSerialization raises (an exception Swift can't catch) for a value JSON can't hold, such as an infinite
+        // number: refused here instead.
+        guard JSONSerialization.isValidJSONObject(body) else { throw DBError(L("A value can't be sent as JSON.")) }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let vars = variables.isEmpty ? "" : "  " + String(decoding: (try? JSONSerialization.data(withJSONObject: variables, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data(), as: UTF8.self)
         let (data, status) = try tap.record(log ?? "POST " + query + vars, database: Self.database, summary: { (r: (Data, Int)) in

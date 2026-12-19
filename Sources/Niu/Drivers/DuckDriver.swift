@@ -90,6 +90,18 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
         21:"timestamp", 22:"timestamp", 27:"uuid", 31:"timestamptz", 32:"numeric"
     ]
 
+    /// The types DuckDB's value-by-value reads turn into text (booleans, integers, floats, decimals, dates, times,
+    /// timestamps without a zone, intervals, text, blobs). Every other one is cast to text by the query (`stream`).
+    private static let plainTypes: Set<Int32> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 32]
+
+    /// A value as text; a NULL comes back as no text (`value_is_null` alone misses some).
+    private static func cell(_ api: NiuDuckAPI, _ r: UnsafeMutablePointer<NiuDuckResult>, _ col: UInt64, _ row: UInt64) -> Cell {
+        if api.value_is_null(r, col, row) { return nil }
+        guard let value = api.value_varchar(r, col, row) else { return nil }
+        defer { api.free(value) }
+        return String(cString: value)
+    }
+
     func send(_ sql: String) throws -> [ResultSet] {
         let start = Date()
         var rows = [[Cell]]()
@@ -103,9 +115,9 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
         // DuckDB also parses the statement itself. Keep even a memory session
         // inside a read-only transaction for the lifetime of the result.
         var statements: UnsafeMutableRawPointer?
-        let count = api.extract_statements(connection, sql, &statements)
+        let statementCount = api.extract_statements(connection, sql, &statements)
         defer { api.destroy_extracted(&statements) }
-        guard count == 1 else { throw DBError(L("Enter a single valid SQL statement.")) }
+        guard statementCount == 1 else { throw DBError(L("Enter a single valid SQL statement.")) }
         guard api.query(connection, "BEGIN TRANSACTION READ ONLY", nil) == 0 else { throw DBError("DuckDB · BEGIN") }
         defer { _ = api.query(connection, "ROLLBACK", nil) }
         var result = NiuDuckResult()
@@ -113,17 +125,33 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
         guard api.query(connection, sql, &result) == 0 else {
             throw DBError(api.result_error(&result).map { String(cString: $0) } ?? "DuckDB · query")
         }
-        let indexes = 0..<api.column_count(&result)
-        let columns = indexes.map { i in
-            ColumnInfo(name: api.column_name(&result, i).map { String(cString: $0) } ?? "", typeName: Self.types[api.column_type(&result, i)] ?? "text")
+        let count = api.column_count(&result)
+        let ids = (0..<count).map { api.column_type(&result, $0) }
+        let columns = (0..<count).map { i in
+            ColumnInfo(name: api.column_name(&result, i).map { String(cString: $0) } ?? "", typeName: Self.types[ids[Int(i)]] ?? "text")
+        }
+        // DuckDB's value-by-value reads give text only for plain types: a UUID crashes them, a TIMESTAMPTZ, a list, a
+        // struct, a map or a union comes back as nothing. With such a column the statement is read again with every
+        // column cast to text by DuckDB itself; if that can't be done (a statement that is not a query), those
+        // columns stay empty rather than crash.
+        var text = NiuDuckResult()
+        defer { api.destroy_result(&text) }
+        var unsafe = Set((0..<Int(count)).filter { !Self.plainTypes.contains(ids[$0]) })
+        var useText = false
+        if !unsafe.isEmpty {
+            var inner = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+            while inner.hasSuffix(";") { inner = String(inner.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
+            if api.query(connection, "SELECT COLUMNS(*)::VARCHAR FROM (\n" + inner + "\n) AS niu_rows", &text) == 0,
+               api.column_count(&text) == count, api.row_count(&text) == api.row_count(&result) {
+                useText = true
+                unsafe = []
+            }
         }
         var rows = [[Cell]]()
-        for row in 0..<api.row_count(&result) {
-            rows.append(try indexes.map { col -> Cell in
-                if api.value_is_null(&result, col, row) { return nil }
-                guard let value = api.value_varchar(&result, col, row) else { throw DBError("DuckDB · " + columns[Int(col)].name) }
-                defer { api.free(value) }
-                return String(cString: value)
+        for row in 0..<(useText ? api.row_count(&text) : api.row_count(&result)) {
+            rows.append((0..<count).map { col -> Cell in
+                if unsafe.contains(Int(col)) { return nil }
+                return useText ? Self.cell(api, &text, col, row) : Self.cell(api, &result, col, row)
             })
             if rows.count >= batch { try onRows(rows); rows.removeAll(keepingCapacity: true) }
         }

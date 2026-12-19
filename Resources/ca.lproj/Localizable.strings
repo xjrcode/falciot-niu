@@ -2637,3 +2637,6 @@
 "Sorted by %@, %@. Choose the column and the direction" = "Ordenat per %@, %@. Tria la columna i el sentit";
 "ascending" = "ascendent";
 "descending" = "descendent";
+"The GraphQL API answered an error without a message." = "L'API GraphQL ha respost un error sense missatge.";
+"A value can't be sent as JSON." = "Un valor no es pot enviar com a JSON.";
+"It is too long for a connection file (over 1,000 lines or 1 MB), so it was not read." = "És massa llarg per ser un fitxer de connexió (més de 1.000 línies o 1 MB), i no s'ha llegit.";

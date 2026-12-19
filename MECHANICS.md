@@ -17,7 +17,9 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   other single lowercase word (the type of a file this app wrote under another name; recognised by that shape, never
   by a list of names), read the same way and written as `connection.niu` the next time it is saved. Anything else
   in the folder is left alone. A file that names a kind this build has no driver for is skipped. A `.yaml`/`.yml` file that is not UTF-8, cannot be
-  read or parsed, or repeats the id of a file loaded before it (by name order) is reported and not loaded.
+  read or parsed, or repeats the id of a file loaded before it (by name order) is reported and not loaded. A file of
+  more than 1,000 lines or 1 MB is reported and not parsed (`ConnectionStore.decodeFile`): Yams takes time that grows
+  with the square of a mapping's keys, and a file of 20,000 options in a shared folder held the launch for 40 s.
 - Loading rewrites a file only when it must be brought to the current mode: in team mode, a file with any secret in
   it; in personal mode, a file with a secret in the clear or missing one that `.secrets` has. A file that needs
   nothing keeps its comments, key order and fields this build does not know. A file with a value the key does not
@@ -2706,6 +2708,12 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - DuckDB uses the pinned C API through NiuDuck. The packaged library is opened only from the app's Frameworks
   folder. Each session has a database handle and a connection. Global SQL reads batches from a materialised result.
   The connection locks the external-access setting on open. The in-memory connection is independent per block.
+- DuckDB values are read one by one as text (`duckdb_value_varchar`), which works only for plain types: a UUID
+  crashed it, and a TIMESTAMPTZ, list, struct, map, union, enum, bit or array came back empty. When a result has any
+  other type (`DuckDriver.plainTypes`), the statement runs again as `SELECT COLUMNS(*)::VARCHAR FROM (…)`, DuckDB
+  casting every column to text, with the types and names kept from the first run; a statement that can't be wrapped
+  (SHOW, DESCRIBE) leaves those columns empty instead. A NULL is also taken from an empty answer, since
+  `value_is_null` misses it once the result has a nested column.
 - tools/duckdb.sh compiles the library from DuckDB's pinned source tarball (SHA-256 checked) without CMake:
   DuckDB's package_build.py lists the sources and unity files, as its language packages use it, and clang builds
   them in parallel. arm64 only, -Os, with core_functions, parquet, json and httpfs linked in and
@@ -2782,7 +2790,8 @@ connection's `graphql.mutations` is "1" (Allow mutations) and it is not tagged p
   statement compares and sorts numbers as numbers.
 - Console (`GraphQLConsoleTab.swift`, ⌘T or the sidebar's Console row): the selection or the whole document with its
   variables (a JSON object). `GraphQLAPI.operations` reads which operations the document defines (comments, strings and
-  fragments skipped); a subscription is refused, a mutation only runs where allowed and after a confirmation showing
+  fragments skipped, by `GraphQLAPI.code`: Unicode scalars as a server lexes them, backslash escapes and `"""` block
+  strings included, so `{ a(s: "\\") } mutation { … }` can't hide its mutation); a subscription is refused, a mutation only runs where allowed and after a confirmation showing
   what is sent. The answer shows as rows (its first list of objects) or as JSON; `errors` and any `userErrors` in a
   mutation's data show as the failure.
 - Completion (`GraphQLCompletion`, pure, on the schema the connection has read, `GraphQLAPI.loadedSchema`; the console
@@ -3599,7 +3608,15 @@ one byte changed → refused before unzipping (Sparkle error 4005); the 0.3 zip 
   `sqlite_dbpage`) and `SQLITE_DBCONFIG_TRUSTED_SCHEMA` off (a file's own views and triggers can't call functions with
   side effects). `sqlite3_db_config` is variadic, which Swift can't call: a small C target (`NiuSQLiteShim`) does it.
 - The MongoDB JSON/shell reader refuses values nested more than 200 levels ("Nested more than 200 levels deep at line …")
-  instead of running out of stack.
+  instead of running out of stack. The GraphQL selection tree (`GraphQLCompletion.tree`, a Global SQL block's columns)
+  reads 64 levels and skips deeper ones whole.
+- Hostile input (`SelfTestRobustness.swift`, alone with `NIU_SELFTEST_ONLY=robust`; each case prints its name before it
+  runs, so a crash names it): malformed text at every cursor of every editor's completion, parser and formatter;
+  20,000 nested brackets; writes hidden from the read-only checks (SQL, MongoDB shell, the probe's Redis list,
+  GraphQL); filter values that try to close their literal; a GraphQL schema and answers of the wrong shapes; a loopback
+  GraphQL server answering HTML, 500, 401, 429, a redirect, garbage errors, endless cost limits, the same cursor
+  again, 3,000 types, and headers with line breaks; DuckDB statements that write or read files with external access
+  off, and values of every type; connection files built to hang the launch.
 - Left as they are, by decision:
   - The encryption key is a file, `secrets.key` (0600) in the app's folder, not in the Keychain: anyone who can read
     files as this user can read it, and with it every saved secret.

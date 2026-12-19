@@ -315,6 +315,9 @@ enum GraphQLCompletion {
         var children: [Node] = []
     }
 
+    /// How deep `tree` reads a selection.
+    static let maxDepth = 64
+
     /// The selection of a document's first operation as a tree (aliases as keys, arguments and directives left out,
     /// inline fragments merged into their parent, named spreads dropped). Pure: tested.
     static func tree(_ doc: String) -> [Node] {
@@ -354,9 +357,19 @@ enum GraphQLCompletion {
         func skipDirectives() {
             while p < tokens.count, tokens[p].hasPrefix("@") { p += 1; skipParens() }
         }
-        func selection() -> [Node] {
+        /// Past `maxDepth` levels a selection is skipped whole, not read: no real query nests that deep, and reading it
+        /// would recurse once a level (a pasted document of thousands of `{` would overflow the stack).
+        func skipSelection() {
+            var depth = 0
+            repeat {
+                if tokens[p] == "{" { depth += 1 } else if tokens[p] == "}" { depth -= 1 }
+                p += 1
+            } while p < tokens.count && depth > 0
+        }
+        func selection(_ level: Int = 0) -> [Node] {
             var out: [Node] = []
             guard p < tokens.count, tokens[p] == "{" else { return out }
+            if level >= maxDepth { skipSelection(); return out }
             p += 1
             while p < tokens.count, tokens[p] != "}" {
                 let t = tokens[p]
@@ -365,7 +378,7 @@ enum GraphQLCompletion {
                     if p < tokens.count, tokens[p] == "on" { p += 2 }
                     else if p < tokens.count, tokens[p] != "{", !tokens[p].hasPrefix("@") { p += 1; skipDirectives(); continue }
                     skipDirectives()
-                    out += selection()
+                    out += selection(level + 1)
                     continue
                 }
                 guard let f = t.utf16.first, isNameStart(f) else { p += 1; continue }
@@ -374,7 +387,7 @@ enum GraphQLCompletion {
                 if p + 1 < tokens.count, tokens[p] == ":" { name = tokens[p + 1]; p += 2 }
                 skipParens()
                 skipDirectives()
-                out.append(Node(key: t, name: name, children: selection()))
+                out.append(Node(key: t, name: name, children: selection(level + 1)))
             }
             p += 1
             return out
