@@ -6,7 +6,7 @@ let package = Package(
     // macOS 26 so the binary is linked as a macOS 26 app (Liquid Glass, current AppKit behaviour).
     platforms: [.macOS("26.0")],
     dependencies: [
-        .package(url: "https://github.com/xjrcode/falciot-core.git", from: "0.2.0"),
+        .package(url: "https://github.com/xjrcode/falciot-core.git", from: "0.2.1"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         // Automatic updates (MECHANICS.md, "Updates"). An exact release: the framework embedded in the app and the
         // signing tool the release workflow uses both come from this one binary artifact.
