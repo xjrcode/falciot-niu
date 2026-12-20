@@ -1806,7 +1806,6 @@ private struct QueryFields: View {
                     .appPopover(isPresented: $building, arrowEdge: .bottom) {
                         MongoQueryBuilderView(model: model) { building = false }
                     }
-                    .padding(.top, 5)
                 Button("Find", action: submit).keyboardShortcut(.return, modifiers: .command).primaryButton()
                     .help(L("Find (⌘↩). Return in the fields makes a new line."))
             }
