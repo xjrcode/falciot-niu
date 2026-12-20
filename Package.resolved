@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/xjrcode/falciot-core.git",
       "state" : {
-        "revision" : "093a37a3a19de91d5eb535e3b7564806b15254f9",
+        "revision" : "3a785500f24e669ce4cf0d835c00919bc292c2bd",
         "version" : "0.3.0"
       }
     },
