@@ -729,11 +729,12 @@ struct GlobalSQLButtonLabel: View {
             Text("Global SQL").font(.callout.weight(.medium))
                 .foregroundStyle(phase != nil ? flow : AnyShapeStyle(Color(nsColor: SecondaryButtonStyle.text)))
         }
-        .padding(.horizontal, 7).padding(.vertical, 3)
+        // As tall as the band's round buttons (31 pt), its ends round: a capsule.
+        .padding(.horizontal, 12).frame(height: 31)
         .keyLook()
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(phase != nil ? flow : AnyShapeStyle(Color.clear)))
+        .overlay(Capsule().strokeBorder(phase != nil ? flow : AnyShapeStyle(Color.clear)))
         .shadow(color: .purple.opacity(glow), radius: 4)
-        .contentShape(Rectangle())
+        .contentShape(Capsule())
         .fixedSize()
     }
 }

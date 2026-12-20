@@ -143,11 +143,11 @@ struct TabScopePicker: View {
 
 extension View {
     /// The look of the Global SQL button: a key, as the push buttons on the chrome have (fill, hairline edge), so it
-    /// reads as enabled beside them rather than as a faint outline.
+    /// reads as enabled beside the round buttons; a capsule, as tall as they are.
     func keyLook() -> some View {
-        background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: SecondaryButtonStyle.keyFill)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge)))
-            .contentShape(Rectangle())
+        background(Capsule().fill(Color(nsColor: SecondaryButtonStyle.keyFill)))
+            .overlay(Capsule().strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge)))
+            .contentShape(Capsule())
     }
 }
 
