@@ -170,8 +170,10 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   query, view…) before its centred title, the close button on hover at its left, and an orange dot for unsaved changes.
   With several databases open, a tab shows its database after the title in tertiary colour when it fits whole
   (`WorkspaceTabLabel`'s `detail`; the vertical column groups tabs under their database instead).
-  The console button ("SQL", "Shell", "Console"…) opens the connection's console (⌘T); a Business Central, OData or
-  OpenAPI connection has no console, so the button does not show there (`hasConsole`).
+  The console, reload and query-log buttons are round, a symbol in a 31 pt circle (`RoundButtonLabel`, filled while
+  the log shows); Global SQL keeps its text and its effects. The console button (a terminal symbol) opens the
+  connection's console (⌘T); a Business Central, OData or OpenAPI connection has no console, so it does not show
+  there (`hasConsole`).
 - Sidebar toggle: the system's own (SwiftUI's split view puts it in the title bar, a 36 pt glass circle after the
   traffic lights or at the sidebar's right edge). With Glass panels on it is the app's own in the same two places
   (`SidebarToggleItem`), a bare glyph without the circle: the system's place cannot be set, and its circle came out

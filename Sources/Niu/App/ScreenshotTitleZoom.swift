@@ -181,7 +181,7 @@ extension ScreenshotRunner {
         let count = ws.tabs.count
         // The console button ("SQL") comes before the reload and query-log buttons (the demo has one database, so no
         // Global SQL button).
-        await no(NSPoint(x: w.frame.width - 80, y: tabY), "the console button")
+        await no(NSPoint(x: w.frame.width - 101, y: tabY), "the console button")
         check(ws.tabs.count > count, "the console button opened a query")
         await yes(NSPoint(x: 150, y: 26), "the toolbar's empty space beside the traffic lights")
         await yes(NSPoint(x: 40, y: 46), "the sidebar's top under the traffic lights")

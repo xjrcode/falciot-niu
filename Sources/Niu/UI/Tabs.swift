@@ -26,7 +26,7 @@ struct TabStripButtons: View {
     let model: WorkspaceModel
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             let pending = model.pendingChanges.count
             if pending > 0 {
                 Button { model.reviewing = true } label: {
@@ -43,20 +43,20 @@ struct TabStripButtons: View {
             // Business Central, OData and OpenAPI have no console: their tables are read with their own options, and
             // Global SQL (beside) is how to query them; the button is left out rather than shown doing nothing.
             if Self.hasConsole(model.kind) {
-                Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
+                Button { model.openQueryTab() } label: { RoundButtonLabel(symbol: "terminal") }
                     .iconControl(newTabLabel, help: newTabHelp)
             }
-            Button { model.refreshAll() } label: { Image(systemName: "arrow.clockwise") }
+            Button { model.refreshAll() } label: { RoundButtonLabel(symbol: "arrow.clockwise") }
                 .iconControl(L("Reload"), help: L("Reload (⌘R)"))
             Button { model.showLog.toggle() } label: {
-                Image(systemName: "list.bullet.rectangle").foregroundStyle(model.showLog ? Color.paletteText : Color.paletteIcon)
+                RoundButtonLabel(symbol: "list.bullet.rectangle", selected: model.showLog)
             }
             .iconControl(model.showLog ? L("Hide Query Log") : L("Show Query Log"),
                          help: model.showLog ? L("Hide the query log (⇧⌘C)") : L("Query log (⇧⌘C)"))
             .accessibilityAddTraits(model.showLog ? .isSelected : [])
             .padding(.trailing, 12)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
     }
 
     static func hasConsole(_ kind: DBKind) -> Bool { kind != .businesscentral && kind != .odata && kind != .openapi }
@@ -151,20 +151,22 @@ extension View {
     }
 }
 
-/// A terminal symbol and the console's name ("SQL", "Shell", "Console"), in a light outline: reads as "open a
-/// console", not as "add a record".
-struct ConsoleButtonLabel: View {
-    let title: String
+/// A round button of the band (console, reload, query log): a symbol in a 31 pt circle, as the toolbar buttons of
+/// macOS have. Global SQL keeps its text and its effects. `selected`: a toggle that is on (the query log shown).
+struct RoundButtonLabel: View {
+    let symbol: String
+    var selected = false
+    @State private var hovering = false
+
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "terminal").imageScale(.small)
-            Text(verbatim: title).font(.callout.weight(.medium))
-        }
-        .foregroundStyle(Color.paletteIcon)
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.18)))
-        .contentShape(Rectangle())
-        .fixedSize()
+        Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+            .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
+            .frame(width: 31, height: 31)
+            .background(Color.primary.opacity(selected ? 0.12 : hovering ? 0.08 : 0.035), in: Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .fixedSize()
     }
 }
 
