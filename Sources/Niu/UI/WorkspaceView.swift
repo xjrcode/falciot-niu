@@ -41,7 +41,7 @@ struct WorkspaceView: View {
             } else {
                 HStack(spacing: 0) {
                     TabStrip(model: model)
-                    TabStripButtons(model: model, console: false).fixedSize()
+                    TabStripButtons(model: model).fixedSize()
                 }
                 .padding(.leading, leadingInset)
                 .frame(height: 52)

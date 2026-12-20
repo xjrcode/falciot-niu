@@ -14,7 +14,7 @@ import AppKit
 ///    not take it.
 /// 2. Horizontal tabs, sidebar shown (falciot-core's `WorkspaceTabs`, equal widths, so no empty strip after them): the
 ///    row under the tabs' track, the toolbar's empty space beside the traffic lights and the sidebar's top do it; a tab
-///    (which is selected), the "+" (which opens a console), the query-log button, the sidebar toggle, the search field
+///    (which is selected), the console button (which opens a console), the query-log button, the sidebar toggle, the search field
 ///    and the content below the band do not.
 /// 3. Vertical tabs: the band's title text (over the tab column, whose scroll view reaches up under the title bar)
 ///    and its empty middle do it; its buttons and a tab of the column do not.
@@ -179,10 +179,10 @@ extension ScreenshotRunner {
         check(ws.selectedTab == ws.tabs.first?.id, "the first tab was selected")
         await no(NSPoint(x: w.frame.width - 30, y: 25), "query log")
         let count = ws.tabs.count
-        // The "+" circle ends the track, before the reload and query-log buttons (the demo has one database, so no
+        // The console button ("SQL") comes before the reload and query-log buttons (the demo has one database, so no
         // Global SQL button).
-        await no(NSPoint(x: w.frame.width - 72, y: tabY), "new query button")
-        check(ws.tabs.count > count, "the add button opened a query")
+        await no(NSPoint(x: w.frame.width - 80, y: tabY), "the console button")
+        check(ws.tabs.count > count, "the console button opened a query")
         await yes(NSPoint(x: 150, y: 26), "the toolbar's empty space beside the traffic lights")
         await yes(NSPoint(x: 40, y: 46), "the sidebar's top under the traffic lights")
         if let toggle = controls(atY: 26, from: 200).first(where: { $0 < x0 }) {

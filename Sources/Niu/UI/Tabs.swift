@@ -5,7 +5,8 @@ import AppKit
 // MARK: - Tab strip
 
 /// The first row of the content area, at the very top of the window: the open tabs of the connection on screen, of
-/// equal width until they need scrolling (falciot-core's `WorkspaceTabs`), and the button that opens a new query tab.
+/// equal width until they need scrolling (falciot-core's `WorkspaceTabs`), without its "+": the band's console button
+/// after it (`TabStripButtons`) says what it opens, as in the vertical layout.
 struct TabStrip: View {
     let model: WorkspaceModel
 
@@ -13,17 +14,16 @@ struct TabStrip: View {
         let _ = MainStallWatch.count("tabs: strip body")
         WorkspaceTabs(model.tabs, id: \.id, selection: model.selectedTab,
                       addLabel: TabStripButtons(model: model).newTabHelp,
-                      add: TabStripButtons.hasConsole(model.kind) ? { model.openQueryTab() } : nil) { tab in
+                      add: nil) { tab in
             TabChipView(model: model, tab: tab)
         }
     }
 }
 
-/// Unsaved changes, Global SQL, new query tab, reload, query log: after the strip, or the top row with vertical tabs.
+/// Unsaved changes, Global SQL, new query tab, reload, query log: after the strip, or the top row with vertical tabs
+/// (the same buttons in the same order in both layouts).
 struct TabStripButtons: View {
     let model: WorkspaceModel
-    /// The console button; off beside the horizontal strip, whose own add button opens the console.
-    var console = true
 
     var body: some View {
         HStack(spacing: 4) {
@@ -42,7 +42,7 @@ struct TabStripButtons: View {
             GlobalSQLButton(model: model)
             // Business Central, OData and OpenAPI have no console: their tables are read with their own options, and
             // Global SQL (beside) is how to query them; the button is left out rather than shown doing nothing.
-            if console && Self.hasConsole(model.kind) {
+            if Self.hasConsole(model.kind) {
                 Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
                     .iconControl(newTabLabel, help: newTabHelp)
             }
