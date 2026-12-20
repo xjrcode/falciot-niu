@@ -88,6 +88,11 @@ extension ScreenshotRunner {
         ws.tabs.append(WorkspaceTab(title: q.name, icon: SidebarObjectKind.queue.symbol, content: .queue(m), key: "queue:\(q.id)", spaceID: s.id))
         ws.selectedTab = ws.tabs.last?.id
         main.sidebarSelection = .item(c.id, s.key("queue:\(q.id)"))
+        // Auto refresh stays ticked, but its timer would read through the closed session and show "The connection
+        // was closed.": stopped (and any such error cleared) while the picture is taken.
+        Task { @MainActor in
+            for _ in 0..<60 { m.pauseAutoRefresh(); m.error = nil; try? await Task.sleep(for: .milliseconds(250)) }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             MainActor.assumeIsolated {
                 let roots = NSApp.windows.compactMap { $0.contentView?.superview ?? $0.contentView }

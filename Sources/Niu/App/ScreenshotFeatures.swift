@@ -85,6 +85,8 @@ extension ScreenshotRunner {
 
     private static func completionScene(_ ws: WorkspaceModel) {
         let text = "SELECT c.name, o.total\nFROM customers c\nJOIN orders o ON o.customer_id = c"
+        // After the demo's own orders tab has opened, or that tab lands in front of the query tab.
+        after({ ws.activeTab != nil }) {
         ws.openQueryTab(text)
         guard case .query(let m)? = ws.activeTab?.content else { return }
         after({ !ws.catalog.tables.isEmpty && m.editor.textView?.window != nil }) {
@@ -94,6 +96,7 @@ extension ScreenshotRunner {
             window.makeFirstResponder(tv)
             tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
             runChecks(tv, window, base: text)
+        }
         }
     }
 

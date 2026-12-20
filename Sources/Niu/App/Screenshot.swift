@@ -91,7 +91,8 @@ enum ScreenshotRunner {
             frames = 120
         case "query":
             connectDemo()
-            whenReady { ws in
+            // After the demo's own orders tab has opened, or that tab lands in front of the query tab.
+            whenReady { ws in after({ ws.activeTab != nil }) {
                 ws.openQueryTab("""
                 -- Best customers this year
                 SELECT c.name, c.city, COUNT(o.id) AS orders, ROUND(SUM(o.total), 2) AS spent
@@ -102,7 +103,7 @@ enum ScreenshotRunner {
                 LIMIT 20;
                 """)
                 if case .query(let m)? = ws.activeTab?.content { m.run(all: false) }
-            }
+            } }
         case "run-band":
             // Two statements, the cursor in the second: the band behind the statement Run would send.
             connectDemo()
