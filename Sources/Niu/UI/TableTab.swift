@@ -3158,7 +3158,8 @@ private struct OpenAPIParameters: View {
                     }
                 }
             }
-            Button("GET") { model.userReload(keepPage: false) }.disabled(model.loading)
+            // The HTTP method, the same in every language.
+            Button { model.userReload(keepPage: false) } label: { Text(verbatim: "GET") }.disabled(model.loading)
         }
         .padding(8)
     }

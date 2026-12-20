@@ -2656,3 +2656,5 @@
 "The GraphQL API answered an error without a message." = "L'API GraphQL ha respost un error sense missatge.";
 "A value can't be sent as JSON." = "Un valor no es pot enviar com a JSON.";
 "It is too long for a connection file (over 1,000 lines or 1 MB), so it was not read." = "És massa llarg per ser un fitxer de connexió (més de 1.000 línies o 1 MB), i no s'ha llegit.";
+"Icons in colour" = "Icones en color";
+"Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey." = "La icona de cada pestanya en el color que el seu tipus té a la barra lateral: les taules en blau, les vistes en lila, les cues en rosa… Desactivat, totes les icones són grises.";

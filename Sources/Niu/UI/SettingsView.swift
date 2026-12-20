@@ -383,6 +383,12 @@ struct AppearanceSettings: View {
             }
             SettingCard(title: L("Tabs")) {
                 TabLayoutPicker(layout: Binding(get: { store.settings.tabLayout }, set: { store.settings.tabLayout = $0; store.settings.save() }))
+                SettingRow(title: L("Icons in colour"),
+                           detail: L("Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey.")) {
+                    Toggle("", isOn: Binding(get: { store.settings.tabIconsInColor },
+                                             set: { store.settings.tabIconsInColor = $0; store.settings.save() }))
+                        .toggleStyle(.switch)
+                }
             }
             SettingCard(title: L("Sidebar")) {
                 SettingRow(title: L("Density"),

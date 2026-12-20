@@ -246,6 +246,22 @@ struct VerticalTabList: View {
 /// One tab: a capsule chip in the strip, a full-width row in the column. Click activates, middle-click closes, drag
 /// moves it among the others.
 struct TabChipView: View {
+    /// A tab's symbol: in colour, the colour its kind has in the sidebar (a table blue, a view purple, a queue pink…;
+    /// Global SQL its gradient); a tool with no kind (a console, Roles, Replication Slots, Change History) and the
+    /// monochrome setting keep the chrome's grey, darker on the active tab. Tested.
+    static func iconStyle(_ icon: String, active: Bool, inColor: Bool) -> AnyShapeStyle {
+        if inColor {
+            if icon == "sparkles" { return AnyShapeStyle(GlobalSQLStyle.gradient) }
+            if let kind = iconKind(icon) { return AnyShapeStyle(kind.color) }
+        }
+        return AnyShapeStyle(active ? Color.paletteText : Color.paletteIcon)
+    }
+
+    /// The sidebar kind whose symbol a tab shows (a table's tab: `.table`); nil for a tool's symbol.
+    static func iconKind(_ icon: String) -> SidebarObjectKind? {
+        SidebarObjectKind.allCases.first { $0.symbol == icon }
+    }
+
     @Environment(ConnectionStore.self) private var store
     let model: WorkspaceModel
     let tab: WorkspaceTab
@@ -269,7 +285,7 @@ struct TabChipView: View {
         Group {
             if vertical {
                 HStack(spacing: 6) {
-                    Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
+                    Image(systemName: tab.icon).font(.caption).foregroundStyle(Self.iconStyle(tab.icon, active: active, inColor: store.settings.tabIconsInColor))
                         .frame(minWidth: 16)
                     Text(verbatim: tab.title)
                         .lineLimit(1)
@@ -298,7 +314,7 @@ struct TabChipView: View {
                 // after the title when several are open and there is room for it whole (falciot-core's `detail`).
                 WorkspaceTabLabel(tab.title, detail: database, active: active, modified: unsaved > 0,
                                   closeLabel: String(format: L("Close %@"), title), close: { model.closeTab(tab.id) }) {
-                    Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
+                    Image(systemName: tab.icon).font(.caption).foregroundStyle(Self.iconStyle(tab.icon, active: active, inColor: store.settings.tabIconsInColor))
                 }
             }
         }

@@ -10,6 +10,13 @@ enum SelfTestTabs {
         check(TabStripButtons.consoleTitle(.postgres) == L("SQL") && TabStripButtons.consoleTitle(.sqlite) == L("SQL")
               && TabStripButtons.consoleTitle(.mongo) == L("Shell") && TabStripButtons.consoleTitle(.redis) == L("Console"),
               "tabs: the new-query button says SQL, Shell on MongoDB, Console on Redis")
+        // Tab icons in colour: the sidebar kind of the symbol; a tool's symbol has none (grey). On by default.
+        check(TabChipView.iconKind(SidebarObjectKind.table.symbol) == .table
+              && TabChipView.iconKind(SidebarObjectKind.view.symbol) == .view
+              && TabChipView.iconKind(SidebarObjectKind.queue.symbol) == .queue
+              && TabChipView.iconKind("terminal") == nil && TabChipView.iconKind("person.2") == nil
+              && AppSettings().tabIconsInColor,
+              "tabs: icons take their sidebar kind's colour (table, view, queue), tools stay grey; in colour by default")
 
         mru(check)
         window(check)

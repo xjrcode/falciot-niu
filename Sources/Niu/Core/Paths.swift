@@ -150,6 +150,9 @@ struct AppSettings: Codable, Equatable {
     var tabLayout = "horizontal"
     /// Width of the vertical tab column, set by dragging its edge.
     var tabColumnWidth = 200.0
+    /// Settings › Appearance › Tabs › Icons in colour: each tab's symbol in the colour its kind has in the sidebar
+    /// (on, the default), or all in the chrome's grey.
+    var tabIconsInColor = true
     /// The vertical tab column shows "connection" (the tabs of the connection on screen) or "all" (every open tab,
     /// under a header per connection).
     var tabScope = "connection"
@@ -232,6 +235,7 @@ struct AppSettings: Codable, Equatable {
         tableNumberAlignment = value(.tableNumberAlignment, NumberAlignment.left.rawValue)
         tabLayout = value(.tabLayout, "horizontal")
         tabColumnWidth = value(.tabColumnWidth, 200.0)
+        tabIconsInColor = value(.tabIconsInColor, true)
         tabScope = value(.tabScope, "connection")
         sidebarDensity = value(.sidebarDensity, "comfortable")
         sidebarGroupObjects = value(.sidebarGroupObjects, true)
