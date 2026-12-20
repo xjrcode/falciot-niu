@@ -6,6 +6,9 @@ What changed in each version of Niu. The section of the version being built is p
 
 - **New tabs.** Horizontal tabs share the width equally until they need to scroll, each with its symbol before the title, in the colour its kind has in the sidebar (Settings › Appearance › Tabs › Icons in colour turns them grey) and, with several databases open, its database after it, quieter, and the close button on hover. After them come the same buttons as with vertical tabs, in the same order and never scrolling away: Global SQL, then round buttons for the console, reload and the query log. Falciot Vola has the same tabs.
 - **OpenAPI and Swagger documents as connections.** Give a Swagger 2 or OpenAPI 3 address (JSON or YAML) and each GET operation shows as a read-only table, in folders by tag: its path and query parameters are fields above the rows, pages follow the API's own paging, and an optional bearer token is sent. Niu remembers the operations: when the document changes it says what changed and asks before dropping the ones that left. When the API is not where the document says (behind a gateway, for example), the API base URL setting puts it right, and a 404 now names the address asked. A NestJS document behind a gateway finds its API below the gateway's prefix, and one with an empty server list uses its address's root.
+- **The sidebar keeps its width.** Showing another connection no longer widens or narrows the sidebar: a long database, schema or company name in its footer is shortened instead.
+- **Easier to open and close rows.** A sidebar row's arrow also answers a click just beside it, not only on the arrow itself.
+- **Buttons that look enabled.** The MongoDB query builder's wand and the filter rows' − and + no longer look disabled, and the wand sits level with Find.
 
 ## 0.4.0
 
