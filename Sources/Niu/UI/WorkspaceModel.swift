@@ -220,7 +220,8 @@ final class WorkspaceModel {
     /// Whether several databases are open: tab titles then say which one each tab is in.
     var showsDatabaseNames: Bool { openSpaces.count > 1 }
 
-    /// The database a tab's title is prefixed with ("shop · orders"), when several are open.
+    /// The database a tab belongs to, when several are open: after its title in the strip, before it in the title bar
+    /// ("shop · orders").
     func databaseLabel(of tab: WorkspaceTab) -> String? {
         guard showsDatabaseNames, let s = space(tab.spaceID), !s.name.isEmpty else { return nil }
         return s.name

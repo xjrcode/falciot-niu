@@ -260,7 +260,8 @@ struct TabChipView: View {
         let _ = MainStallWatch.count("tabs: chip body")
         let active = current && model.selectedTab == tab.id
         let database = model.databaseLabel(of: tab)
-        // The column groups tabs under their database: the prefix is only for the strip.
+        // The column groups tabs under their database; the strip shows it after the title, quieter. The close button
+        // and the tooltip name both.
         let title = (database.map { $0 + " · " } ?? "").appending(tab.title)
         let unsaved = tab.unsaved
         Group {
@@ -291,8 +292,9 @@ struct TabChipView: View {
                             in: RoundedRectangle(cornerRadius: 6))
                 .onHover { hovering = $0 }
             } else {
-                // The tab's symbol (table, query, view…) before its title, as in the vertical column.
-                WorkspaceTabLabel(title, active: active, modified: unsaved > 0,
+                // The tab's symbol (table, query, view…) before its title, as in the vertical column; its database
+                // after the title when several are open and there is room for it whole (falciot-core's `detail`).
+                WorkspaceTabLabel(tab.title, detail: database, active: active, modified: unsaved > 0,
                                   closeLabel: String(format: L("Close %@"), title), close: { model.closeTab(tab.id) }) {
                     Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
                 }

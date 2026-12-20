@@ -167,6 +167,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   changes, Global SQL, reload, query log). Tabs share the width equally down to 124 pt each, then scroll sideways (a
   mouse wheel scrolls them too); only the active tab has a fill. Each `WorkspaceTabLabel` shows the tab's symbol (table,
   query, view…) before its centred title, the close button on hover at its left, and an orange dot for unsaved changes.
+  With several databases open, a tab shows its database after the title in tertiary colour when it fits whole
+  (`WorkspaceTabLabel`'s `detail`; the vertical column groups tabs under their database instead).
   The "+" after them, outside the scrolling, opens the connection's console (⌘T); a Business Central, OData or OpenAPI
   connection has no console, so neither the "+" nor the vertical layout's console button shows there (`hasConsole`).
 - Sidebar toggle: the system's own (SwiftUI's split view puts it in the title bar, a 36 pt glass circle after the
