@@ -257,6 +257,8 @@ extension View {
 }
 
 struct SidebarIndent: ViewModifier {
+    /// Where open rows' chevrons were laid out (window, top-left origin), for the switch-widths scene's click check.
+    @MainActor static var openChevrons: [CGRect] = []
     @Environment(\.sidebarDensity) private var density
     @Environment(\.sidebarDisclosure) private var disclosure
     @Environment(\.sidebarLevelOffset) private var offset
@@ -274,8 +276,15 @@ struct SidebarIndent: ViewModifier {
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(d.open ? 90 : 0))
                             .frame(width: density.chevronSlot, height: density.chevronSlot + 4)
+                            // The click area reaches past the 10 pt glyph (before it, into the gap after it, and up
+                            // and down the row), without moving anything: the padding taken back after the tap.
+                            .padding(EdgeInsets(top: 5, leading: 7, bottom: 5, trailing: density.chevronGap - 1))
                             .contentShape(Rectangle())
                             .onTapGesture { d.toggle() }
+                            .padding(EdgeInsets(top: -5, leading: -7, bottom: -5, trailing: -(density.chevronGap - 1)))
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+                                if d.open { SidebarIndent.openChevrons.append(f) }
+                            }
                             .accessibilityLabel(d.open ? Text("Collapse") : Text("Expand"))
                             .accessibilityAddTraits(.isButton)
                     } else {

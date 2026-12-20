@@ -79,6 +79,29 @@ extension ScreenshotRunner {
                     check(a.1 == b.1 && b.1 == c.1, "vertical: the tab column keeps its width across connections (\(a.1), \(b.1), \(c.1))")
                 }
             }
+            // A row's disclosure chevron answers a click a little beside its 10 pt glyph, not only on it: the
+            // topmost open row's is clicked 5 pt left of the glyph, then 3 pt below it; each click folds it (and a
+            // second one opens it again).
+            let content = app.window?.contentView
+            @MainActor func topChevron() -> CGRect? {
+                SidebarIndent.openChevrons.filter { $0.minY > 0 && $0.minX < sidebarWidth() }.min { $0.minY < $1.minY }
+            }
+            // Posted clicks reach only a key window (`NIU_SCREENSHOT_KEY=1`, which takes the keyboard): otherwise skipped.
+            if let win = app.window, !win.isKeyWindow {
+                print("switchwidths: SKIP the chevron clicks (the window is not key)")
+            } else if let win = app.window, let content, let glyph = topChevron() {
+                for (name, x, y) in [("on", glyph.midX, glyph.midY), ("left of", glyph.minX - 5, glyph.midY), ("below", glyph.midX, glyph.maxY + 3)] {
+                    let p = NSPoint(x: x, y: content.bounds.height - y)
+                    let before = main.toggleCount
+                    clickAt(p, in: win)
+                    try? await Task.sleep(for: .seconds(0.8))
+                    let folded = main.toggleCount > before
+                    check(folded, "a click \(name) the chevron's glyph folds the row")
+                    if folded { clickAt(p, in: win); try? await Task.sleep(for: .seconds(0.8)) }
+                }
+            } else {
+                check(false, "an open row's chevron is found")
+            }
             print("switchwidths: " + (fails == 0 ? "all passed" : "\(fails) failed"))
             finishNow = true
         }
