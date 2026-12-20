@@ -123,6 +123,38 @@ final class WorkspaceModel {
     @ObservationIgnored var onTabShown: ((UUID) -> Void)?
     var sidebarFilter = ""
     var message: String?
+    /// An OpenAPI connection's operations that left its document, waiting for Remove or Keep.
+    var openAPIRemoval: OpenAPICatalog.Snapshot?
+    var reviewingOpenAPI = false
+
+    private func reportOpenAPI(_ snapshot: OpenAPICatalog.Snapshot) {
+        if let warning = snapshot.warning { message = warning }
+        if !snapshot.modified.isEmpty {
+            message = L("OpenAPI definitions changed") + " · " + snapshot.modified.prefix(8).map(\.path).joined(separator: ", ")
+        }
+        openAPIRemoval = snapshot.removed.isEmpty ? nil : snapshot
+        reviewingOpenAPI = openAPIRemoval != nil
+    }
+
+    /// Reads an OpenAPI connection's document again (or drops the operations it no longer has) and reloads its tabs.
+    func updateOpenAPI(removing revision: UUID? = nil) async {
+        guard kind == .openapi, let driver = session.api else { return }
+        do {
+            let config = session.config
+            let snapshot: OpenAPICatalog.Snapshot
+            if let revision {
+                snapshot = try await OpenAPICatalog.shared.removeMissing(config, revision: revision)
+            } else {
+                snapshot = try await OpenAPICatalog.shared.load(config, refresh: true)
+            }
+            try await session.perform { driver.openAPI = OpenAPIService(config: config, snapshot: snapshot) }
+            reportOpenAPI(snapshot)
+            await primary.load()
+            for tab in tabs(of: primary) {
+                if case .table(let model) = tab.content { model.userReload(keepPage: false) }
+            }
+        } catch { message = error.localizedDescription }
+    }
     @ObservationIgnored var screenshotScript = false
 
     /// The query log panel at the bottom (⇧⌘C) and its height; the entries live in `log`.
@@ -233,6 +265,10 @@ final class WorkspaceModel {
         state = .connecting
         do {
             try await session.connect()
+            if kind == .openapi, let driver = session.api,
+               let snapshot = try await session.perform({ driver.openAPI?.snapshot }) {
+                reportOpenAPI(snapshot)
+            }
             // Until the first database is open and listed, the sidebar says so (rows under it would do nothing yet).
             opening = true
             defer { opening = false }
@@ -458,6 +494,7 @@ final class WorkspaceModel {
     /// open one). `reloadServerTabs`: also the Roles/Users and replication slot tabs (a statement typed in a query tab
     /// may have created a role). Open tabs stay open and the selection stays where it is.
     func refreshObjects(in s: DatabaseSpace? = nil, reloadServerTabs: Bool = false) {
+        if kind == .openapi { Task { await updateOpenAPI() }; return }
         // A table may have been altered: its tab's Structure mode reads again (now if on screen, else when shown).
         for sp in s.map({ [$0] }) ?? openSpaces {
             for t in tabs(of: sp) { if case .table(let m) = t.content { m.structureChanged() } }

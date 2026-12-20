@@ -131,7 +131,7 @@ final class DBSession: @unchecked Sendable {
         case .bigquery: backend = .sql(BigQueryDriver(config: driverConfig))
         case .mongo: backend = .mongo(MongoDriver(config: driverConfig, proxyPort: plan?.socksPort))
         case .redis: backend = .redis(RedisDriver(config: driverConfig))
-        case .businesscentral, .odata, .graphql: backend = .api(BusinessCentralDriver(config: driverConfig))
+        case .businesscentral, .openapi, .odata, .graphql: backend = .api(BusinessCentralDriver(config: driverConfig))
         }
         // Before any work is queued, so this happens before everything that runs on `queue`.
         tap.recorder = recorder
@@ -188,6 +188,7 @@ final class DBSession: @unchecked Sendable {
     func connect() async throws {
         // A secret the key did not open is never sent in place of the real one: refused before any ssh or socket.
         if let why = Secrets.unopenedMessage(config) { throw DBError(why) }
+        let snapshot = config.kind == .openapi ? try await OpenAPICatalog.shared.load(config) : nil
         try await perform { [self, backend] in
             try self.ensureTunnel()
             self.tunnel?.clearForwardErrors()
@@ -196,7 +197,9 @@ final class DBSession: @unchecked Sendable {
                 case .sql(let d): try d.connect()
                 case .mongo(let d): try d.connect()
                 case .redis(let d): try d.connect()
-                case .api(let d): try d.connect()
+                case .api(let d):
+                    if let snapshot { d.openAPI = OpenAPIService(config: self.config, snapshot: snapshot) }
+                    try d.connect()
                 }
             } catch {
                 // The driver only sees a dropped connection when the SSH server can't reach the database.

@@ -878,7 +878,18 @@ private struct SpaceItems: View {
                 .sidebarRow(tag("action:graphql"))
         }
         if space.itemsError != nil || space.items.isEmpty { listState(empty: L("No tables")) }
-        if grouped && !space.items.isEmpty {
+        if space.kind == .openapi && grouped {
+            // An OpenAPI document's operations by their first tag, as Vola's folders; untagged ones at the top.
+            let groups = Dictionary(grouping: tables) { $0.schema ?? "" }
+            ForEach(groups.keys.sorted(), id: \.self) { tag in
+                let members = groups[tag] ?? []
+                if tag.isEmpty {
+                    ForEach(members) { tableRow($0) }
+                } else {
+                    folder("openapi." + tag, tag, members.count) { ForEach(members) { tableRow($0) } }
+                }
+            }
+        } else if grouped && !space.items.isEmpty {
             folder("tables", L("Tables"), tables.count) { ForEach(tables) { t in tableRow(t) } }
         } else {
             ForEach(tables) { t in tableRow(t) }

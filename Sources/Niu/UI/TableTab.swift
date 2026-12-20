@@ -1,3 +1,4 @@
+import FalciotOpenAPI
 import AppKit
 import FalciotBusinessCentral
 import SwiftUI
@@ -229,8 +230,72 @@ final class TableTabModel: PendingSource {
     /// The page of a Business Central table: the rows shown go at once (what is on screen is not what is being read),
     /// then the columns (once), the foreign keys (once), and the page `offset / limit` reached by following the next
     /// links from the nearest page already known. `$count` gives the total with the page.
+    var openAPIFields: [OpenAPIEndpoint.Field] = []
+    var openAPIValues: [String: String] = [:]
+    var openAPIPath = ""
+    var isOpenAPI: Bool { session.config.kind == .openapi }
+
+    /// Keep parameter values local to this tab. Changing a value starts a new page chain.
+    private func reloadOpenAPI(_ driver: BusinessCentralDriver, keepPage: Bool) {
+        loadToken &+= 1
+        let token = loadToken, name = table.name, size = limit, values = openAPIValues
+        loading = true
+        error = nil
+        let start = Date()
+        Task {
+            defer { if token == loadToken { loading = false } }
+            do {
+                let service = try await session.perform {
+                    guard let service = driver.openAPI else { throw DBError("OpenAPI") }
+                    return service
+                }
+                guard token == loadToken else { return }
+                let op = try service.endpoint(name)
+                openAPIFields = op.parameters.filter { $0.location == "path" || $0.location == "query" }
+                openAPIPath = op.key
+                columns = try service.columns(name)
+                let first = try service.url(name, values: values, size: size)
+                if !keepPage || first != pageFirst || size != pageLimit {
+                    pageLinks = [:]
+                    pageRows = [:]
+                    apiPage = 0
+                    pageFirst = first
+                    pageLimit = size
+                }
+                let index = apiPage
+                let url = pageLinks[index] ?? first
+                var visited = Set(pageLinks.filter { $0.key < index }.values)
+                if index > 0 { visited.insert(first) }
+                let seen = visited
+                let page = try await session.perform(origin: .user) {
+                    try service.fetch(name, url: url, first: first, seen: seen)
+                }
+                guard token == loadToken else { return }
+                pageLinks = pageLinks.filter { $0.key <= index }
+                pageLinks[index + 1] = page.next
+                pageRows[index] = page.rows.count
+                offset = (0..<index).reduce(0) { $0 + (pageRows[$1] ?? 0) }
+                total = page.count ?? (page.next == nil ? offset + page.rows.count : nil)
+                bytes = page.bytes
+                elapsed = Date().timeIntervalSince(start)
+                lastSQL = op.key
+                show(ResultSet(columns: page.columns, rows: page.rows))
+            } catch {
+                guard token == loadToken else { return }
+                self.error = error.localizedDescription
+                total = nil
+                pageLinks = [:]
+                pageRows = [:]
+                apiPage = 0
+                offset = 0
+                show(ResultSet(columns: [], rows: []))
+            }
+        }
+    }
+
     private func reloadAPI(keepPage: Bool) {
         guard let d = api else { return }
+        if isOpenAPI { reloadOpenAPI(d, keepPage: keepPage); return }
         if !keepPage { offset = 0; apiPage = 0 }
         let lim = limit
         let needColumns = columns.isEmpty
@@ -981,6 +1046,7 @@ final class TableTabModel: PendingSource {
     }
 
     func sort(column index: Int, asc: Bool) {
+        guard !isOpenAPI else { return }
         guard index < grid.columns.count else { return }
         let name = grid.columns[index].name
         // A GraphQL list sorts only by the values of its sortKey: the rows stay as they are, the header as it was.
@@ -1232,6 +1298,7 @@ final class TableTabModel: PendingSource {
     /// ⌘F: shows the bar (adding a row when there is none) and focuses a value field; when the bar is shown, hides it.
     /// Hiding never clears the filter that runs.
     func toggleFilterBar() {
+        guard !isOpenAPI else { return }
         if showFilters { showFilters = false; return }
         showFilters = true
         if filters.isEmpty { addFilter() } else { focus(focusedFilter.flatMap { id in filters.first { $0.id == id }?.id } ?? filters[0].id) }
@@ -1347,6 +1414,7 @@ final class TableTabModel: PendingSource {
     /// The grid's Filter by This Value (These Values) for `rows` and data column `col`; none for a column the
     /// filter does not know.
     func filterMenuItems(rows: IndexSet, col: Int) -> [GridMenuItem] {
+        guard !isOpenAPI else { return [] }
         guard let offer = valueFilter(rows: rows, col: col) else { return [] }
         let title = rows.count > 1 ? L("Filter by These Values") : L("Filter by This Value")
         return [GridMenuItem(title: title, enabled: offer.rule != nil, toolTip: offer.problem ?? offer.note) { [weak self] in
@@ -2057,7 +2125,8 @@ struct TableTabView: View {
             header
             Divider()
             if model.mode == .data {
-                if model.showFilters { TableFilterBar(model: model); Divider() }
+                if model.isOpenAPI { OpenAPIParameters(model: model); Divider() }
+                else if model.showFilters { TableFilterBar(model: model); Divider() }
                 if let e = model.error { ErrorBanner(text: e) { model.error = nil }; Divider() }
                 if let n = model.notice { NoticeBanner(text: n) { model.notice = nil }; Divider() }
                 SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560, showSide: model.showDetail, keepsSide: true,
@@ -2192,7 +2261,7 @@ struct TableTabView: View {
                 Spacer()
                 ViewDefinitionPane.barButtons(model)
             } else if model.mode == .data {
-                filterButton
+                if !model.isOpenAPI { filterButton }
                 Button { model.addRow() } label: { Image(systemName: "plus") }
                     .disabled(model.isView).iconControl(L("Add Row"), help: L("Add a row"))
                 Button { model.deleteRows(model.selection) } label: { Image(systemName: "minus") }
@@ -2204,7 +2273,7 @@ struct TableTabView: View {
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                     .help(String(format: L("%d ms"), Int(model.elapsed * 1000)))
                 Spacer(minLength: 4)
-                GridSortButton(model: model)
+                if !model.isOpenAPI { GridSortButton(model: model) }
                 GridColumnsButton(model: model)
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(!model.hasPreviousPage).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
@@ -3068,5 +3137,29 @@ struct SpecialValueBadge: View {
             .foregroundStyle(kind == .null ? Color.secondary : Color.purple)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(5).background((kind == .null ? Color.primary : Color.purple).opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+private struct OpenAPIParameters: View {
+    @Bindable var model: TableTabModel
+
+    var body: some View {
+        HStack {
+            ScrollView(.horizontal) {
+                HStack {
+                    Text(verbatim: model.openAPIPath).font(.system(.caption, design: .monospaced))
+                    ForEach(model.openAPIFields, id: \.id) { field in
+                        Text(verbatim: field.name + (field.required ? " *" : ""))
+                            .help(field.location + " · " + field.type)
+                        TextField("", text: Binding(get: { model.openAPIValues[field.id] ?? "" }, set: { model.openAPIValues[field.id] = $0 }), prompt: Text(verbatim: field.type))
+                            .frame(width: 120).textFieldStyle(.roundedBorder)
+                            .accessibilityLabel(Text(verbatim: field.id))
+                            .onSubmit { model.userReload(keepPage: false) }
+                    }
+                }
+            }
+            Button("GET") { model.userReload(keepPage: false) }.disabled(model.loading)
+        }
+        .padding(8)
     }
 }

@@ -19,7 +19,7 @@ enum BackupSupport {
         case .bigquery: return L("Backups are not available for BigQuery.")
         case .csv: return L("A CSV connection is its files: copy them instead.")
         case .redis: return L("Backups are not available for Redis.")
-        case .duckdb, .steampipe, .pawrly, .odata, .graphql: return L("Read-only connection")
+        case .duckdb, .steampipe, .pawrly, .openapi, .odata, .graphql: return L("Read-only connection")
         case .businesscentral: return L("Backups are not available for Business Central.")
         }
     }

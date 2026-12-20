@@ -141,6 +141,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     private var tokenExpiry = Date.distantPast
     private var companyList: [Company]?
     private var familyList: [BusinessCentral.Family]?
+    var openAPI: OpenAPIService?
     private var catalogs: [String: CSDL] = [:]
 
     /// A GraphQL API (kind `.graphql`): every read goes to it, which shows the API as tables of one database.
@@ -160,6 +161,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     var readOnlyAPI: Bool { genericOData || graph != nil }
 
     var root: String {
+        if config.kind == .openapi { return config.serviceRoot }
         if readOnlyAPI { return config.serviceRoot }
         var custom = config.opt(Self.rootOption).trimmingCharacters(in: .whitespacesAndNewlines)
         while custom.hasSuffix("/") { custom.removeLast() }
@@ -219,6 +221,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     // MARK: connection
 
     func connect() throws {
+        if config.kind == .openapi { guard openAPI != nil else { throw DBError("OpenAPI") }; return }
         token = nil
         companyList = nil
         familyList = nil
@@ -286,6 +289,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The environment's companies (`GET {root}/api/v2.0/companies`), every page.
     func companies() throws -> [Company] {
+        if openAPI != nil { return [] }
         if readOnlyAPI { return [] }
         if let companyList { return companyList }
         let rows = try readAll(URL(string: root + "/api/v2.0/companies"), database: "api/v2.0")
@@ -306,6 +310,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The API families: the standard API's versions and the extensions' APIs that apiRoutes lists (read with the first
     /// company; when it can't be read, the standard API alone), then the web services.
     func families() throws -> [BusinessCentral.Family] {
+        if openAPI != nil { return [.standard("openapi")] }
         if graph != nil { return [.standard(GraphQLAPI.database)] }
         if genericOData { return [.standard("odata")] }
         if let familyList { return familyList }
@@ -342,6 +347,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The tables of a family: its targets (the APIs' entity sets, the web services' pages and queries), by name.
     func tables(_ database: String) throws -> [TableRef] {
+        if let openAPI { return openAPI.tables }
         if let graph { return try graph.tables() }
         let f = family(database)
         return try catalog(f).targets(webServices: f.isWebServices).map { TableRef(schema: nil, name: $0.name, kind: .table) }
@@ -366,6 +372,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The columns of a table: its properties, the key marked; the navigation properties are not columns.
     func columns(_ database: String, _ name: String) throws -> [ColumnDef] {
+        if let openAPI { return try openAPI.columns(name) }
         if let graph { return try graph.columns(name) }
         let e = try entity(database, name)
         return e.type.properties.map { p in
@@ -384,6 +391,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// What Global SQL completes in a block on this API: its tables with their columns, a boolean's and an enum's values
     /// (the members as the `$metadata` names them, which is what a `$filter` sends), and each table's relations.
     func schemaCatalog(_ database: String) throws -> SchemaCatalog {
+        if let openAPI { return openAPI.catalog }
         if let graph { return try graph.schemaCatalog() }
         let f = family(database)
         let c = try catalog(f)
@@ -403,6 +411,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     }
 
     func enumMembers(_ database: String, _ name: String) throws -> [String: [String]] {
+        if openAPI != nil { return [:] }
         if let graph { return try graph.enumMembers(name) }
         return Self.enumMembers(try entity(database, name))
     }
@@ -510,6 +519,10 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// The first page of a read.
     func read(_ database: String, company: Company?, table: String, query: OData.Query) throws -> Page {
+        if let openAPI {
+            let first = try openAPI.url(table, values: [:], size: pageSize)
+            return try openAPI.fetch(table, url: first, first: first)
+        }
         let u = try url(database, company: company, table: table, query: query)
         let e = try entity(database, table)
         return try page(u, first: u, entity: e, database: database)
@@ -518,6 +531,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// The page a next link names, after the checks of `OData.nextPage` (same origin as `first`, no credentials, not
     /// read before, at most `maxPages`).
     func next(_ link: URL, previous: URL, first: URL, seen: Set<URL>, database: String, table: String) throws -> Page {
+        if let openAPI { return try openAPI.fetch(table, url: link, first: first, seen: seen) }
         let checked: URL?
         do {
             checked = try OData.nextPage(link: link.absoluteString, replyURL: previous, first: first, seen: seen, maxPages: Self.maxPages)
@@ -549,6 +563,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// A page of a table tab: the first page's address, or a next link one of its pages gave (already checked to be on
     /// the same origin as `first`), asking for `size` rows.
     func fetch(_ u: URL, first: URL, database: String, table: String, size: Int) throws -> Page {
+        if let openAPI { return try openAPI.fetch(table, url: u, first: first) }
         if let graph { return try graph.fetch(u, size: size) }
         guard OData.Origin(u) == OData.Origin(first) else { throw DBError(L("Business Central's next page is on another server: not followed.")) }
         let e = try entity(database, table)
@@ -609,6 +624,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// company, following the server's pages until there is no next link or more than `maxRows` rows (the caller
     /// refuses that). Only reads: any other method is refused before a request.
     func block(_ text: String, database: String, company: Company?, maxRows: Int, cancelled: () -> Bool) throws -> ([ColumnInfo], [[Cell]]) {
+        if let openAPI { return try openAPI.block(text, maxRows: maxRows, cancelled: cancelled) }
         if let graph { return try graph.block(text, maxRows: maxRows) }
         let (table, query) = try Self.blockRequest(text)
         let e = try entity(database, table)
@@ -765,6 +781,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// target's type. Outgoing: this table's navigation properties; incoming: the other tables' that point at this
     /// table's type.
     func foreignKeys(_ database: String, _ table: String) throws -> TableForeignKeys {
+        if openAPI != nil { return TableForeignKeys() }
         if let graph { return try graph.foreignKeys(table) }
         let f = family(database)
         let c = try catalog(f)
@@ -850,6 +867,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
     /// Writes `writes` in a family: one on its own, several in one transactional `$batch` (`Isolation: snapshot`: if
     /// one fails, none is kept). Never with `Data-Access-Intent: ReadOnly`.
     func save(_ writes: [Write], database: String) -> SaveOutcome {
+        if config.kind == .openapi { return SaveOutcome(saved: 0, error: L("Read-only connection")) }
         if let graph { return writes.isEmpty ? SaveOutcome(saved: 0) : graph.save(writes) }
         if readOnlyAPI { return SaveOutcome(saved: 0, error: L("Read-only connection")) }
         guard !writes.isEmpty else { return SaveOutcome(saved: 0) }
@@ -996,7 +1014,7 @@ final class BusinessCentralDriver: @unchecked Sendable {
         return (d ?? Data(), http?.statusCode ?? 0, http?.url)
     }
 
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    final class NoRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(nil)

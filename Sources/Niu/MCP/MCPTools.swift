@@ -169,7 +169,7 @@ struct MCPTools {
                     // The API families are the databases, the companies the schemas, the entity sets the tables.
                     let families = try d.families().map(\.path)
                     let db = database ?? families.first ?? "api/v2.0"
-                    return ["note": d.graph != nil ? "A GraphQL API read as a database: each list of its query root is a table. Rows are read in Niu, not through run_query." : "Business Central read as a database: each API family is a database, each company a schema, each entity set a table. Rows are read in Niu, not through run_query.",
+                    return ["note": d.openAPI != nil ? "OpenAPI GET operations, read-only." : d.graph != nil ? "A GraphQL API read as a database: each list of its query root is a table. Rows are read in Niu, not through run_query." : "Business Central read as a database: each API family is a database, each company a schema, each entity set a table. Rows are read in Niu, not through run_query.",
                             "database": db, "databases": families, "schemas": try d.companies().map(\.schema),
                             "tables": try d.tables(db).map { ["name": $0.name, "type": "table"] }] as [String: Any]
                 }
@@ -246,6 +246,12 @@ struct MCPTools {
                                 "columns": try d.columns(db, name).map { ["name": $0.name, "type": $0.type, "nullable": $0.nullable, "primary_key": $0.isPrimaryKey] as [String: Any] },
                                 "primary_key": ["id"],
                                 "relations": keys.outgoing.map { ["name": $0.name, "column": $0.columns.first ?? "", "table": $0.refTable.name] }] as [String: Any]
+                    }
+                    if let service = d.openAPI {
+                        let endpoint = try service.endpoint(name)
+                        return ["table": name, "database": db, "operation": endpoint.key,
+                                "columns": endpoint.columns.map { ["name": $0.name, "type": $0.type, "nullable": !$0.required] as [String: Any] },
+                                "parameters": endpoint.parameters.map { ["name": $0.name, "in": $0.location, "required": $0.required] as [String: Any] }] as [String: Any]
                     }
                     let e = try d.entity(db, name)
                     return ["table": name, "database": db,

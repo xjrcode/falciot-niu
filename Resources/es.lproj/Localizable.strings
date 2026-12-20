@@ -2575,6 +2575,22 @@
 "A local pawrly.yaml uses the installed Pawrly CLI instead of the URL. Only open trusted workspaces." = "Con un archivo pawrly.yaml local se usa la CLI de Pawrly y se ignora la URL. Abre solo espacios de trabajo de confianza.";
 "Enter a single valid SQL statement." = "Introduce una sola sentencia SQL válida.";
 
+/* OpenAPI */
+"API base URL" = "URL base de la API";
+"From the specification" = "De la especificación";
+"The catalog updates on first connection. Set the API base URL explicitly for a different server." = "El catálogo se actualiza al conectar por primera vez. Para usar otro servidor, indica la URL base de la API.";
+"Using the last OpenAPI catalog." = "Se utiliza el último catálogo de OpenAPI.";
+"The OpenAPI catalog changed. Refresh and try again." = "El catálogo de OpenAPI ha cambiado. Actualízalo e inténtalo de nuevo.";
+"Cannot read the OpenAPI or Swagger document." = "No se puede leer el documento OpenAPI o Swagger.";
+"OpenAPI document exceeds 16 MB." = "El documento OpenAPI supera los 16 MB.";
+"Invalid OpenAPI URL." = "La URL de OpenAPI no es válida.";
+"Check the API base URL in the connection settings." = "Comprueba la URL base de la API en la configuración de la conexión.";
+"Required parameter" = "Parámetro obligatorio";
+"Unsupported OpenAPI parameter" = "Parámetro de OpenAPI no compatible";
+"Unexpected OpenAPI response." = "Respuesta de OpenAPI inesperada.";
+"OpenAPI definitions changed" = "Han cambiado las definiciones de OpenAPI";
+"Remove missing OpenAPI tables?" = "¿Quieres quitar las tablas que ya no aparecen en OpenAPI?";
+
 /* GraphQL (API connections) */
 "%@ is not a list of this GraphQL API." = "%@ no es una lista de esta API GraphQL.";
 "%d lists" = "%d listas";

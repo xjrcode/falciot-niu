@@ -276,7 +276,7 @@ enum PendingApply {
         case .postgres, .sqlite, .csv: return Transaction(begin: "BEGIN", commit: "COMMIT", rollback: "ROLLBACK")
         case .mysql, .mariadb: return Transaction(begin: "START TRANSACTION", commit: "COMMIT", rollback: "ROLLBACK")
         case .sqlserver: return Transaction(begin: "BEGIN TRANSACTION", commit: "COMMIT TRANSACTION", rollback: "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
-        case .bigquery, .mongo, .redis, .businesscentral, .duckdb, .steampipe, .pawrly, .odata, .graphql: return nil
+        case .bigquery, .mongo, .redis, .businesscentral, .duckdb, .steampipe, .pawrly, .openapi, .odata, .graphql: return nil
         }
     }
 

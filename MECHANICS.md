@@ -162,6 +162,13 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 ## Window
 
 - One main window: the sidebar on the left, the selected connection's tabs on the right. No window per connection.
+- Horizontal tabs are the first row of the content area, 52 pt, at the top of the window: falciot-core's
+  `WorkspaceTabs` (shared with Falciot Vola) and then the band's buttons (`TabStripButtons(console: false)`: unsaved
+  changes, Global SQL, reload, query log). Tabs share the width equally down to 124 pt each, then scroll sideways (a
+  mouse wheel scrolls them too); only the active tab has a fill. Each `WorkspaceTabLabel` shows the tab's symbol (table,
+  query, view…) before its centred title, the close button on hover at its left, and an orange dot for unsaved changes.
+  The "+" after them, outside the scrolling, opens the connection's console (⌘T); a Business Central, OData or OpenAPI
+  connection has no console, so neither the "+" nor the vertical layout's console button shows there (`hasConsole`).
 - Sidebar toggle: the system's own (SwiftUI's split view puts it in the title bar, a 36 pt glass circle after the
   traffic lights or at the sidebar's right edge). With Glass panels on it is the app's own in the same two places
   (`SidebarToggleItem`), a bare glyph without the circle: the system's place cannot be set, and its circle came out
@@ -177,14 +184,14 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   has no public API, and its difference from a zoom could not be measured here (posted events never start AppKit's
   title-bar double-click, on any window and whatever the setting: AppKit logs "Window move completed without
   beginning"), so Fill zooms; on the test screen the zoomed frame was the screen's visible frame.
-  - Empty top band: the tab strip's empty space (after the tabs, and the strip's edges around them), the strip's room
+  - Empty top band: the tab row's empty space (its edges around the track and the buttons), the row's room
     beside the traffic lights with the sidebar hidden, the vertical layout's band (its title and empty middle; the room
     beside the traffic lights with the sidebar hidden), the sidebar's top inside the title bar area (beside and under the traffic lights) and
     the toolbar's empty space. Not band: a tab, a close button, the band's buttons, the sidebar toggle and any other
     toolbar item or control, the search field and the content below the band. A first click that changes what is under the pointer (a
     close button closing its tab) leaves the second on whatever moved there, which is not a double-click on band.
-  - How: invisible `TitleBarAreaView`s sit behind the band's content (behind the tab chips inside the strip's scroll
-    view, which takes every click inside it; behind the vertical band; under the sidebar, counting only inside the
+  - How: invisible `TitleBarAreaView`s sit behind the band's content (behind the horizontal tab row; behind the
+    vertical band; under the sidebar, counting only inside the
     title bar area). With vertical tabs the tab column's scroll view reaches up under the title bar (and left under the
     sidebar), in front of the band's left part, and takes the clicks there: one more marker lies in front of it over
     that part (the room beside the traffic lights and the column's width, kept 160 pt clear of the band's right end
@@ -2739,6 +2746,19 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - OData shares the BC metadata, table and paging code. Its service root is the entity container, with no company
   or API family prefix. Authentication is anonymous or bearer. Only GET is supported.
 - GraphQL: see "GraphQL" below.
+- OpenAPI (`.openapi`): the connection's URL is a Swagger 2 or OpenAPI 3 document (JSON or YAML, at most 16 MB and
+  5,000 operations, local `$ref` only), read with falciot-core's `FalciotOpenAPI`. Each GET operation is a table
+  (`OpenAPIService`, named from its path: `/orders/{id}/lines` is `orders_by_id_lines`), in a folder per first tag when
+  objects are grouped by type; its columns are the success response's properties, unwrapped from an `items`, `value`,
+  `data` or `results` array. A table tab shows the operation's path and query parameters instead of the filter bar
+  and sends one GET (bearer token if set); pages follow `next` / `@odata.nextLink`, a cursor, `offset`+`limit` or
+  `page`+`pageSize`, same origin only. The API is at the document's first server, resolved against the document's
+  address (OpenAPI's rule; no server is the address's root, and a NestJS `…/api/docs-json` without servers whose paths
+  all start with `/api` keeps the prefix before `/api`); the connection's API base URL (`openapi.base`) replaces it.
+  An answer that is not 2xx names the address asked without its query, and a 404 adds that setting.
+  `OpenAPICatalog` downloads the document once per run and keeps its projection in the profile (never the document,
+  tokens or examples): operations that left the document are kept until Remove in the alert, a document that cannot
+  be read falls back to the last projection with a message, and Reload reads it again.
 - The four connectors are available to Global SQL. MCP run_query stays disabled for them. The BC self-test
   covers the connectors too. Optional local fixtures use NIU_TEST_PAWRLY (workspace with data.demo),
   NIU_TEST_STEAMPIPE_PASSWORD (localhost port 29193 with csv.demo) and NIU_TEST_DUCKDB (fixture directory).

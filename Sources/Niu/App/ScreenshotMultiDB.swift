@@ -5,13 +5,13 @@ import AppKit
 /// Views:
 /// - multidb (two PostgreSQL databases open, a table tab in each and a query tab; horizontal tabs),
 /// - multidb-vertical (the same with vertical tabs),
-/// - tabs-vertical (the demo SQLite connection, three tabs, vertical tabs),
+/// - tabs-horizontal and tabs-vertical (the demo SQLite connection, three tabs),
 /// - grid-font (the demo SQLite table in Helvetica 16: a proportional, large code font).
 ///
 /// The PostgreSQL scenes need `NIU_MCP_PG_URL`; the two databases they make are named `niu_test_shot_*` and
 /// dropped before the process exits.
 extension ScreenshotRunner {
-    static let multiDBViews: Set<String> = ["multidb", "multidb-vertical", "tabs-vertical", "grid-font"]
+    static let multiDBViews: Set<String> = ["multidb", "multidb-vertical", "tabs-horizontal", "tabs-vertical", "grid-font"]
 
     static func multiDBScene(app: AppDelegate, view: String) {
         if view.hasSuffix("vertical") { app.store.settings.tabLayout = "vertical" }
@@ -86,7 +86,8 @@ extension ScreenshotRunner {
             guard let ws = main.selectedWorkspace else { return }
             let tables = ws.items.filter { $0.kind == .table }
             for t in tables.prefix(view == "grid-font" ? 1 : 2) { ws.openTable(t) }
-            if view == "tabs-vertical" { ws.openQueryTab("SELECT *\nFROM \(tables.first?.name ?? "x")\nLIMIT 20;") }
+            if view.hasPrefix("tabs-") { ws.openQueryTab("SELECT *\nFROM \(tables.first?.name ?? "x")\nLIMIT 20;") }
+            if view == "tabs-horizontal", ws.tabs.count > 1 { ws.selectedTab = ws.tabs[1].id }
             if let first = ws.tabs.first, view == "grid-font" { ws.selectedTab = first.id }
         }
     }

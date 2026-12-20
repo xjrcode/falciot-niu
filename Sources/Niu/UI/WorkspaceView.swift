@@ -25,6 +25,7 @@ struct WorkspaceView: View {
                 }
                 .padding(.leading, leadingInset)
                 .frame(height: Self.bandHeight)
+                .background { TitleBarArea() }
                 .chromeSurface()
                 Divider().bandDivider()
                 HStack(spacing: 0) {
@@ -38,8 +39,13 @@ struct WorkspaceView: View {
                     content
                 }
             } else {
-                TabStrip(model: model, leadingInset: leadingInset).frame(height: Self.bandHeight).glassClip().chromeSurface()
-                Divider().bandDivider()
+                HStack(spacing: 0) {
+                    TabStrip(model: model)
+                    TabStripButtons(model: model, console: false).fixedSize()
+                }
+                .padding(.leading, leadingInset)
+                .frame(height: 52)
+                .background { TitleBarArea() }
                 content
             }
         }
@@ -58,6 +64,12 @@ struct WorkspaceView: View {
         }
         .appSheet(isPresented: $model.reviewing) {
             PendingChangesSheet(model: model).environment(\.locale, Localization.locale)
+        }
+        .alert(L("Remove missing OpenAPI tables?"), isPresented: $model.reviewingOpenAPI, presenting: model.openAPIRemoval) { snapshot in
+            Button("Remove", role: .destructive) { Task { await model.updateOpenAPI(removing: snapshot.revision) } }
+            Button("Keep", role: .cancel) {}
+        } message: { snapshot in
+            Text(verbatim: snapshot.removed.prefix(12).map(\.key).joined(separator: "\n"))
         }
         .alert(L("Your changes are in Change History"), isPresented: $model.historyTip) {
             Button(L("Show Change History")) { model.openChangeHistory() }

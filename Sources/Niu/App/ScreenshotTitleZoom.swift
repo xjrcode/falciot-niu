@@ -12,9 +12,9 @@ import AppKit
 ///    the frame view gets a click, the top-left corner, is the resize corner, whose double-click moves the top and
 ///    left edges to the screen's (a feature of its own). That double-click must be left to AppKit: the monitor does
 ///    not take it.
-/// 2. Horizontal tabs, sidebar shown: empty strip space after the tabs and under a tab, the toolbar's empty space
-///    beside the traffic lights and the sidebar's top do it; a tab, the last tab's close button (whose first click
-///    closes the tab, so the second lands on empty strip), the query-log button, the sidebar toggle, the search field
+/// 2. Horizontal tabs, sidebar shown (falciot-core's `WorkspaceTabs`, equal widths, so no empty strip after them): the
+///    row under the tabs' track, the toolbar's empty space beside the traffic lights and the sidebar's top do it; a tab
+///    (which is selected), the "+" (which opens a console), the query-log button, the sidebar toggle, the search field
 ///    and the content below the band do not.
 /// 3. Vertical tabs: the band's title text (over the tab column, whose scroll view reaches up under the title bar)
 ///    and its empty middle do it; its buttons and a tab of the column do not.
@@ -173,22 +173,16 @@ extension ScreenshotRunner {
         await layout(vertical: false, sidebar: true)
         gridCheck("horizontal, sidebar shown")
         var x0 = detailStart()
-        var row = controls(atY: 23, from: x0)
-        print("titlezoom: strip from \(Int(x0)), controls at \(row.map { Int($0) })")
-        let rightButtons = row.filter { $0 > w.frame.width - 160 }
-        let closes = row.filter { $0 <= w.frame.width - 160 }
-        if let lastClose = closes.last, let firstButton = rightButtons.first {
-            let empty = (lastClose + firstButton) / 2
-            await yes(NSPoint(x: empty, y: 23), "empty strip after the tabs")
-            await yes(NSPoint(x: x0 + 40, y: 43), "the strip under a tab")
-            await no(NSPoint(x: x0 + 40, y: 23), "a tab")
-            await no(NSPoint(x: rightButtons.last ?? firstButton, y: 23), "the query-log button")
-            let tabs = ws.tabs.count
-            await no(NSPoint(x: lastClose, y: 23), "the last tab's close button (its first click closes the tab)")
-            check(ws.tabs.count == tabs - 1, "…which closed the tab (\(tabs) → \(ws.tabs.count))")
-        } else {
-            check(false, "the strip's close buttons and buttons were found (\(row))")
-        }
+        let tabY: CGFloat = 26
+        await yes(NSPoint(x: x0 + 80, y: 48), "the row under a tab")
+        await no(NSPoint(x: x0 + 80, y: tabY), "first tab")
+        check(ws.selectedTab == ws.tabs.first?.id, "the first tab was selected")
+        await no(NSPoint(x: w.frame.width - 30, y: 25), "query log")
+        let count = ws.tabs.count
+        // The "+" circle ends the track, before the reload and query-log buttons (the demo has one database, so no
+        // Global SQL button).
+        await no(NSPoint(x: w.frame.width - 72, y: tabY), "new query button")
+        check(ws.tabs.count > count, "the add button opened a query")
         await yes(NSPoint(x: 150, y: 26), "the toolbar's empty space beside the traffic lights")
         await yes(NSPoint(x: 40, y: 46), "the sidebar's top under the traffic lights")
         if let toggle = controls(atY: 26, from: 200).first(where: { $0 < x0 }) {
@@ -199,14 +193,14 @@ extension ScreenshotRunner {
             await no(NSPoint(x: x0 - 26, y: 26), "the sidebar toggle")
             try? await Task.sleep(for: .seconds(0.5))
         }
-        await no(NSPoint(x: 140, y: 70), "the sidebar's search field")
+        await no(NSPoint(x: 140, y: 70), "sidebar search")
         await no(NSPoint(x: x0 + 300, y: 140), "the content below the band")
 
         // 3. Vertical tabs, sidebar shown.
         await layout(vertical: true, sidebar: true)
         gridCheck("vertical, sidebar shown")
         x0 = detailStart()
-        row = controls(atY: 23, from: x0)
+        let row = controls(atY: 23, from: x0)
         // The tab column's scroll view reaches up under the title bar, over the band's left part, and still takes
         // the clicks there (the grid above): a marker in front of it makes that part band for the double-click.
         await yes(NSPoint(x: x0 + 30, y: 23), "the band's title text, over the tab column")
@@ -221,13 +215,9 @@ extension ScreenshotRunner {
         await yes(NSPoint(x: w.frame.width / 2, y: 23), "the band's empty middle (vertical, sidebar hidden)")
         await layout(vertical: false, sidebar: false)
         gridCheck("horizontal, sidebar hidden")
-        await yes(NSPoint(x: MainView.hiddenSidebarClearance - 4, y: 40), "the strip's room beside the traffic lights")
-        row = controls(atY: 23, from: MainView.hiddenSidebarClearance)
-        if let lastClose = row.filter({ $0 <= w.frame.width - 160 }).last {
-            await yes(NSPoint(x: lastClose + 120, y: 23), "empty strip after the tabs (sidebar hidden)")
-        } else {
-            check(false, "the strip's close buttons were found with the sidebar hidden (\(row))")
-        }
+        await yes(NSPoint(x: MainView.hiddenSidebarClearance - 4, y: 40), "the row's room beside the traffic lights")
+        await no(NSPoint(x: MainView.hiddenSidebarClearance + 60, y: tabY), "first tab with sidebar hidden")
+        await yes(NSPoint(x: 180, y: 48), "empty margin below tabs with sidebar hidden")
         await layout(vertical: false, sidebar: true)
     }
 }

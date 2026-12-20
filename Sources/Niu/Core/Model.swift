@@ -2,7 +2,7 @@ import Foundation
 
 /// Every kind of connection the app can open: the databases, then the APIs shown as one (Business Central).
 enum DBKind: String, Codable, CaseIterable, Identifiable {
-    case postgres, mysql, mariadb, sqlserver, sqlite, csv, bigquery, redis, mongo, duckdb, businesscentral, steampipe, pawrly, odata, graphql
+    case postgres, mysql, mariadb, sqlserver, sqlite, csv, bigquery, redis, mongo, duckdb, businesscentral, steampipe, pawrly, openapi, odata, graphql
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
         case .duckdb: return "DuckDB"
         case .steampipe: return "Steampipe"
         case .pawrly: return "Pawrly"
+        case .openapi: return "OpenAPI"
         case .odata: return "OData"
         case .graphql: return "GraphQL"
         case .businesscentral: return "Business Central"
@@ -47,6 +48,7 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
         case .duckdb: return "Du"
         case .steampipe: return "Sp"
         case .pawrly: return "Pw"
+        case .openapi: return "OA"
         case .odata: return "Od"
         case .graphql: return "Gq"
         case .businesscentral: return "BC"
@@ -70,8 +72,8 @@ enum DBKind: String, Codable, CaseIterable, Identifiable {
     var isSQL: Bool { self != .redis && self != .mongo && !isAPI }
     /// An API read as a database (Business Central: its API families are the databases, its companies the schemas,
     /// its entity sets the tables), listed apart from the databases in the connection editor.
-    var isAPI: Bool { self == .businesscentral || self == .odata || self == .graphql }
-    var readOnlySource: Bool { [.odata, .graphql, .steampipe, .pawrly, .duckdb].contains(self) }
+    var isAPI: Bool { self == .businesscentral || self == .openapi || self == .odata || self == .graphql }
+    var readOnlySource: Bool { [.openapi, .odata, .graphql, .steampipe, .pawrly, .duckdb].contains(self) }
     var overAPI: Bool { isAPI || self == .steampipe || self == .pawrly }
     /// The kinds of the editor's first row, and of its second.
     static var databaseKinds: [DBKind] { allCases.filter { !$0.overAPI } }
@@ -135,7 +137,7 @@ struct ConnectionConfig: Identifiable, Hashable {
         switch kind {
         case .duckdb where filePath.isEmpty: return ":memory:"
         case .pawrly: return opt("pawrly.workspace", opt("service.url"))
-        case .odata, .graphql: return opt("service.url")
+        case .openapi, .odata, .graphql: return opt("service.url")
         case .sqlite, .csv, .duckdb: return (filePath as NSString).abbreviatingWithTildeInPath
         case .bigquery: return opt("bigquery.project", "project")
         case .businesscentral:

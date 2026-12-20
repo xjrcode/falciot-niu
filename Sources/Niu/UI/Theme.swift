@@ -26,6 +26,7 @@ enum Theme {
         case .steampipe: return .indigo
         case .duckdb: return .orange
         case .pawrly: return .purple
+        case .openapi: return .indigo
         case .odata: return .blue
         case .graphql: return .pink
         case .businesscentral: return Color(red: 0.00, green: 0.50, blue: 0.52)

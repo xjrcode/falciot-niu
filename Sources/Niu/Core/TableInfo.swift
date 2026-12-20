@@ -89,7 +89,7 @@ enum TableInfoReader {
                 info.rows = .unavailable(error.localizedDescription)
             }
             return info   // columns, primary key and partitioning come from the same metadata
-        case .redis, .mongo, .businesscentral, .duckdb, .steampipe, .pawrly, .odata, .graphql: break
+        case .redis, .mongo, .businesscentral, .duckdb, .steampipe, .pawrly, .openapi, .odata, .graphql: break
         }
         var structure: [TableInfo.Fact] = []
         if let e = columnsError {

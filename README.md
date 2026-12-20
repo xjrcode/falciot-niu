@@ -3,7 +3,7 @@
 # Falciot Niu
 
 **Niu** (Navigable Insight Utility for databases) is a native database client for macOS. It opens PostgreSQL, MySQL,
-MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis, MongoDB, DuckDB, Business Central, OData, GraphQL APIs, Steampipe and Pawrly. It keeps connections as plain
+MariaDB, SQL Server, SQLite, CSV, BigQuery, Redis, MongoDB, DuckDB, Business Central, OData, OpenAPI and Swagger, GraphQL APIs, Steampipe and Pawrly. It keeps connections as plain
 files in a folder you choose: no Niu account or Niu telemetry.
 
 **[Website](https://xjrcode.github.io/falciot-niu/)** · **[Download](https://github.com/xjrcode/falciot-niu/releases/latest)** · [Buy me a coffee](https://buymeacoffee.com/xjrcode)
@@ -59,6 +59,7 @@ Niu includes DuckDB. Steampipe and Pawrly use an existing installation or servic
 | DuckDB | Open a `.duckdb` file or leave the file blank for an in-memory session |
 | Business Central | Microsoft Entra sign-in, API families, companies, entity sets and editable rows ([SQL by API](#sql-by-api-your-apis-as-tables)) |
 | OData | OData v4 service root, XML `$metadata`, optional bearer token, filters and server paging |
+| OpenAPI | Swagger 2 or OpenAPI 3 address (JSON or YAML): GET operations as read-only tables, optional bearer token and API base URL |
 | GraphQL | Any GraphQL API with introspection: its lists as tables, objects as foreign keys, cursor paging ([SQL by API](#sql-by-api-your-apis-as-tables)) |
 | Steampipe | The PostgreSQL endpoint of a Steampipe service and its plugin schemas |
 | Pawrly | A local `pawrly.yaml` workspace or a server with the JSON v1 API |

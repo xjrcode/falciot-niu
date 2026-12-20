@@ -111,7 +111,7 @@ struct ConnectionEditor: View {
         }
         if c.kind.isFileBased || c.kind == .bigquery || c.kind.isAPI || c.kind == .pawrly { c.ssh.enabled = false }
         if c.kind == .duckdb && c.name.isEmpty { c.name = c.kind.title }
-        if c.kind == .odata || c.kind == .graphql || c.kind == .pawrly {
+        if c.kind == .openapi || c.kind == .odata || c.kind == .graphql || c.kind == .pawrly {
             c.database = ""
             if c.kind == .pawrly && !c.opt("pawrly.workspace").isEmpty { c.password = "" }
             if c.kind == .pawrly && c.opt("service.url").isEmpty { c.options["service.url"] = "http://127.0.0.1:8787" }
@@ -198,11 +198,18 @@ struct ConnectionEditor: View {
 
     @ViewBuilder private var fields: some View {
         switch config.kind {
-        case .odata, .pawrly:
+        case .openapi, .odata, .pawrly:
             EditorCard(title: config.kind.title + " · " + L("Read-only connection")) {
                 FieldRow("URL") {
-                    TextField("", text: option("service.url"), prompt: Text(verbatim: config.kind == .odata
+                    TextField("", text: option("service.url"), prompt: Text(verbatim: config.kind == .openapi ? "https://example.com/openapi.json" : config.kind == .odata
                         ? "https://services.odata.org/V4/TripPinServiceRW/" : "http://127.0.0.1:8787")).textFieldStyle(.roundedBorder)
+                }
+                if config.kind == .openapi {
+                    FieldRow("API base URL") {
+                        TextField("", text: option("openapi.base"), prompt: Text("From the specification")).textFieldStyle(.roundedBorder)
+                    }
+                    Text("The catalog updates on first connection. Set the API base URL explicitly for a different server.")
+                        .font(.caption)
                 }
                 FieldRow("Bearer token") { SecureField("", text: $config.password).textFieldStyle(.roundedBorder) }
                 if config.kind == .pawrly {
@@ -576,6 +583,10 @@ struct ConnectionEditor: View {
         Task {
             let s = DBSession(config: c)
             do {
+                if c.kind == .openapi {
+                    let snapshot = try await OpenAPICatalog.shared.load(c, refresh: true)
+                    if let warning = snapshot.warning { throw DBError(warning) }
+                }
                 try await s.connect()
                 var info = L("Connected")
                 switch s.backend {

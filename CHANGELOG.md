@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.5.0
+
+- **New tabs.** Horizontal tabs share the width equally until they need to scroll, each with its symbol before the title, the close button on hover and a "+" for a new console that never scrolls away. Falciot Vola has the same tabs.
+- **OpenAPI and Swagger documents as connections.** Give a Swagger 2 or OpenAPI 3 address (JSON or YAML) and each GET operation shows as a read-only table, in folders by tag: its path and query parameters are fields above the rows, pages follow the API's own paging, and an optional bearer token is sent. Niu remembers the operations: when the document changes it says what changed and asks before dropping the ones that left. When the API is not where the document says (behind a gateway, for example), the API base URL setting puts it right, and a 404 now names the address asked.
+
 ## 0.4.0
 
 - **Four more sources for Global SQL.** Open DuckDB files, Steampipe services, Pawrly workspaces and OData v4 services in read-only mode. DuckDB is included in the app, compiled with only what Niu uses (CSV, Parquet and JSON files, and https:// and s3:// URLs through httpfs, with no extensions downloaded), so it adds about 28 MB instead of over 100.

@@ -269,6 +269,8 @@ enum SelfTestBusinessCentral {
 
     /// What the fake server saw.
     struct Seen {
+        var openAPIVersion = 1
+        var openAPIChecks = 0
         var tokens = 0
         var reads: [String] = []
         var unauthorized = 0
@@ -302,6 +304,35 @@ enum SelfTestBusinessCentral {
         let full = r.path.removingPercentEncoding ?? r.path
         // The connection's extra parameter: noted, then left out so the demo paths below stay as they are.
         let path = full.replacingOccurrences(of: "&$schemaversion=2.1", with: "").replacingOccurrences(of: "?$schemaversion=2.1", with: "")
+        if path == "/gateway/docs-json" {
+            // The document of an API mounted below /tenant that does not say so (no server, not below /api).
+            let spec = #"{"openapi":"3.0.0","servers":[],"paths":{"/api/v1/items":{"get":{"responses":{}}}}}"#
+            return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/json"], body: Data(spec.utf8))
+        }
+        if path == "/api/v1/items" { return .json(["message": "Cannot GET /api/v1/items"], status: 404) }
+        if path == "/tenant/api/docs-json" {
+            let spec = #"{"openapi":"3.0.0","servers":[],"paths":{"/api/v1/items":{"get":{"responses":{}}}}}"#
+            return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/json"], body: Data(spec.utf8))
+        }
+        if path == "/tenant/api/v1/items" { return .json(["id": 42]) }
+        if path == "/openapi.json" {
+            seen.update { $0.openAPIChecks += 1 }
+            let version = seen.get().openAPIVersion
+            if version == 3 { return .json(["error": "offline"], status: 503) }
+            let key = version == 1 ? "/customers" : "/orders"
+            let type = version == 1 ? "integer" : "string"
+            let spec = #"""
+            {"openapi":"3.1.0","paths":{
+              "\#(key)":{"get":{},"delete":{}},
+              "/write":{"post":{}},
+              "/orders/{id}/lines":{"get":{"responses":{"200":{"content":{"application/json":{"schema":{"type":"array","items":{"properties":{"id":{"type":"\#(type)"}}}}}}}}}}
+            }}
+            """#
+            return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/json"], body: Data(spec.utf8))
+        }
+        if path == "/customers" { return .json(["value": [["name": "Ada"]], "next": "/more"]) }
+        if path == "/more" { return .json(["value": [["name": "Jo"]]]) }
+        if path == "/orders/42/lines" { return .json(["id": 42]) }
         if path == "/odata/$metadata" {
             return MCPHTTPReply(status: 200, headers: ["Content-Type": "application/xml"], body: Data(metadata.utf8))
         }
@@ -425,6 +456,7 @@ enum SelfTestBusinessCentral {
         guard spin(5, until: { ready.get() }), let port = listener.port?.rawValue else { check(false, "bc: loopback listener ready"); return }
         let base = "http://127.0.0.1:\(port)"
 
+        openAPI(base, seen: seen, check)
         SelfTestConnectors.run(base, check)
         var c = ConnectionConfig()
         c.kind = .businesscentral
@@ -699,5 +731,102 @@ enum SelfTestBusinessCentral {
         let before = ws.tabs(of: ws.primary).count
         ws.openTable(t, in: ws.primary)
         check(ws.tabs(of: ws.primary).count == before, "bc: opening the table again brings its tab forward")
+    }
+
+    @MainActor private static func openAPI(_ base: String, seen: LockedValue<Seen>, _ check: (Bool, String) -> Void) {
+        var c = ConnectionConfig()
+        c.kind = .openapi
+        c.password = "demo-token"
+        c.options["service.url"] = base + "/tenant/api/docs-json"
+        var gateway: Result<[[Cell]], Error>?
+        let mounted = c
+        Task {
+            let client = DBSession(config: mounted)
+            defer { client.close() }
+            do {
+                try await client.connect()
+                guard let driver = client.api else { throw DBError("OpenAPI") }
+                let rows = try await client.perform {
+                    try driver.block("GET api_v1_items", database: "api/openapi", company: nil, maxRows: 10, cancelled: { false }).1
+                }
+                gateway = .success(rows)
+            } catch { gateway = .failure(error) }
+        }
+        check(spin(8) { gateway != nil } && (try? gateway?.get()) == [["42"]],
+              "OpenAPI: NestJS /tenant/api/docs-json reads /tenant/api/v1/items")
+        // A document that does not say where its API is mounted: the 404 names the address asked and the setting,
+        // and the API base URL setting fixes it.
+        func items(_ config: ConnectionConfig) -> Result<[[Cell]], Error>? {
+            var result: Result<[[Cell]], Error>?
+            Task {
+                let client = DBSession(config: config)
+                defer { client.close() }
+                do {
+                    try await client.connect()
+                    guard let driver = client.api else { throw DBError("OpenAPI") }
+                    result = .success(try await client.perform {
+                        try driver.block("GET api_v1_items", database: "api/openapi", company: nil, maxRows: 10, cancelled: { false }).1
+                    })
+                } catch { result = .failure(error) }
+            }
+            _ = spin(8) { result != nil }
+            return result
+        }
+        var unmounted = c
+        unmounted.options["service.url"] = base + "/gateway/docs-json"
+        var said = ""
+        if case .failure(let e)? = items(unmounted) { said = e.localizedDescription }
+        check(said.contains("404") && said.contains("GET " + base + "/api/v1/items") && said.contains(L("Check the API base URL in the connection settings.")),
+              "OpenAPI: a 404 names the address asked and the API base URL setting (\(said))")
+        unmounted.options["openapi.base"] = base + "/tenant"
+        check((try? items(unmounted)?.get()) == [["42"]], "OpenAPI: the API base URL setting puts the API below its mount")
+        c.options["service.url"] = base + "/openapi.json"
+        let session = DBSession(config: c)
+        let ws = WorkspaceModel(session: session)
+        defer { ws.closeAll() }
+        Task { await ws.connect() }
+        guard spin(8, until: { ws.state == .ready && !ws.opening && ws.primary.items.count == 2 }) else {
+            check(false, "OpenAPI: connect and list GETs (\(ws.state))"); return
+        }
+        check(ws.primary.items.map(\.name) == ["customers", "orders_by_id_lines"], "OpenAPI: reads only GET operations")
+        guard let t = ws.primary.items.first(where: { $0.name == "orders_by_id_lines" }) else { return }
+        ws.openTable(t, in: ws.primary)
+        guard let tab = ws.tabs(of: ws.primary).compactMap({ tab -> TableTabModel? in
+            if case .table(let m) = tab.content { return m }; return nil
+        }).first else { check(false, "OpenAPI: table tab"); return }
+        check(spin(5) { !tab.loading && tab.openAPIFields.first?.id == "path:id" && tab.error != nil },
+              "OpenAPI: missing path argument stops the request")
+        tab.openAPIValues["path:id"] = "42"
+        tab.userReload(keepPage: false)
+        check(spin(5) { !tab.loading && tab.grid.rows == [["42"]] && !tab.canEdit(0) }, "OpenAPI: read-only parameterized GET")
+        var done = false
+        Task {
+            defer { done = true }
+            do {
+                let snapshot = try await OpenAPICatalog.shared.load(c)
+                let service = OpenAPIService(config: c, snapshot: snapshot)
+                let rows = try await session.perform { try service.block("GET customers", maxRows: 10, cancelled: { false }).1 }
+                guard rows == [["Ada"], ["Jo"]] else { return }
+            } catch { return }
+            seen.update { $0.openAPIVersion = 2 }
+            await ws.updateOpenAPI()
+        }
+        guard spin(8, until: { done }), let pending = ws.openAPIRemoval else {
+            check(false, "OpenAPI: paging and change report"); return
+        }
+        check(seen.get().openAPIChecks == 2 && pending.modified.first?.columns.first?.type == "string" &&
+              pending.removed.first?.path == "/customers" && ws.primary.items.count == 3,
+              "OpenAPI: one automatic check, new table, changed column and removal pending")
+        done = false
+        Task {
+            await ws.updateOpenAPI(removing: pending.revision)
+            seen.update { $0.openAPIVersion = 3 }
+            await ws.updateOpenAPI()
+            // A new actor has no memory of the previous run and must load the atomic file.
+            let restored = try? await OpenAPICatalog().load(c)
+            done = restored?.endpoints.count == 2 && restored?.warning != nil
+        }
+        check(spin(8) { done } && ws.primary.items.count == 2 && ws.message != nil &&
+              !ws.primary.items.contains(where: { $0.name == "customers" }), "OpenAPI: confirmed removal survives failed refresh")
     }
 }

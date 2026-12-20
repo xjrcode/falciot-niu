@@ -1,62 +1,29 @@
 import SwiftUI
+import FalciotUI
 import AppKit
 
 // MARK: - Tab strip
 
-/// The first row of the content area, at the very top of the window: one chip per open tab of the connection on
-/// screen, then the buttons that open a new query tab and reload.
+/// The first row of the content area, at the very top of the window: the open tabs of the connection on screen, of
+/// equal width until they need scrolling (falciot-core's `WorkspaceTabs`), and the button that opens a new query tab.
 struct TabStrip: View {
     let model: WorkspaceModel
-    /// Room for the traffic lights when the sidebar is hidden.
-    var leadingInset: CGFloat = 0
-    @State private var position = ScrollPosition(edge: .leading)
-    /// Where the strip is scrolled, written on every scroll frame but read only by the wheel handler:
-    /// a plain reference, so writing it does not redraw the strip.
-    @State private var scrolled = ScrollMetrics()
-
-    private final class ScrollMetrics {
-        var offset: CGFloat = 0
-        var maxOffset: CGFloat = 0
-    }
 
     var body: some View {
         let _ = MainStallWatch.count("tabs: strip body")
-        HStack(spacing: 4) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    // The scroll view takes every click inside it, so the strip's empty space after the tabs is
-                    // marked inside it too, at least as wide as the strip (TitleBarDoubleClick).
-                    ZStack(alignment: .leading) {
-                        TitleBarArea().containerRelativeFrame(.horizontal)
-                        HStack(spacing: 6) {
-                            ForEach(model.tabs) { t in TabChipView(model: model, tab: t, vertical: false).id(t.id) }
-                        }
-                        .padding(.horizontal, 10)
-                    }
-                    .frame(maxHeight: .infinity)
-                }
-                .scrollPosition($position)
-                .onScrollGeometryChange(for: [CGFloat].self) { g in
-                    [g.contentOffset.x + g.contentInsets.leading, max(0, g.contentSize.width - g.containerSize.width)]
-                } action: { _, v in
-                    scrolled.offset = v[0]; scrolled.maxOffset = v[1]
-                }
-                // A mouse wheel only moves up and down, and a horizontal scroll view ignores that.
-                .background { VerticalWheelCatcher { d in position.scrollTo(x: min(max(0, scrolled.offset - d), scrolled.maxOffset)) } }
-                .onChange(of: model.selectedTab) { _, new in
-                    if let new { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new) } }
-                }
-            }
-            TabStripButtons(model: model)
+        WorkspaceTabs(model.tabs, id: \.id, selection: model.selectedTab,
+                      addLabel: TabStripButtons(model: model).newTabHelp,
+                      add: TabStripButtons.hasConsole(model.kind) ? { model.openQueryTab() } : nil) { tab in
+            TabChipView(model: model, tab: tab)
         }
-        .buttonStyle(.borderless)
-        .padding(.leading, leadingInset)
     }
 }
 
-/// Unsaved changes, new query tab, reload, query log: at the end of the strip, or the top row with vertical tabs.
+/// Unsaved changes, Global SQL, new query tab, reload, query log: after the strip, or the top row with vertical tabs.
 struct TabStripButtons: View {
     let model: WorkspaceModel
+    /// The console button; off beside the horizontal strip, whose own add button opens the console.
+    var console = true
 
     var body: some View {
         HStack(spacing: 4) {
@@ -73,9 +40,9 @@ struct TabStripButtons: View {
                 .padding(.trailing, 4)
             }
             GlobalSQLButton(model: model)
-            // Business Central and OData have no console: their tables are read with their own options, and Global SQL
-            // (beside) is how to query them; the button is left out rather than shown doing nothing.
-            if Self.hasConsole(model.kind) {
+            // Business Central, OData and OpenAPI have no console: their tables are read with their own options, and
+            // Global SQL (beside) is how to query them; the button is left out rather than shown doing nothing.
+            if console && Self.hasConsole(model.kind) {
                 Button { model.openQueryTab() } label: { ConsoleButtonLabel(title: Self.consoleTitle(model.kind)) }
                     .iconControl(newTabLabel, help: newTabHelp)
             }
@@ -92,9 +59,9 @@ struct TabStripButtons: View {
         .buttonStyle(.borderless)
     }
 
-    /// The new-query button's text: what the engine's console is called elsewhere in the app (sidebar, tabs).
-    static func hasConsole(_ kind: DBKind) -> Bool { kind != .businesscentral && kind != .odata }
+    static func hasConsole(_ kind: DBKind) -> Bool { kind != .businesscentral && kind != .odata && kind != .openapi }
 
+    /// The new-query button's text: what the engine's console is called elsewhere in the app (sidebar, tabs).
     static func consoleTitle(_ kind: DBKind) -> String {
         switch kind {
         case .mongo: return L("Shell")
@@ -112,7 +79,7 @@ struct TabStripButtons: View {
         }
     }
 
-    private var newTabHelp: String {
+    var newTabHelp: String {
         switch model.kind {
         case .mongo: return L("New shell tab (⌘T)")
         case .redis, .graphql: return L("Open the console (⌘T)")
@@ -175,8 +142,8 @@ struct TabScopePicker: View {
 }
 
 extension View {
-    /// The look of the tab strip's SQL and Global SQL buttons: a key, as the push buttons on the chrome have (fill,
-    /// hairline edge), so they read as enabled beside them rather than as a faint outline.
+    /// The look of the Global SQL button: a key, as the push buttons on the chrome have (fill, hairline edge), so it
+    /// reads as enabled beside them rather than as a faint outline.
     func keyLook() -> some View {
         background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: SecondaryButtonStyle.keyFill)))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: SecondaryButtonStyle.keyEdge)))
@@ -193,9 +160,10 @@ struct ConsoleButtonLabel: View {
             Image(systemName: "terminal").imageScale(.small)
             Text(verbatim: title).font(.callout.weight(.medium))
         }
-        .foregroundStyle(Color(nsColor: SecondaryButtonStyle.text))
+        .foregroundStyle(Color.paletteIcon)
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .keyLook()
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.18)))
+        .contentShape(Rectangle())
         .fixedSize()
     }
 }
@@ -295,45 +263,48 @@ struct TabChipView: View {
         // The column groups tabs under their database: the prefix is only for the strip.
         let title = (database.map { $0 + " · " } ?? "").appending(tab.title)
         let unsaved = tab.unsaved
-        HStack(spacing: 6) {
-            Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
-                .frame(minWidth: vertical ? 16 : nil)
-            // The database in the strip, shortened on its own so the tab's own title stays whole.
-            if !vertical, let database {
-                Text(verbatim: database + " ·")
-                    .lineLimit(1).truncationMode(.middle)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: 130, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+        Group {
+            if vertical {
+                HStack(spacing: 6) {
+                    Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
+                        .frame(minWidth: 16)
+                    Text(verbatim: tab.title)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .font(.callout.weight(active ? .medium : .regular))
+                        .foregroundStyle(Color.paletteText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if unsaved > 0 {
+                        Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            .accessibilityLabel(String(format: L("%d unsaved"), unsaved))
+                    }
+                    Button { model.closeTab(tab.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.paletteIcon)
+                    }
+                        .buttonStyle(.borderless)
+                        .opacity(active || hovering ? 1 : 0.6)
+                        .iconControl(String(format: L("Close %@"), title))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(active ? Color.paletteSelection : hovering ? Color.paletteHoverTab : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .onHover { hovering = $0 }
+            } else {
+                // The tab's symbol (table, query, view…) before its title, as in the vertical column.
+                WorkspaceTabLabel(title, active: active, modified: unsaved > 0,
+                                  closeLabel: String(format: L("Close %@"), title), close: { model.closeTab(tab.id) }) {
+                    Image(systemName: tab.icon).font(.caption).foregroundStyle(active ? Color.paletteText : Color.paletteIcon)
+                }
             }
-            Text(verbatim: tab.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .font(.callout.weight(active ? .medium : .regular))
-                .foregroundStyle(Color.paletteText)
-                .frame(maxWidth: vertical ? .infinity : 200, alignment: .leading)
-                .fixedSize(horizontal: !vertical, vertical: false)
-            if unsaved > 0 {
-                Circle().fill(Color.orange).frame(width: 7, height: 7)
-                    .accessibilityLabel(String(format: L("%d unsaved"), unsaved))
-            }
-            Button { model.closeTab(tab.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.paletteIcon)
-            }
-                .buttonStyle(.borderless)
-                .opacity(active || hovering ? 1 : 0.6)
-                .iconControl(String(format: L("Close %@"), title))
         }
-        .padding(.horizontal, vertical ? 8 : 10).padding(.vertical, 5)
-        .modifier(TabBackground(active: active, hovering: hovering, vertical: vertical))
-        .onHover { hovering = $0 }
         .overlay(alignment: vertical ? .top : .leading) {
             if dropTarget {
                 Rectangle().fill(Color.paletteTint).frame(width: vertical ? nil : 2, height: vertical ? 2 : nil)
             }
         }
         .background(MiddleClickCatcher { model.closeTab(tab.id) })
-        .contentShape(vertical ? AnyShape(RoundedRectangle(cornerRadius: 6)) : AnyShape(Capsule()))
+        .contentShape(vertical ? AnyShape(RoundedRectangle(cornerRadius: 6)) : AnyShape(Rectangle()))
         .help(unsaved > 0 ? title + " — " + String(format: L("%d unsaved"), unsaved) : title)
         .onTapGesture { if let onSelect { onSelect() } else { model.selectedTab = tab.id } }
         .draggable(tab.id.uuidString)
@@ -359,22 +330,6 @@ struct TabChipView: View {
                 Text("Vertical Tabs").tag("vertical")
             }
             .pickerStyle(.inline)
-        }
-    }
-}
-
-private struct TabBackground: ViewModifier {
-    let active: Bool
-    let hovering: Bool
-    let vertical: Bool
-
-    func body(content: Content) -> some View {
-        if vertical {
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(active ? Color.paletteSelection : hovering ? Color.paletteHoverTab : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-        } else {
-            content.tabChip(active: active, hovering: hovering)
         }
     }
 }
@@ -417,38 +372,6 @@ struct TabColumnDivider: View {
             }
             .zIndex(1)
             .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
-    }
-}
-
-/// Reports vertical wheel movement over the view it backs (points, positive = wheel up) and consumes it.
-/// Horizontal movement (trackpad) is left to the scroll view.
-struct VerticalWheelCatcher: NSViewRepresentable {
-    let onWheel: (CGFloat) -> Void
-
-    func makeNSView(context: Context) -> WheelView { let v = WheelView(); v.onWheel = onWheel; return v }
-    func updateNSView(_ v: WheelView, context: Context) { v.onWheel = onWheel }
-
-    final class WheelView: NSView {
-        var onWheel: ((CGFloat) -> Void)?
-        private var monitor: Any?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
-                self?.handle(e) == true ? nil : e
-            }
-        }
-
-        private func handle(_ e: NSEvent) -> Bool {
-            guard e.window === window, bounds.contains(convert(e.locationInWindow, from: nil)) else { return false }
-            guard abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX) else { return false }
-            onWheel?(e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 12)
-            return true
-        }
     }
 }
 
