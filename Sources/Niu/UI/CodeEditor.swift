@@ -303,7 +303,7 @@ struct CodeEditor: NSViewRepresentable {
             }
             storage.beginEditing()
             storage.setAttributes([.font: CodeFont.ns(parent.fontRole), .foregroundColor: NSColor.labelColor], range: full)
-            for sp in spans(tv.string, language: parent.language) {
+            for sp in Self.spans(tv.string, language: parent.language, globalSQL: parent.globalSQL) {
                 storage.addAttribute(.foregroundColor, value: sp.color, range: sp.range)
                 if sp.bold { storage.addAttribute(.font, value: CodeFont.ns(parent.fontRole, weight: .semibold), range: sp.range) }
             }
@@ -333,14 +333,14 @@ struct CodeEditor: NSViewRepresentable {
             if let old = highlighted {
                 lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSIntersectionRange(old, NSRange(location: 0, length: text.length)))
             }
-            for sp in spans(text.substring(with: range), language: parent.language) {
+            for sp in Self.spans(text.substring(with: range), language: parent.language, globalSQL: parent.globalSQL) {
                 lm.addTemporaryAttribute(.foregroundColor, value: sp.color, forCharacterRange: NSRange(location: range.location + sp.range.location, length: sp.range.length))
             }
             highlighted = range
         }
 
         /// The coloured ranges of `text` (UTF-16), and which are bold (SQL keywords).
-        func spans(_ text: String, language: CodeLanguage) -> [(range: NSRange, color: NSColor, bold: Bool)] {
+        static func spans(_ text: String, language: CodeLanguage, globalSQL: Bool) -> [(range: NSRange, color: NSColor, bold: Bool)] {
             if language == .json {
                 // The JSON colours, as the JSON view shows documents.
                 return JSONHighlight.spans(text).map { ($0.range, JSONColors.color($0.kind), false) }
@@ -359,7 +359,7 @@ struct CodeEditor: NSViewRepresentable {
                 for m in re.matches(in: text, range: full) where Self.sqlKeywords.contains(ns.substring(with: m.range).lowercased()) {
                     out.append((m.range, JSONColors.keyword, true))
                 }
-                if parent.globalSQL {
+                if globalSQL {
                     if let at = try? NSRegularExpression(pattern: #"(?i)\bAT(?=\s+@)"#) {
                         for m in at.matches(in: text, range: full) { out.append((m.range, JSONColors.keyword, true)) }
                     }

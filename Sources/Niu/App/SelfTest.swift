@@ -20,6 +20,11 @@ enum SelfTest {
             return failures
         }
         // NIU_SELFTEST_ONLY=robust: hostile input alone (SelfTestRobustness).
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "bench" {
+            SelfTestBench.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "robust" {
             SelfTestRobustness.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
