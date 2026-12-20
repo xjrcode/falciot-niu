@@ -1,7 +1,7 @@
 import AppKit
 
 /// `switch-widths`: showing another connection keeps the sidebar's width and the vertical tab column's. Two demo
-/// connections (the SQLite shop and the CSV folder), vertical tabs, a table open in each; the scene switches between
+/// connections (the SQLite shop, and a CSV file whose name is longer than the sidebar is wide), vertical tabs, a table open in each; the scene switches between
 /// them and measures the split view's sidebar and the tab column (`WorkspaceView.columnFrame`), then does the same
 /// with horizontal tabs. Prints `switchwidths: OK|FAIL <what>` and `switchwidths: all passed` or `<n> failed`.
 /// `NIU_SWITCH_SHOTS=<dir>`: also a picture of the window after each switch.
@@ -11,8 +11,15 @@ extension ScreenshotRunner {
         setvbuf(stdout, nil, _IOLBF, 0)
         var fails = 0
         func check(_ ok: Bool, _ what: String) { print("switchwidths: \(ok ? "OK  " : "FAIL") \(what)"); if !ok { fails += 1 } }
+        // A CSV file whose name is longer than the sidebar is wide: the footer's database picker shows it.
+        let longName = "orders-exported-from-the-warehouse-for-the-quarterly-review-2026.csv"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("niu-switch-widths-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(longName)
+        try? "id,name\n1,Anna\n2,Marc\n".write(to: file, atomically: true, encoding: .utf8)
+        main.openFile(file)
         guard let sqlite = app.store.connections.first(where: { $0.kind == .sqlite }),
-              let csv = app.store.connections.first(where: { $0.kind == .csv }) else {
+              let csv = app.store.connections.first(where: { $0.kind == .csv && $0.filePath == file.path }) else {
             print("switchwidths: FAIL the demo connections are missing"); finishNow = true; return
         }
         app.store.settings.tabLayout = "vertical"
@@ -57,7 +64,7 @@ extension ScreenshotRunner {
                 var f = win.frame; f.size.width = w; win.setFrame(f, display: true)
             }
             await show(sqlite.id)
-            splitView()?.setPosition(360, ofDividerAt: 0)
+            splitView()?.setPosition(250, ofDividerAt: 0)
             try? await Task.sleep(for: .seconds(1))
             for layout in ["vertical", "horizontal"] {
                 app.store.settings.tabLayout = layout

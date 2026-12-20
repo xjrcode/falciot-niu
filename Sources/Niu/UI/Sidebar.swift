@@ -1522,13 +1522,17 @@ private struct DatabasePicker: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Theme.color(tag)).frame(width: 9, height: 9)
-                        Text(verbatim: space.name.isEmpty ? L("No database open") : space.name).lineLimit(1).foregroundStyle(.primary)
+                        Text(verbatim: space.name.isEmpty ? L("No database open") : space.name).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.primary)
                         if model.databases.count > 1 {
                             Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         }
                     }
                 }
-                .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().valuePopUp()
+                // Not fixed in width: a name longer than the footer is shortened (…) rather than making the sidebar wider,
+                // which made the sidebar change width with each connection shown.
+                .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true).valuePopUp()
+                .layoutPriority(1)
                 .disabled(model.databases.count < 2)
                 .help(model.kind == .bigquery ? L("Dataset") : L("Database"))
                 if space.schemas.count > 1 && model.kind != .bigquery {
@@ -1541,11 +1545,11 @@ private struct DatabasePicker: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "square.stack.3d.up").font(.caption)
-                            Text(verbatim: space.currentSchema ?? "").lineLimit(1).foregroundStyle(.primary)
+                            Text(verbatim: space.currentSchema ?? "").lineLimit(1).truncationMode(.middle).foregroundStyle(.primary)
                             Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
                         }
                     }
-                    .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().valuePopUp()
+                    .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true).valuePopUp()
                     .help(L("Schema"))
                 }
             }
