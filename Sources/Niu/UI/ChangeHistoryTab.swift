@@ -332,7 +332,7 @@ struct ChangeHistoryTabView: View {
     var body: some View {
         VStack(spacing: 0) {
             TabHeader(title: L("Change History"), subtitle: subtitle) {
-                Toggle(L("Record this connection"), isOn: Binding(get: { recording }, set: setRecording))
+                Toggle(L("Record this connection"), isOn: Binding(get: { recording }, set: { setRecording($0) }))
                     .toggleStyle(.switch).controlSize(.small)
                     .disabled(!connections.settings.changeHistoryEnabled)
                     .help(L("Keeps the rows and documents changed from the grids of this connection (Settings › General turns it off everywhere)"))
