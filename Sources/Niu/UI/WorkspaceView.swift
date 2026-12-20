@@ -10,6 +10,8 @@ struct WorkspaceView: View {
     var leadingInset: CGFloat = 0
     /// The top band: the tab strip, or with vertical tabs the row of the title and the buttons.
     static let bandHeight: CGFloat = 46
+    /// The vertical tab column's frame on screen, as last laid out (read by the `switch-widths` check).
+    @MainActor static var columnFrame = CGRect.zero
 
     var body: some View {
         let _ = MainStallWatch.count("window: workspace body")
@@ -31,6 +33,7 @@ struct WorkspaceView: View {
                 HStack(spacing: 0) {
                     if showsColumn {
                         VerticalTabList(model: model).frame(width: CGFloat(store.settings.tabColumnWidth))
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WorkspaceView.columnFrame = $0 }
                         TabColumnDivider(width: Binding(get: { store.settings.tabColumnWidth }, set: { w in
                             store.settings.tabColumnWidth = w
                         }))

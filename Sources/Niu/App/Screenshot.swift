@@ -424,6 +424,9 @@ enum ScreenshotRunner {
         case "title-zoom":
             titleZoomScene(app: app, path: path)
             frames = 10_000_000   // ends on its own (finishNow)
+        case "switch-widths":
+            switchWidthsScene(app: app, path: path)
+            frames = 10_000_000   // ends on its own (finishNow)
         case "sidebar-jump":
             sidebarJumpScene(app: app, path: path)
             frames = 10_000_000   // ends on its own (finishNow)

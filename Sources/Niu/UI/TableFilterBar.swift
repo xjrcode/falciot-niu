@@ -13,7 +13,7 @@ struct TableFilterBar: View {
             if model.filters.isEmpty {
                 HStack {
                     Text("No filter rows. Add one with + or ⌘I.").font(.callout).foregroundStyle(.secondary)
-                    Button { model.addFilter() } label: { Image(systemName: "plus.circle") }.buttonStyle(.borderless)
+                    Button { model.addFilter() } label: { Image(systemName: "plus.circle") }
                         .iconControl(L("Add a filter row"), help: L("Add a filter row (⌘I)"))
                 }
             }
@@ -92,10 +92,11 @@ struct TableFilterBar: View {
             }
             Button("Apply") { model.applyFilter(r.id) }
                 .help("Filter by this row alone (Return in its value)")
+            // The app's icon buttons (SecondaryButtonStyle's glyph), not `.borderless`, which the system draws faint.
             Button { model.removeFilter(r.id) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.borderless).iconControl(L("Remove this filter row"), help: L("Remove this filter row (⇧⌘⌫)"))
+                .iconControl(L("Remove this filter row"), help: L("Remove this filter row (⇧⌘⌫)"))
             Button { model.addFilter(after: r.id) } label: { Image(systemName: "plus.circle") }
-                .buttonStyle(.borderless).iconControl(L("Add a filter row below"), help: L("Add a filter row below (⌘I)"))
+                .iconControl(L("Add a filter row below"), help: L("Add a filter row below (⌘I)"))
         }
     }
 
