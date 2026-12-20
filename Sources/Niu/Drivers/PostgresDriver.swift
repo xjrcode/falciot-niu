@@ -211,7 +211,7 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
                 row.reserveCapacity(n)
                 for _ in 0..<n {
                     let len = Int(try r.i32be())
-                    row.append(len < 0 ? nil : String(decoding: try r.take(len), as: UTF8.self))
+                    row.append(len < 0 ? nil : try r.string(len))
                 }
                 if current == nil { current = ResultSet() }
                 current!.rows.append(row)
@@ -276,7 +276,7 @@ final class PostgresDriver: SQLDriver, @unchecked Sendable {   // @unchecked: co
                     row.reserveCapacity(n)
                     for _ in 0..<n {
                         let len = Int(try r.i32be())
-                        row.append(len < 0 ? nil : String(decoding: try r.take(len), as: UTF8.self))
+                        row.append(len < 0 ? nil : try r.string(len))
                     }
                     rows.append(row)
                     if rows.count >= batch {

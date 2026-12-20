@@ -1172,20 +1172,93 @@ final class GraphQLAPI: @unchecked Sendable {
 
     /// Objects as rows: each object's fields as columns, an object one level deep as `field.sub`, deeper values as JSON.
     static func flatten(_ objects: [[String: Any]], maxRows: Int) -> ([ColumnInfo], [[Cell]]) {
-        let flat = objects.prefix(max(0, maxRows)).map { o -> [String: Any] in
-            var row: [String: Any] = [:]
+        // One pass: each object's fields (an object one level deep as `field.sub`) sorted by name, a column for each
+        // name not seen before, the cell and the column's type read together. Values are looked at as the Foundation
+        // objects JSONSerialization gives: casting each `Any` to a Swift type cost more than the rest (a 20,000-row
+        // page took 350 ms).
+        var names: [String] = [], position: [String: Int] = [:], kinds: [JSONKind] = []
+        var rows: [[Cell]] = []
+        let list = objects.prefix(max(0, maxRows))
+        rows.reserveCapacity(list.count)
+        // Once a page's first objects have named the columns, an object's fields are looked up, not sorted again.
+        var keys: [String] = [], values: [AnyObject] = [], columns: [Int] = []
+        var stamp: [Int] = []   // the last object that set each column (a name twice in one object)
+        for (number, o) in list.enumerated() {
+            keys.removeAll(keepingCapacity: true)
+            values.removeAll(keepingCapacity: true)
+            columns.removeAll(keepingCapacity: true)
             for (k, v) in o {
-                if let sub = v as? [String: Any], !sub.isEmpty, sub["nodes"] == nil, sub["edges"] == nil {
-                    for (k2, v2) in sub { row[k + "." + k2] = v2 }
-                } else { row[k] = v }
+                let obj = v as AnyObject
+                if let sub = obj as? NSDictionary, sub.count > 0, sub["nodes"] == nil, sub["edges"] == nil {
+                    for (k2, v2) in sub { keys.append(k + "." + ((k2 as? String) ?? "\(k2)")); values.append(v2 as AnyObject) }
+                } else { keys.append(k); values.append(obj) }
             }
-            return row
+            var known = true
+            for k in keys {
+                guard let p = position[k], stamp[p] != number else { known = false; break }
+                stamp[p] = number
+                columns.append(p)
+            }
+            if !known {
+                // A new name: this object's names in order, the new ones added as columns in that order. A name twice
+                // (`a.b` and `a` { `b` }): the last one counts, as when written into a dictionary.
+                var last: [String: Int] = [:]
+                for (j, k) in keys.enumerated() { last[k] = j }
+                columns = [Int](repeating: -1, count: keys.count)
+                for k in last.keys.sorted() {
+                    let i: Int
+                    if let p = position[k] { i = p } else {
+                        i = names.count
+                        names.append(k); position[k] = i; kinds.append(.none); stamp.append(-1)
+                    }
+                    columns[last[k]!] = i
+                }
+            }
+            var row = [Cell](repeating: nil, count: names.count)
+            for (j, v) in values.enumerated() {
+                let i = columns[j]
+                guard i >= 0 else { continue }
+                let (cell, kind) = Self.cellKind(v)
+                row[i] = cell
+                kinds[i] = kinds[i].adding(kind)
+            }
+            rows.append(row)
         }
-        var names: [String] = []
-        var seen: Set<String> = []
-        for r in flat { for k in r.keys.sorted() where !seen.contains(k) { seen.insert(k); names.append(k) } }
-        return (names.map { n in ColumnInfo(name: n, typeName: jsonType(flat.map { $0[n] })) },
-                flat.map { r in names.map { BusinessCentralDriver.cell(r[$0]) } })
+        for i in rows.indices where rows[i].count < names.count {
+            rows[i].append(contentsOf: repeatElement(nil, count: names.count - rows[i].count))
+        }
+        return (names.indices.map { ColumnInfo(name: names[$0], typeName: kinds[$0].typeName) }, rows)
+    }
+
+    /// What `jsonType` makes of a column's values, one value at a time.
+    enum JSONKind {
+        case none, boolean, int, float, string
+        func adding(_ k: JSONKind?) -> JSONKind {
+            guard let k else { return self }   // null
+            switch (self, k) {
+            case (.none, _): return k
+            case (.string, _), (_, .string): return .string
+            case (.int, .float), (.float, .int): return .float
+            case let (a, b) where a == b: return a
+            default: return .string
+            }
+        }
+        var typeName: String {
+            switch self { case .boolean: "Boolean"; case .int: "Int"; case .float: "Float"; case .none, .string: "String" }
+        }
+    }
+
+    /// `BusinessCentralDriver.cell` and the kind `jsonType` gives the value (nil: null), for a Foundation object.
+    static func cellKind(_ o: AnyObject) -> (Cell, JSONKind?) {
+        if o is NSNull { return (nil, nil) }
+        if let s = o as? NSString { return (s as String, .string) }
+        if let n = o as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return (n.boolValue ? "true" : "false", .boolean) }
+            let float = CFNumberIsFloatType(n)
+            if n is NSDecimalNumber || !float { return (n.stringValue, float ? .float : .int) }
+            return (BusinessCentralDriver.number(n.doubleValue), .float)
+        }
+        return (BusinessCentralDriver.cell(o), .string)
     }
 
     /// The type a column's JSON values share, so Global SQL compares and sorts them as numbers or booleans: Int when

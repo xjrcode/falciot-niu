@@ -102,6 +102,73 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
         return String(cString: value)
     }
 
+    /// A query read once, every column cast to text by DuckDB (`SELECT COLUMNS(*)::VARCHAR FROM (…)`), a chunk of
+    /// up to 2,048 rows at a time straight from its vectors; the names and types come from preparing the statement
+    /// as written. Reading value by value (`value_varchar`, below) made DuckDB build a value and a C string for every
+    /// cell: a million rows took over half a second. nil: the statement can't be read this way (SHOW, DESCRIBE,
+    /// PRAGMA…), nothing was sent to `onRows`.
+    private static func streamAsText(_ api: NiuDuckAPI, _ connection: UnsafeMutableRawPointer, _ sql: String, batch: Int,
+                                     _ onRows: ([[Cell]]) throws -> Void) throws -> [ColumnInfo]? {
+        var prepared: UnsafeMutableRawPointer?
+        defer { api.destroy_prepare(&prepared) }
+        // A statement that fails here aborts the transaction: a new one for the reading below, which then reports
+        // the statement's own error.
+        func again() -> [ColumnInfo]? {
+            _ = api.query(connection, "ROLLBACK", nil)
+            _ = api.query(connection, "BEGIN TRANSACTION READ ONLY", nil)
+            return nil
+        }
+        guard api.prepare(connection, sql, &prepared) == 0, let prepared else { return again() }
+        let count = api.prepared_statement_column_count(prepared)
+        guard count > 0 else { return nil }
+        var columns: [ColumnInfo] = []
+        for i in 0..<count {
+            let type = api.prepared_statement_column_type(prepared, i)
+            guard type != 0, let name = api.prepared_statement_column_name(prepared, i) else { return nil }
+            defer { api.free(name) }
+            columns.append(ColumnInfo(name: String(cString: name), typeName: types[type] ?? "text"))
+        }
+        var inner = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+        while inner.hasSuffix(";") { inner = String(inner.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
+        var result = NiuDuckResult()
+        defer { api.destroy_result(&result) }
+        guard api.query(connection, "SELECT COLUMNS(*)::VARCHAR FROM (\n" + inner + "\n) AS niu_rows", &result) == 0 else { return again() }
+        guard api.column_count(&result) == count else { return nil }
+        let width = Int(count)
+        var rows = [[Cell]]()
+        rows.reserveCapacity(batch)
+        var data = [UnsafeMutableRawPointer?](repeating: nil, count: width)
+        var validity = [UnsafeMutablePointer<UInt64>?](repeating: nil, count: width)
+        while let next = api.fetch_chunk(result) {
+            var owned: UnsafeMutableRawPointer? = next
+            defer { api.destroy_data_chunk(&owned) }
+            let chunk = next
+            let size = Int(api.data_chunk_get_size(chunk))
+            if size == 0 { break }
+            for c in 0..<width {
+                let vector = api.data_chunk_get_vector(chunk, UInt64(c))
+                data[c] = vector.flatMap { api.vector_get_data($0) }
+                validity[c] = vector.flatMap { api.vector_get_validity($0) }
+            }
+            for r in 0..<size {
+                var row = [Cell](repeating: nil, count: width)
+                for c in 0..<width {
+                    guard let base = data[c] else { continue }
+                    if let v = validity[c], v[r >> 6] & (1 << UInt64(r & 63)) == 0 { continue }
+                    // duckdb_string_t: the length, then up to 12 bytes inline or a prefix and a pointer.
+                    let cell = base + r * 16
+                    let length = Int(cell.load(as: UInt32.self))
+                    let bytes = length <= 12 ? UnsafeRawPointer(cell + 4) : UnsafeRawPointer(cell.load(fromByteOffset: 8, as: UnsafeRawPointer.self))
+                    row[c] = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
+                }
+                rows.append(row)
+                if rows.count >= batch { try onRows(rows); rows.removeAll(keepingCapacity: true) }
+            }
+        }
+        if !rows.isEmpty { try onRows(rows) }
+        return columns
+    }
+
     func send(_ sql: String) throws -> [ResultSet] {
         let start = Date()
         var rows = [[Cell]]()
@@ -120,6 +187,7 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
         guard statementCount == 1 else { throw DBError(L("Enter a single valid SQL statement.")) }
         guard api.query(connection, "BEGIN TRANSACTION READ ONLY", nil) == 0 else { throw DBError("DuckDB · BEGIN") }
         defer { _ = api.query(connection, "ROLLBACK", nil) }
+        if let columns = try Self.streamAsText(api, connection, sql, batch: batch, onRows) { return columns }
         var result = NiuDuckResult()
         defer { api.destroy_result(&result) }
         guard api.query(connection, sql, &result) == 0 else {

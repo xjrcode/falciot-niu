@@ -438,7 +438,13 @@ enum SQLCompletion {
         var items: [(Suggestion, rank: Int, tier: Int)] = []
         let lp = prefix.lowercased()
         let typedUnits = Array(prefix.utf16)
-        func tier(_ s: String, loose: Bool = false) -> Int? { matchTier(s, typed: typedUnits, loose: loose) }
+        let typedASCII = typedUnits.allSatisfy { $0 < 128 } ? typedUnits.map { UInt8($0 >= 65 && $0 <= 90 ? $0 + 32 : $0) } : nil
+        func tier(_ s: String, loose: Bool = false) -> Int? {
+            guard let typedASCII, !typedASCII.isEmpty else { return matchTier(s, typed: typedUnits, loose: loose) }
+            var s = s
+            let t = s.withUTF8 { asciiTier($0, lowered: typedASCII, loose: loose) }
+            return t < 0 ? nil : t
+        }
         func ident(_ s: String) -> String { openQuote || needsQuote(s, d) ? d.quoteIdent(s) : s }
         func addColumns(_ t: SchemaCatalog.Table, rank: Int, loose: Bool = false) {
             for c in t.columns {
@@ -534,29 +540,44 @@ enum SQLCompletion {
         }
 
         let typed = String(decoding: u[replaceFrom..<cursor], as: UTF16.self)
-        var seenText = Set<String>()
         // Within a rank: a name exactly as typed first, then the closer match; then columns in table order (as the table
         // defines them), the rest alphabetically. The name typed in full stays in the list: a short column (`no`) among
         // longer ones that contain it (`ref_no`) is then still the one Return takes.
         let typedLower = typed.lowercased()
         // The same names participate in many comparisons, especially after FROM on large catalogs.
         let lowerNames = items.map { $0.0.text.lowercased() }
-        let sorted = items.enumerated()
-            .sorted { x, y in
-                let (a, b) = (x.element, y.element)
-                if a.rank != b.rank { return a.rank < b.rank }
-                let ae = lowerNames[x.offset] == typedLower, be = lowerNames[y.offset] == typedLower
-                if ae != be { return ae }
-                if a.tier != b.tier { return a.tier < b.tier }
-                let ac = a.0.kind == .column, bc = b.0.kind == .column
-                if ac != bc { return ac }
-                return ac ? x.offset < y.offset : lowerNames[x.offset] < lowerNames[y.offset]
-            }
-        var ranked: [Suggestion] = []
-        for candidate in sorted where seenText.insert(candidate.element.0.text).inserted {
-            ranked.append(candidate.element.0)
-            if ranked.count == maxItems { break }
+        // The order above, ties kept in the order the items were added (a stable sort's).
+        func ahead(_ x: Int, _ y: Int) -> Bool {
+            let a = items[x], b = items[y]
+            if a.rank != b.rank { return a.rank < b.rank }
+            let ae = lowerNames[x] == typedLower, be = lowerNames[y] == typedLower
+            if ae != be { return ae }
+            if a.tier != b.tier { return a.tier < b.tier }
+            let ac = a.0.kind == .column, bc = b.0.kind == .column
+            if ac != bc { return ac }
+            if !ac, lowerNames[x] != lowerNames[y] { return lowerNames[x] < lowerNames[y] }
+            return x < y
         }
+        // Only the first `maxItems` texts are shown: they are kept as they come (each text's best item), instead of
+        // sorting every item; after FROM in a catalog of 20,000 tables that took 60 ms a keystroke.
+        var top: [Int] = []
+        var kept: [String: Int] = [:]   // text → its item in `top`
+        top.reserveCapacity(maxItems + 1)
+        for i in items.indices {
+            let text = items[i].0.text
+            if let j = kept[text] {
+                guard ahead(i, j) else { continue }
+                top.remove(at: top.firstIndex(of: j)!)
+            } else if top.count == maxItems {
+                guard ahead(i, top[maxItems - 1]) else { continue }
+            }
+            var lo = 0, hi = top.count
+            while lo < hi { let mid = (lo + hi) / 2; if ahead(top[mid], i) { lo = mid + 1 } else { hi = mid } }
+            top.insert(i, at: lo)
+            kept[text] = i
+            if top.count > maxItems { kept[items[top.removeLast()].0.text] = nil }
+        }
+        let ranked = top.map { items[$0].0 }
         // Only the name typed in full: nothing to offer.
         guard !ranked.isEmpty, !(ranked.count == 1 && ranked[0].text == typed) else { return nil }
         return Result(range: NSRange(location: replaceFrom, length: cursor - replaceFrom), items: ranked,
@@ -568,6 +589,14 @@ enum SQLCompletion {
     /// inside, 3 (`loose` only, from two letters typed) its letters in order. Case-insensitive.
     static func matchTier(_ name: String, typed: [UInt16], loose: Bool) -> Int? {
         guard !typed.isEmpty else { return 0 }
+        // Typed in ASCII: compared with the name's UTF-8 bytes, without copying it (a byte of a letter outside ASCII
+        // never equals an ASCII one, as its UTF-16 unit never does, so the tiers are the same).
+        if typed.allSatisfy({ $0 < 128 }) {
+            var name = name
+            let lowered = typed.map { UInt8($0 >= 65 && $0 <= 90 ? $0 + 32 : $0) }
+            let tier = name.withUTF8 { asciiTier($0, lowered: lowered, loose: loose) }
+            return tier < 0 ? nil : tier
+        }
         func lower(_ c: UInt16) -> UInt16 { c >= 65 && c <= 90 ? c + 32 : c }
         let raw = Array(name.utf16)
         let n = raw.map(lower), t = typed.map(lower)
@@ -592,6 +621,32 @@ enum SQLCompletion {
         var k = 0
         for c in n where c == t[k] { k += 1; if k == t.count { return 3 } }
         return nil
+    }
+
+    /// `matchTier` on UTF-8 bytes for ASCII typing; -1: no match.
+    private static func asciiTier(_ n: UnsafeBufferPointer<UInt8>, lowered t: [UInt8], loose: Bool) -> Int {
+        func lower(_ c: UInt8) -> UInt8 { c >= 65 && c <= 90 ? c + 32 : c }
+        guard t.count <= n.count else { return -1 }
+        func at(_ i: Int) -> Bool {
+            for k in 0..<t.count where lower(n[i + k]) != t[k] { return false }
+            return true
+        }
+        if at(0) { return 0 }
+        var inside = false
+        if n.count > t.count {
+            for i in 1...(n.count - t.count) where at(i) {
+                let p = n[i - 1], c = n[i]
+                let separator = p == 95 || p == 45 || p == 46 || p == 32
+                let hump = c >= 65 && c <= 90 && ((p >= 97 && p <= 122) || (p >= 48 && p <= 57))
+                if separator || hump { return 1 }
+                inside = true
+            }
+        }
+        if inside { return 2 }
+        guard loose, t.count >= 2 else { return -1 }
+        var k = 0
+        for c in n where lower(c) == t[k] { k += 1; if k == t.count { return 3 } }
+        return -1
     }
 
     /// The last clause keyword before token `i`, at the same parenthesis depth.
@@ -664,11 +719,29 @@ enum SQLCompletion {
     // MARK: quoting
 
     static func needsQuote(_ s: String, _ d: SQLDialect) -> Bool {
+        // ASCII letters, digits and `_` only (what the general rule below allows), read as bytes.
+        var copy = s
+        if let fast = copy.withUTF8({ b -> Bool? in
+            guard let f = b.first, f == 95 || (f | 32 >= 97 && f | 32 <= 122) else { return true }
+            var upper = false
+            for c in b {
+                if c >= 65 && c <= 90 { upper = true } else if !(c == 95 || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)) { return nil }
+            }
+            if d == .postgres && upper { return true }
+            guard b.count <= 10 else { return false }   // the longest reserved word has 10 letters
+            let lower = String(unsafeUninitializedCapacity: b.count) { out in
+                for (i, c) in b.enumerated() { out[i] = c >= 65 && c <= 90 ? c + 32 : c }
+                return b.count
+            }
+            return reservedLower.contains(lower)
+        }) { return fast }
         guard let f = s.unicodeScalars.first, f == "_" || (f.isASCII && f.properties.isAlphabetic) else { return true }
         for c in s.unicodeScalars where !(c == "_" || (c.isASCII && (c.properties.isAlphabetic || (c.value >= 48 && c.value <= 57)))) { return true }
         if d == .postgres && s != s.lowercased() { return true }
         return reserved.contains(s.uppercased())
     }
+
+    private static let reservedLower = Set(reserved.map { $0.lowercased() })
 
     /// Words that must be quoted to be used as names (the common core of the dialects).
     static let reserved: Set<String> = [

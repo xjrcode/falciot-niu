@@ -650,5 +650,15 @@ enum SelfTestRobustness {
         check(row?.count == 12 && row?[0] == nil && row?[1] == "é😀" && row?[2] == "[1, 2]" && row?[6] == "00000000-0000-0000-0000-000000000001"
               && row?[7]?.hasPrefix("2026-01-01 00:00:00") == true && row?[10] == "{a=1}",
               "Robust 30: a UUID no longer crashes DuckDB's reads, and a time zone, a list, a struct, a map and a union show as text (\(row.map { $0.map { $0 ?? "NULL" } } ?? [why]))")
+        // Read in chunks of text: timestamps in seconds, milliseconds and nanoseconds have their values (they read as
+        // NULL value by value), and a statement that fails still says why, not that the transaction was aborted.
+        let stamps = (try? d.send("SELECT TIMESTAMP_S '2026-01-01 00:00:01' AS a, TIMESTAMP_MS '2026-01-01 00:00:01.5' AS b, "
+                                  + "TIMESTAMP_NS '2026-01-01 00:00:01.123456789' AS c"))?.first?.rows.first
+        var failure = ""
+        do { _ = try d.send("SELECT 'a'::INTEGER") } catch { failure = error.localizedDescription }
+        let many = (try? d.send("SELECT i, 'n' || i AS s, CASE WHEN i % 2 = 0 THEN NULL ELSE i END AS x FROM range(5000) t(i)"))?.first?.rows
+        check(stamps == ["2026-01-01 00:00:01", "2026-01-01 00:00:01.5", "2026-01-01 00:00:01.123456789"]
+              && failure.contains("Conversion Error") && many?.count == 5000 && many?[4999] == ["4999", "n4999", "4999"] && many?[4998][2] == nil,
+              "Robust 30b: DuckDB timestamps of every precision, its own error message and 5,000 rows across chunks (\(stamps ?? []), \(failure))")
     }
 }

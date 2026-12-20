@@ -2708,12 +2708,15 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
 - DuckDB uses the pinned C API through NiuDuck. The packaged library is opened only from the app's Frameworks
   folder. Each session has a database handle and a connection. Global SQL reads batches from a materialised result.
   The connection locks the external-access setting on open. The in-memory connection is independent per block.
-- DuckDB values are read one by one as text (`duckdb_value_varchar`), which works only for plain types: a UUID
-  crashed it, and a TIMESTAMPTZ, list, struct, map, union, enum, bit or array came back empty. When a result has any
-  other type (`DuckDriver.plainTypes`), the statement runs again as `SELECT COLUMNS(*)::VARCHAR FROM (…)`, DuckDB
-  casting every column to text, with the types and names kept from the first run; a statement that can't be wrapped
-  (SHOW, DESCRIBE) leaves those columns empty instead. A NULL is also taken from an empty answer, since
-  `value_is_null` misses it once the result has a nested column.
+- DuckDB results are read as text in chunks (`DuckDriver.streamAsText`): the statement is prepared for its column
+  names and types (nothing runs), then runs once as `SELECT COLUMNS(*)::VARCHAR FROM (…) AS niu_rows`, DuckDB casting
+  every column to text, and each chunk of up to 2,048 rows is read straight from its VARCHAR vectors (`duckdb_string_t`,
+  NULLs from the validity mask). Reading value by value (`duckdb_value_varchar`) made DuckDB build a value and a C
+  string per cell (a million rows: 0.52 s, now 0.31 s); it also crashed on a UUID and gave NULL for TIMESTAMPTZ,
+  TIMESTAMP_S/_MS/_NS, lists, structs, maps, unions, enums, bits and arrays. A statement that can't be prepared or
+  wrapped (SHOW, DESCRIBE, PRAGMA, a trailing comment after `;`, one that fails) is read value by value as before, in a
+  new read-only transaction so its own error is the one shown; there, columns of other types are read through the
+  same cast, or left empty when it can't be done.
 - tools/duckdb.sh compiles the library from DuckDB's pinned source tarball (SHA-256 checked) without CMake:
   DuckDB's package_build.py lists the sources and unity files, as its language packages use it, and clang builds
   them in parallel. arm64 only, -Os, with core_functions, parquet, json and httpfs linked in and
@@ -3321,6 +3324,24 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   and that the page appearing runs nothing. Checked against the real tools: Claude Code 2.1.345 run once with a
   temporary `HOME` (`add-json --scope user niu -` from standard input, `get`, `remove` of an entry there and not there;
   the fake reproduces those outputs); Codex only from its documentation and its `mcp` command's source.
+
+## Speed of the CPU-bound paths
+
+`NIU_SELFTEST_ONLY=bench` (`SelfTestBench.swift`) times them on large invented inputs and prints `BENCH <name> <ms>`
+(the best of three; `NIU_BENCH_ONLY=<part of a name>`, `NIU_BENCH_RUNS=<n>` to profile one with `sample`;
+`NIU_BENCH_PG_URL` adds PostgreSQL). Run it from a release build. What was changed for it, each checked against the
+code it replaced on thousands of random inputs before that code was removed:
+- SQL completion keeps only the first 80 texts as items come (a sorted buffer, each text's best item) instead of
+  sorting every item, and compares names as UTF-8 bytes when the typed word is ASCII (`asciiTier`, `needsQuote`).
+- GraphQL rows (`GraphQLAPI.flatten`) look at values as the Foundation objects JSONSerialization gives (casting each
+  `Any` to a Swift type cost most of the time), read each cell and its column's type in one pass, and look an object's
+  fields up by name once the page's first objects have named the columns.
+- CSV (`CSVParser.parse`) and JSON pretty-print and minify (`JSONFormat`) read UTF-8 bytes; the scalar and character
+  versions remain for a delimiter outside ASCII and for JSON where a letter outside ASCII outside a string, or one that
+  joins a quote or backslash into one character, could read differently.
+- `ByteReader` reads numbers and PostgreSQL's cells in place instead of copying their bytes into an array each.
+- Bounded by what is outside Niu: PostgreSQL's 200,000-row bench query takes the server 0.23 s of the 0.31 s; Global
+  SQL's loading is SQLite's inserts; DuckDB's cast to text is DuckDB's.
 
 ## Read-only performance probe
 

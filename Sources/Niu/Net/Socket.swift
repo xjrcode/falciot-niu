@@ -693,12 +693,34 @@ struct ByteReader {
         defer { pos += n }
         return Array(bytes[pos..<(pos + n)])
     }
-    mutating func skip(_ n: Int) throws { _ = try take(n) }
-    mutating func u16le() throws -> UInt16 { let b = try take(2); return UInt16(b[0]) | UInt16(b[1]) << 8 }
-    mutating func u16be() throws -> UInt16 { let b = try take(2); return UInt16(b[0]) << 8 | UInt16(b[1]) }
-    mutating func u32le() throws -> UInt32 { let b = try take(4); return b.enumerated().reduce(0) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) } }
-    mutating func u32be() throws -> UInt32 { let b = try take(4); return b.reduce(0) { $0 << 8 | UInt32($1) } }
-    mutating func u64le() throws -> UInt64 { let b = try take(8); return b.enumerated().reduce(0) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) } }
+    /// The next `n` bytes as text (UTF-8), read in place.
+    mutating func string(_ n: Int) throws -> String {
+        try need(n)
+        defer { pos += n }
+        return String(decoding: bytes[pos..<(pos + n)], as: UTF8.self)
+    }
+    // The numbers are read in place: a copy of their bytes for each (as `take` makes) was most of the time a wire
+    // driver spent on a row.
+    private func need(_ n: Int) throws {
+        guard n >= 0, pos + n <= bytes.count else { throw DBError("Unexpected end of data from the server") }
+    }
+    mutating func skip(_ n: Int) throws { try need(n); pos += n }
+    mutating func u16le() throws -> UInt16 { try need(2); defer { pos += 2 }; return UInt16(bytes[pos]) | UInt16(bytes[pos + 1]) << 8 }
+    mutating func u16be() throws -> UInt16 { try need(2); defer { pos += 2 }; return UInt16(bytes[pos]) << 8 | UInt16(bytes[pos + 1]) }
+    mutating func u32le() throws -> UInt32 {
+        try need(4); defer { pos += 4 }
+        return UInt32(bytes[pos]) | UInt32(bytes[pos + 1]) << 8 | UInt32(bytes[pos + 2]) << 16 | UInt32(bytes[pos + 3]) << 24
+    }
+    mutating func u32be() throws -> UInt32 {
+        try need(4); defer { pos += 4 }
+        return UInt32(bytes[pos]) << 24 | UInt32(bytes[pos + 1]) << 16 | UInt32(bytes[pos + 2]) << 8 | UInt32(bytes[pos + 3])
+    }
+    mutating func u64le() throws -> UInt64 {
+        try need(8); defer { pos += 8 }
+        var v: UInt64 = 0
+        for k in 0..<8 { v |= UInt64(bytes[pos + k]) << (8 * UInt64(k)) }
+        return v
+    }
     mutating func i16be() throws -> Int16 { Int16(bitPattern: try u16be()) }
     mutating func i32be() throws -> Int32 { Int32(bitPattern: try u32be()) }
     mutating func i32le() throws -> Int32 { Int32(bitPattern: try u32le()) }

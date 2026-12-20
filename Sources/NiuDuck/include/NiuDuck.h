@@ -31,6 +31,18 @@ typedef struct {
     char *(*value_varchar)(NiuDuckResult *, uint64_t, uint64_t);
     bool (*value_is_null)(NiuDuckResult *, uint64_t, uint64_t);
     void (*free)(void *);
+    // A statement's columns before it runs, and results read a chunk (up to 2,048 rows) at a time.
+    int (*prepare)(void *, const char *, void **);
+    void (*destroy_prepare)(void **);
+    uint64_t (*prepared_statement_column_count)(void *);
+    char *(*prepared_statement_column_name)(void *, uint64_t);
+    int (*prepared_statement_column_type)(void *, uint64_t);
+    void *(*fetch_chunk)(NiuDuckResult);
+    uint64_t (*data_chunk_get_size)(void *);
+    void *(*data_chunk_get_vector)(void *, uint64_t);
+    void *(*vector_get_data)(void *);
+    uint64_t *(*vector_get_validity)(void *);
+    void (*destroy_data_chunk)(void **);
 } NiuDuckAPI;
 
 bool niu_duck_load(const char *path, NiuDuckAPI *api);

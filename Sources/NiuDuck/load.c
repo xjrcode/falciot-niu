@@ -25,6 +25,17 @@ bool niu_duck_load(const char *path, NiuDuckAPI *api) {
     BIND(value_varchar)
     BIND(value_is_null)
     BIND(free)
+    BIND(prepare)
+    BIND(destroy_prepare)
+    BIND(prepared_statement_column_count)
+    BIND(prepared_statement_column_name)
+    BIND(prepared_statement_column_type)
+    BIND(fetch_chunk)
+    BIND(data_chunk_get_size)
+    BIND(data_chunk_get_vector)
+    BIND(vector_get_data)
+    BIND(vector_get_validity)
+    BIND(destroy_data_chunk)
 #undef BIND
     return true;
 }
