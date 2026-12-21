@@ -2856,6 +2856,8 @@ struct FieldEditor: View {
     static let headerHeight: CGFloat = 20
     /// The value menu's width, the same in the summary: the marks left of it stay put when a field goes live.
     static let menuWidth: CGFloat = 22
+    /// The value menu's mark, the same in the summary.
+    static var menuMark: some View { Image(systemName: "ellipsis.circle").foregroundStyle(.secondary) }
     /// The text field's height at most: 8 lines as AppKit sets them, and the field's insets (measured: SwiftUI's
     /// rounded field stops there at every size of the code font).
     static var textCap: CGFloat {
@@ -2889,12 +2891,10 @@ struct FieldEditor: View {
                     let items = (showInGrid.map { [GridMenuItem(title: L("Show in Grid"), action: $0)] } ?? [])
                         + (showInGrid != nil && !values.isEmpty ? [.separator] : []) + values
                     if !items.isEmpty {
-                        Menu {
-                            ForEach(Array(items.enumerated()), id: \.offset) { _, it in
-                                if it.title.isEmpty { Divider() } else { Button(it.title) { it.action() } }
-                            }
-                        } label: { Image(systemName: "ellipsis.circle") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        // A plain button that pops the menu up, drawn as the summary draws the mark (a SwiftUI Menu
+                        // draws its own darker glyph: the mark changed under the pointer as the field went live).
+                        Button { FieldLinkMarks.popUp(items) } label: { Self.menuMark }
+                        .buttonStyle(.plain)
                         .frame(width: Self.menuWidth)
                         .iconControl(String(format: L("Values for %@"), name))
                         .overlay(alignment: .topTrailing) {
@@ -2925,7 +2925,16 @@ struct FieldEditor: View {
                 TextField("", text: $text, prompt: Text(verbatim: mixed ? L("Multiple values") : (value == "" ? L("empty string") : "")), axis: .vertical)
                     .font(Theme.tableMono)
                     .lineLimit(1...8)
-                    .textFieldStyle(.roundedBorder)
+                    // Drawn as the summary's box (`FieldSummary.textBox`): a field does not change under the pointer
+                    // as it goes live; the focus shows as an accent edge.
+                    .textFieldStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 5).padding(.vertical, 4)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay {
+                        let on = focus.map { $0.wrappedValue == index } ?? false
+                        RoundedRectangle(cornerRadius: 5).stroke(on ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: on ? 2 : 1)
+                    }
                     .disabled(!editable)
                     .modifier(OptionalFocus(focus: focus, index: index))
                     .onKeyPress(keys: [.tab]) { p in onTab(p.modifiers.contains(.shift)) ? .handled : .ignored }

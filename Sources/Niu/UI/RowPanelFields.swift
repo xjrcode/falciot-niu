@@ -133,7 +133,7 @@ struct FieldSummary: View {
                 FieldLinkMarks(outgoing: links, incoming: incoming)
                 if let moment { DateHintMark(moment: moment) }
                 if (editable && hasMenu) || showInGrid != nil {
-                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).frame(width: FieldEditor.menuWidth)
+                    FieldEditor.menuMark.frame(width: FieldEditor.menuWidth)
                 }
             }
             .frame(height: FieldEditor.headerHeight)
@@ -509,8 +509,9 @@ struct FieldLinkMarks: View {
         }
     }
 
-    /// The grid's link menu (section titles, separators, places) under the pointer.
-    private static func popUp(_ items: [GridMenuItem]) {
+    /// A menu of `items` under the pointer: the grid's link menu (section titles, separators, places), or a field's
+    /// value menu (`FieldEditor`).
+    static func popUp(_ items: [GridMenuItem]) {
         let menu = NSMenu()
         for g in items {
             if g.title.isEmpty { menu.addItem(.separator()); continue }

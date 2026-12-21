@@ -20,6 +20,65 @@ enum SelfTestRowPanel {
         readOnly(check)
     }
 
+    /// The checks that need no window: heights, looks, read-only fields.
+    @MainActor
+    static func offScreen(_ check: (Bool, String) -> Void) {
+        heights(check)
+        looks(check)
+        readOnly(check)
+    }
+
+    /// A field looks the same drawn (`FieldSummary`) and live (`FieldEditor`): the pointer passing over the panel makes
+    /// each field live in turn, and nothing may change colour or move. Compared pixel by pixel, off screen, in light and
+    /// dark: the name line with its marks, and the value's box (its edge and fill), not the text inside it, which off
+    /// screen is drawn by SwiftUI in one case and by the text field in the other (on screen the two agree).
+    /// `NIU_ROWPANEL_LOOKS=<folder>` keeps the pictures.
+    @MainActor
+    private static func looks(_ check: (Bool, String) -> Void) {
+        let keep = ProcessInfo.processInfo.environment["NIU_ROWPANEL_LOOKS"]
+        func bitmap<V: View>(_ v: V, _ dark: Bool) -> NSBitmapImageRep? {
+            let h = NSHostingView(rootView: v.frame(width: 252).fixedSize(horizontal: false, vertical: true).padding(4)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            h.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            h.frame.size = h.fittingSize
+            h.layoutSubtreeIfNeeded()
+            guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+            h.cacheDisplay(in: h.bounds, to: rep)
+            return rep
+        }
+        func differing(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Int {
+            guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return -1 }
+            // The picture is the field in 4 pt of margin; its box starts under the name line (20 pt and 4 pt apart).
+            let scale = CGFloat(a.pixelsWide) / (252 + 8)
+            let text = CGRect(x: (4 + 4) * scale, y: (4 + FieldEditor.headerHeight + 4 + 4) * scale,
+                              width: (252 - 8) * scale, height: CGFloat(a.pixelsHigh) - (4 + FieldEditor.headerHeight + 4 + 4 + 4 + 4) * scale)
+            var n = 0
+            for y in 0..<a.pixelsHigh { for x in 0..<a.pixelsWide where !text.contains(CGPoint(x: x, y: y)) {
+                guard let p = a.colorAt(x: x, y: y), let q = b.colorAt(x: x, y: y) else { continue }
+                let d = abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent) + abs(p.blueComponent - q.blueComponent)
+                if d > 0.06 { n += 1 }
+            } }
+            return n
+        }
+        var off: [String] = []
+        for dark in [false, true] {
+            for (what, value) in [("one line", "invented value" as Cell), ("empty string", ""), ("NULL", nil)] {
+                guard let s = bitmap(FieldSummary(name: "field", type: "text", value: value, editable: true, hasMenu: true, heightKey: nil) { _ in }, dark),
+                      let e = bitmap(FieldEditor(name: "field", type: "text", value: value, isDefault: false, mixed: false, row: 0, editable: true,
+                                                 choices: nil, heightKey: nil, menu: { [GridMenuItem(title: "x", action: {})] }, onChange: { _ in }), dark)
+                else { off.append("\(what): no picture"); continue }
+                if let keep {
+                    let name = "\(dark ? "dark" : "light")-\(what.replacingOccurrences(of: " ", with: "-"))"
+                    try? s.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: keep).appendingPathComponent(name + "-summary.png"))
+                    try? e.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: keep).appendingPathComponent(name + "-editor.png"))
+                }
+                let n = differing(s, e)
+                if n != 0 { off.append("\(dark ? "dark" : "light") \(what): \(n < 0 ? "other size" : "\(n) pixels")") }
+            }
+        }
+        check(off.isEmpty, "row panel: a field looks the same live as drawn (\(off.isEmpty ? "light and dark" : off.joined(separator: "; ")))")
+    }
+
     /// The Row panel of a read-only result (a query's, Global SQL's): a field's editor shows its value as selectable
     /// text, as tall as the field drawn before it is live.
     @MainActor

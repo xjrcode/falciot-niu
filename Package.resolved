@@ -6,7 +6,7 @@
       "kind" : "localSourceControl",
       "location" : "https://github.com/xjrcode/falciot-core.git",
       "state" : {
-        "revision" : "53df7cb1cf76c446ce98089356253632fe32e333",
+        "revision" : "47e7d6dde71b1543ee02d30d0c7fa4e97a7b5ad9",
         "version" : "0.3.1"
       }
     },
