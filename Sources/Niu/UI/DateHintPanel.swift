@@ -44,17 +44,7 @@ final class DateHover: NSObject {
     // A tracking area sends its owner `mouseEntered:` and `mouseExited:`: the Objective-C names are given here,
     // since on a class that is not a responder Swift would name these methods `mouseEnteredWith:` and they would
     // never be called.
-    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { enter() }
-
-    /// The view was just put where the pointer already is (a tracking area added then sends no enter): the card as if
-    /// the pointer had come.
-    func enterIfInside() {
-        guard let view, let window = view.window else { return }
-        let p = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if (rect ?? view.visibleRect).contains(p) { enter() }
-    }
-
-    private func enter() {
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {
         guard let view, let window = view.window, let m = moment() else { return }
         let r = view.convert(rect ?? view.visibleRect, to: nil)
         DateHintPanel.shared.enter(self, m, at: window.convertToScreen(r))

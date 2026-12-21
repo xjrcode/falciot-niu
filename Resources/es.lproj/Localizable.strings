@@ -2658,3 +2658,4 @@
 "It is too long for a connection file (over 1,000 lines or 1 MB), so it was not read." = "Es demasiado largo para ser un archivo de conexión (más de 1.000 líneas o 1 MB), y no se ha leído.";
 "Icons in colour" = "Iconos en color";
 "Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey." = "El icono de cada pestaña en el color que su tipo tiene en la barra lateral: las tablas en azul, las vistas en morado, las colas en rosa… Desactivado, todos los iconos son grises.";
+"Show in Grid" = "Mostrar en la cuadrícula";

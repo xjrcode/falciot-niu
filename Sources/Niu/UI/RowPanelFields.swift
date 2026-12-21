@@ -401,47 +401,79 @@ struct ScrollPositionTap: NSViewRepresentable {
 /// (incoming ones under "Referenced by"). Tooltip and accessibility label as in the grid (the tooltip also names the
 /// place when there is one). The items are the grid's for that cell (`TableTabModel.linkItems`): none for NULL, and
 /// no "referenced by" on a new row.
-/// A clock beside a Row panel field whose value is a date: the pointer resting on it shows the date's card
-/// (`DateHintPanel`), as on the grid's cell.
+/// A clock beside a Row panel field whose value is a date: the pointer resting on the clock (only there) shows the
+/// date's card (`DateHintPanel`) under it, as on the grid's cell. Its place is the clock's own SwiftUI frame.
 struct DateHintMark: View {
     let moment: DateHint.Moment
+    @State private var spot = DateHintSpot()
 
     var body: some View {
         Image(systemName: "clock")
             .foregroundStyle(.secondary)
             .frame(width: FieldEditor.menuWidth, height: FieldEditor.headerHeight)
             .contentShape(Rectangle())
-            .background(DateHintArea(moment: moment))
+            .background(WindowTap { spot.window = $0 })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+                let first = spot.frame == nil
+                spot.frame = f
+                // The Row panel swaps a field's summary for its editor under the pointer: no hover comes then.
+                if first { DispatchQueue.main.async { spot.enterIfInside(moment) } }
+            }
+            .onHover { inside in if inside { spot.enter(moment) } else { spot.leave() } }
+            .onDisappear { spot.leave() }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: DateHint.ago(moment.ms)))
     }
 }
 
-/// The clock's AppKit side: a view with a `DateHover` over all of it.
-private struct DateHintArea: NSViewRepresentable {
-    let moment: DateHint.Moment
+/// Where a `DateHintMark` is on screen, and the owner its card is shown for.
+@MainActor
+final class DateHintSpot {
+    weak var window: NSWindow?
+    /// The clock's frame in the window's content (SwiftUI's global space: from the top left).
+    var frame: CGRect?
 
-    final class AreaView: NSView {
-        var moment: DateHint.Moment?
-        var hover: DateHover?
+    var screenRect: NSRect? {
+        guard let window, let content = window.contentView, let f = frame, f.width > 0 else { return nil }
+        let y = content.isFlipped ? f.minY : content.bounds.height - f.maxY
+        return window.convertToScreen(content.convert(NSRect(x: f.minX, y: y, width: f.width, height: f.height), to: nil))
+    }
+
+    func enter(_ moment: DateHint.Moment) {
+        guard let r = screenRect else { return }
+        DateHintPanel.shared.enter(self, moment, at: r)
+    }
+
+    func enterIfInside(_ moment: DateHint.Moment) {
+        if let r = screenRect, r.contains(NSEvent.mouseLocation) { enter(moment) }
+    }
+
+    func leave() { DateHintPanel.shared.leave(self) }
+}
+
+/// Hands the window a SwiftUI view is in to `found`, once it is in one.
+private struct WindowTap: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    final class TapView: NSView {
+        var found: ((NSWindow) -> Void)?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        // The Row panel swaps a field's summary for its editor under the pointer: the new clock may already be under it.
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil { DispatchQueue.main.async { [weak self] in self?.hover?.enterIfInside() } }
+            if let window { found?(window) }
         }
     }
 
-    func makeNSView(context: Context) -> AreaView {
-        let v = AreaView()
-        v.moment = moment
-        v.hover = DateHover(view: v) { [weak v] in v?.moment }
+    func makeNSView(context: Context) -> TapView {
+        let v = TapView()
+        v.found = found
         return v
     }
 
-    func updateNSView(_ v: AreaView, context: Context) { v.moment = moment }
-
-    static func dismantleNSView(_ v: AreaView, coordinator: ()) { v.hover?.remove() }
+    func updateNSView(_ v: TapView, context: Context) {
+        v.found = found
+        if let w = v.window { found(w) }
+    }
 }
 
 struct FieldLinkMarks: View {
