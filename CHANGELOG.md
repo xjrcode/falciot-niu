@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.5.2
+
+- **SQL in Change History.** A statement that changes data, run from a query tab or by an MCP client, is kept in Change History, marked SQL or MCP, with the statement that ran. A single-table INSERT, UPDATE or DELETE keeps its rows as they were and as they became, read in the same transaction, so it can be restored like a change saved from a grid; other writes (scripts, structure changes, joins) keep the statement and its row count. Reads are not recorded.
+- **Rows or statement only.** Settings › General › Change History › SQL statements chooses between restorable rows (the default) and the statement alone.
+
 ## 0.5.1
 
 - **A clock on date fields.** In the Row panel a field holding a date has a clock before its menu: resting the pointer on it shows the date's card (how long ago or ahead, UTC, the Mac's time zone, seconds and milliseconds). The card's clock no longer points back, since a date can be ahead.
