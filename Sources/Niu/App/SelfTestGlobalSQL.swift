@@ -18,7 +18,30 @@ enum SelfTestGlobalSQL {
         selection(check)
         format(check)
         globalTabs(check)
+        apiExample(check)
         endToEnd(check)
+    }
+
+    /// The first query's block on an API names a table and columns the API has (`GlobalSQLModel.apiExample`).
+    @MainActor
+    private static func apiExample(_ check: (Bool, String) -> Void) {
+        var custom = SchemaCatalog()
+        custom.appendTable(SchemaCatalog.Table(schema: nil, name: "Customers", isView: false, columns: ["@odata.etag", "id", "customerNo", "customerName", "city"]))
+        custom.appendTable(SchemaCatalog.Table(schema: nil, name: "salesOrders", isView: false, columns: ["id", "number"]))
+        check(GlobalSQLModel.apiExample(.businesscentral, custom) == "GET Customers?$select=id,customerNo,customerName",
+              "global sql: a Business Central example takes a table's own first columns (\(GlobalSQLModel.apiExample(.businesscentral, custom)))")
+        var standard = SchemaCatalog()
+        standard.appendTable(SchemaCatalog.Table(schema: nil, name: "accounts", isView: false, columns: ["id", "number", "displayName"]))
+        standard.appendTable(SchemaCatalog.Table(schema: nil, name: "customers", isView: false, columns: ["id", "number", "displayName", "type"]))
+        check(GlobalSQLModel.apiExample(.businesscentral, standard) == "GET customers?$select=number,displayName",
+              "global sql: a Business Central example prefers customers, by number and name")
+        var other = SchemaCatalog()
+        other.appendTable(SchemaCatalog.Table(schema: nil, name: "People", isView: false, columns: []))
+        other.appendTable(SchemaCatalog.Table(schema: nil, name: "Airports", isView: false, columns: ["IcaoCode", "Name"]))
+        check(GlobalSQLModel.apiExample(.odata, other) == "GET Airports?$select=Name"
+              && GlobalSQLModel.apiExample(.openapi, other) == "GET Airports"
+              && GlobalSQLModel.apiExample(.businesscentral, SchemaCatalog()) == "GET customers",
+              "global sql: an API example without customers takes a table with columns; OpenAPI without $select; none known: GET customers")
     }
 
     /// Several statements: each `;` ends one, the statements after a WITH share its blocks, a new WITH with sources

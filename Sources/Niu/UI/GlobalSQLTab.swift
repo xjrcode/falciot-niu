@@ -182,12 +182,10 @@ final class GlobalSQLModel {
             let body: String
             if src.kind == .mongo {
                 body = "db.collection.find({}, { _id: 1, name: 1 })"
-            } else if src.kind == .odata {
-                body = "GET " + (src.catalog.tables.first?.name ?? "Customers")
             } else if src.kind == .graphql {
                 body = src.graphQLSchema.flatMap(GraphQLAPI.exampleBlock) ?? "{ customers(first: 50) { nodes { id } } }"
             } else if src.kind.isAPI {
-                body = "GET customers?$select=number,displayName"
+                body = Self.apiExample(src.kind, src.catalog)
             } else if src.kind == .duckdb && src.catalog.tables.isEmpty {
                 body = "SELECT * FROM range(10) AS t(id)"
             } else if let t = src.catalog.tables.first(where: { !$0.isView }) {
@@ -201,6 +199,21 @@ final class GlobalSQLModel {
         }
         lines.append("SELECT *\nFROM b1\n-- JOIN b2 ON b2.… = b1.…")
         return lines.joined(separator: "\n")
+    }
+
+    /// The first query's block on an API (Business Central, OData, OpenAPI) that runs as written: one of the API's own
+    /// tables (customers when it has one) and columns its `$metadata` gives it (the number and the name when it has
+    /// them, else its first three); `GET customers` before the API's tables are read. OpenAPI takes no `$select`.
+    static func apiExample(_ kind: DBKind, _ catalog: SchemaCatalog) -> String {
+        let tables = catalog.tables
+        let usual = ["customers", "items", "vendors", "companies"]
+        guard let t = usual.lazy.compactMap({ u in tables.first { $0.name.caseInsensitiveCompare(u) == .orderedSame } }).first
+                ?? tables.first(where: { !$0.columns.isEmpty }) ?? tables.first else { return "GET customers" }
+        let columns = t.columns.filter { !$0.hasPrefix("@") }
+        let named = ["number", "no", "displayName", "name"].compactMap { w in columns.first { $0.caseInsensitiveCompare(w) == .orderedSame } }
+        let picked = named.isEmpty ? Array(columns.prefix(3)) : Array(named.prefix(2))
+        guard kind != .openapi, !picked.isEmpty else { return "GET " + t.name }
+        return "GET \(t.name)?$select=\(picked.joined(separator: ","))"
     }
 
     private func byAlias() -> [String: GlobalSQLSource] {
