@@ -73,9 +73,6 @@ struct AppSettings: Codable, Equatable {
     /// Statements that change data or structure, when they come from an MCP client. Off by default; never allowed
     /// on a connection tagged production.
     var mcpAllowWrites = false
-    /// How Change History keeps those writes (`MCPChangeCapture.Mode`): "rows", read before and after so they can be
-    /// restored (the default), or "statement", the statement and its row count only.
-    var mcpChangeHistory = "rows"
     /// "system", "light" or "dark".
     var theme = "system"
     /// "" follows the system; otherwise "en", "es" or "ca".
@@ -93,6 +90,10 @@ struct AppSettings: Codable, Equatable {
     var changeHistoryEnabled = true
     var changeHistoryDays = 90
     var changeHistoryOff: [String] = []
+    /// How Change History keeps SQL written by hand, from query tabs and MCP clients (`SQLChangeCapture.Mode`):
+    /// "rows", read before and after so it can be restored (the default), or "statement", the statement and its row
+    /// count only.
+    var changeHistorySQL = "rows"
     /// ⌘S and Save Changes open Review Changes (the statements that will run) instead of saving at once. Off by
     /// default; the very first save opens it anyway (`saveTourReviewed`), and the first save kept by the server points
     /// at Change History (`saveTourHistoryShown`).
@@ -209,7 +210,7 @@ struct AppSettings: Codable, Equatable {
         mcpPort = value(.mcpPort, 7398)
         mcpToken = value(.mcpToken, "")
         mcpAllowWrites = value(.mcpAllowWrites, false)
-        mcpChangeHistory = value(.mcpChangeHistory, "rows")
+        changeHistorySQL = value(.changeHistorySQL, "rows")
         theme = value(.theme, "system")
         language = value(.language, "")
         dumpToolFolder = value(.dumpToolFolder, "")

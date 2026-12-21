@@ -292,25 +292,38 @@ final class QueryTabModel: PendingSource {
         error = nil
         let start = Date()
         let config = session.config, session = self.session, home = restoring, bound = self.database
+        // Statements that change data go to Change History (`SQLChangeCapture`) when it records this connection.
+        let history: SQLChangeCapture.Mode? = config.kind.readOnlySource || !ChangeHistoryStore.shared.records(config)
+            ? nil : ChangeHistoryStore.shared.sqlMode
+        let sessionKey = SQLChangeCapture.sessionKey(session)
         Task {
             defer { running = false }
             // BigQuery: the dataset (its connection's database is the project).
             let database = config.kind == .bigquery && !bound.isEmpty ? bound
                 : ((try? await session.perform { d.currentDatabase }) ?? config.database)
             do {
-                let (rs, left) = try await session.perform(origin: .user) { () throws -> ([ResultSet], String?) in
-                    let rs = try d.execute(trimmed)
+                let (rs, left, kept) = try await session.perform(origin: .user) { () throws -> ([ResultSet], String?, SQLChangeCapture.Kept?) in
+                    let rs: [ResultSet], kept: SQLChangeCapture.Kept?
+                    if let mode = history {
+                        let o = try SQLChangeCapture.run(d, kind: config.kind, session: sessionKey, sql: trimmed, mode: mode)
+                        rs = o.results
+                        kept = o.captured.map { SQLChangeCapture.Kept(captured: $0, database: d.currentDatabase) }
+                    } else {
+                        rs = try d.execute(trimmed)
+                        kept = nil
+                    }
                     // A `USE` in the text moved the connection: back to the tab's database, said below the header. The
                     // driver only knows the database it chose itself, so after a `USE` the server is asked.
-                    guard let home else { return (rs, nil) }
+                    guard let home else { return (rs, nil, kept) }
                     let saysUse = trimmed.range(of: #"(?im)(^|;)\s*use\s+"#, options: .regularExpression) != nil
-                    guard saysUse || d.currentDatabase != home else { return (rs, nil) }
+                    guard saysUse || d.currentDatabase != home else { return (rs, nil, kept) }
                     let ask = config.kind == .sqlserver ? "SELECT DB_NAME()" : "SELECT DATABASE()"
                     let now = ((try? d.query(ask))?.rows.first?.first ?? nil) ?? d.currentDatabase
-                    guard now != home else { return (rs, nil) }
+                    guard now != home else { return (rs, nil, kept) }
                     try? d.useDatabase(home)
-                    return (rs, now)
+                    return (rs, now, kept)
                 }
+                if let kept { ChangeHistoryStore.shared.record(kept.entry(config, source: ChangeEntry.sqlSource)) }
                 note = left.map { String(format: L("The statements ran in %@ (USE); this tab stays on %@. To work in %@, choose it in the tab's database menu."), $0, bound, $0) }
                 lastRun = trimmed
                 results = rs

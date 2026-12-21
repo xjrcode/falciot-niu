@@ -469,7 +469,7 @@ struct ChangeHistoryTabView: View {
         }
         .overlay {
             if model.store.loaded && model.entries.isEmpty {
-                Text(model.store.entries.isEmpty ? "No changes recorded yet. Changes saved from the grids and document editors, and writes from MCP clients, appear here."
+                Text(model.store.entries.isEmpty ? "No changes recorded yet. Changes saved from the grids and document editors, and SQL that changes data, appear here."
                                                  : "No change matches the filters.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(30)
             } else if !model.store.loaded {
@@ -491,10 +491,10 @@ struct ChangeHistoryTabView: View {
     }
 
     /// "Update", "Update · restored" (a later change restored it), "Update · restore" (it restores another),
-    /// "Update · MCP" (an MCP client ran it).
+    /// "Update · SQL" (run from a query tab), "Update · MCP" (an MCP client ran it).
     private func opTitle(_ e: ChangeEntry) -> String {
         var parts = [e.op.title]
-        if e.isMCP { parts.append("MCP") }
+        if e.isMCP { parts.append("MCP") } else if e.source == ChangeEntry.sqlSource { parts.append("SQL") }
         if model.restored.contains(e.id) { parts.append(L("restored")) }
         if e.restores != nil { parts.append(L("restore")) }
         return parts.joined(separator: " · ")
@@ -519,7 +519,7 @@ struct ChangeHistoryTabView: View {
                 }
                 .padding(12)
                 Divider()
-                if let text = e.statement { statementView(text, alone: e.rows.isEmpty); Divider() }
+                if let text = e.statement { statementView(text, mcp: e.isMCP, alone: e.rows.isEmpty); Divider() }
                 if e.rows.count > 1 { rowList(e); Divider() }
                 if !e.rows.isEmpty { fieldList(e); Divider() }
                 actions(e)
@@ -594,10 +594,11 @@ struct ChangeHistoryTabView: View {
         }
     }
 
-    /// The statement an MCP client ran, selectable; it takes the room of the fields when nothing else was kept.
-    private func statementView(_ text: String, alone: Bool) -> some View {
+    /// The statement that was run, selectable; it takes the room of the fields when nothing else was kept.
+    private func statementView(_ text: String, mcp: Bool, alone: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Statement run by an MCP client").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(mcp ? L("Statement run by an MCP client") : L("Statement run from a query tab"))
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ScrollView {
                 Text(verbatim: text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

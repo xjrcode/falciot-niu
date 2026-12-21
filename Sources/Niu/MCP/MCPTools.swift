@@ -284,26 +284,24 @@ struct MCPTools {
         } else {
             verdict = nil
         }
-        // Writes go to Change History (`MCPChangeCapture`) when it records this connection.
-        let history: MCPChangeCapture.Mode? = readOnly ? nil : await MainActor.run {
-            ChangeHistoryStore.shared.records(c) ? ChangeHistoryStore.shared.mcpMode : nil
+        // Writes go to Change History (`SQLChangeCapture`) when it records this connection.
+        let history: SQLChangeCapture.Mode? = readOnly ? nil : await MainActor.run {
+            ChangeHistoryStore.shared.records(c) ? ChangeHistoryStore.shared.sqlMode : nil
         }
         let (out, kept) = try await pool.with(c) { s in
-            try await s.perform { () throws -> ([String: Any], MCPChangeCapture.Kept?) in
+            try await s.perform { () throws -> ([String: Any], SQLChangeCapture.Kept?) in
                 guard case .sql(let d) = s.backend else { throw MCPToolError(message: "Not a SQL connection") }
                 try MCPSQLRunner.use(d, database: database, config: c)
                 guard let mode = history else { return (try MCPSQLRunner.run(d, kind: c.kind, sql: sql, readOnly: verdict, limit: max), nil) }
                 let started = Date()
-                let o = try MCPChangeCapture.run(d, kind: c.kind, connectionID: c.id.uuidString, sql: sql, mode: mode)
+                if c.kind == .sqlite || c.kind == .csv { _ = try d.execute("PRAGMA query_only = 0") }
+                let o = try SQLChangeCapture.run(d, kind: c.kind, session: SQLChangeCapture.sessionKey(s), sql: sql, mode: mode)
                 let shown = MCPSQLRunner.output(o.results, elapsed: Date().timeIntervalSince(started), readOnly: nil, kind: c.kind, limit: max)
-                return (shown, o.captured.map { MCPChangeCapture.Kept(captured: $0, database: d.currentDatabase) })
+                return (shown, o.captured.map { SQLChangeCapture.Kept(captured: $0, database: d.currentDatabase) })
             }
         }
         if let kept {
-            let k = kept.captured
-            let entry = ChangeEntry(connectionID: c.id.uuidString, connection: c.name, tag: c.tag.rawValue, kind: c.kind.rawValue,
-                                    database: kept.database, schema: k.schema, table: k.table, op: k.op, rows: k.rows,
-                                    source: ChangeEntry.mcpSource, statement: k.statement, affected: k.affected)
+            let entry = kept.entry(c, source: ChangeEntry.mcpSource)
             await MainActor.run { ChangeHistoryStore.shared.record(entry) }
         }
         return out

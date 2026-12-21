@@ -1,8 +1,9 @@
 import Foundation
 
-/// Change History for the statements an MCP client runs when writes are allowed.
+/// Change History for SQL written by hand: the statements run from a query tab, and those an MCP client runs when
+/// writes are allowed.
 ///
-/// Rows mode (the default, `AppSettings.mcpChangeHistory`): a single-table INSERT, UPDATE or DELETE runs inside a
+/// Rows mode (the default, `AppSettings.changeHistorySQL`, Settings › General › Change History): a single-table INSERT, UPDATE or DELETE runs inside a
 /// transaction together with what Niu reads around it, so the entry holds the rows as they were and as they became and
 /// can be restored like a change saved from a grid:
 /// - UPDATE: the rows its WHERE finds are read (and locked) first, the statement runs, the same rows are read again by
@@ -18,13 +19,20 @@ import Foundation
 /// What is read for the entry never changes what the client asked for: when reading fails before the statement ran,
 /// the transaction is rolled back and the statement runs on its own; when it fails after, the statement's work is
 /// committed and kept as a statement entry.
-enum MCPChangeCapture {
+enum SQLChangeCapture {
     enum Mode: String, CaseIterable { case rows, statement }
 
     /// A capture and the database it ran in, for the entry.
     struct Kept: Sendable {
         var captured: Captured
         var database: String
+
+        /// The Change History entry of this capture on connection `c`; `source`: `ChangeEntry.sqlSource` or `mcpSource`.
+        func entry(_ c: ConnectionConfig, source: String) -> ChangeEntry {
+            ChangeEntry(connectionID: c.id.uuidString, connection: c.name, tag: c.tag.rawValue, kind: c.kind.rawValue,
+                        database: database, schema: captured.schema, table: captured.table, op: captured.op, rows: captured.rows,
+                        source: source, statement: captured.statement, affected: captured.affected)
+        }
     }
 
     struct Captured: Sendable {
@@ -44,17 +52,21 @@ enum MCPChangeCapture {
 
     static let maxStatementChars = 20_000
 
-    /// Connections (`ConnectionConfig.id`) whose MCP session has a transaction the client opened itself: Niu does not
-    /// open its own there (it would commit or nest theirs), so their writes are kept as statements.
+    /// Sessions (`session` of `run`) with a transaction the person or client opened themselves: Niu does not open its
+    /// own there (it would commit or nest theirs), so their writes are kept as statements.
     private static let openTransactions = LockedValue(Set<String>())
 
-    static func run(_ d: SQLDriver, kind: DBKind, connectionID: String, sql: String, mode: Mode, cap: Int = MCPTools.maxRows) throws -> Outcome {
+    /// The key of a session for `run`: one per connection to the server (a query tab's, an MCP session's).
+    static func sessionKey(_ s: AnyObject) -> String { "\(ObjectIdentifier(s).hashValue)" }
+
+    /// Runs `sql` on `d` (on its session's queue) and says what Change History should keep of it. `session`: the key
+    /// of the connection it runs on (`sessionKey`), to know about transactions opened by hand.
+    static func run(_ d: SQLDriver, kind: DBKind, session: String, sql: String, mode: Mode, cap: Int = MCPTools.maxRows) throws -> Outcome {
         let statement = SQLReadOnly.trimmedStatement(sql)
         let dialect = MCPSQLRunner.dialect(kind)
-        if kind == .sqlite || kind == .csv { _ = try d.execute("PRAGMA query_only = 0") }
         let tokens = (try? Lexer(dialect).tokens(statement)) ?? []
         let lead = tokens.first?.word ?? ""
-        let inTransaction = trackTransaction(tokens, connectionID: connectionID)
+        let inTransaction = trackTransaction(tokens, session: session)
         if mode == .rows, !inTransaction, supportsRows(kind), let p = Parser(tokens: tokens, text: statement, foldsLower: kind == .postgres).parse(),
            let out = try capture(d, kind: kind, statement: statement, p, cap: cap) {
             return out
@@ -67,27 +79,54 @@ enum MCPChangeCapture {
 
     /// BEGIN / START TRANSACTION / autocommit off mark the connection; COMMIT / ROLLBACK / END clear it. Returns
     /// whether a transaction of the client's is open (or opening with this statement).
-    private static func trackTransaction(_ t: [Lexer.Token], connectionID: String) -> Bool {
+    private static func trackTransaction(_ t: [Lexer.Token], session: String) -> Bool {
         let words = t.prefix(3).compactMap(\.word)
         let opens = words.first == "BEGIN" || words.first == "START"
             || (words.first == "SET" && t.contains { $0.word == "AUTOCOMMIT" || $0.word == "IMPLICIT_TRANSACTIONS" })
         let closes = ["COMMIT", "ROLLBACK", "END"].contains(words.first ?? "")
         return openTransactions.update { set in
-            if opens { set.insert(connectionID) } else if closes { set.remove(connectionID) }
-            return set.contains(connectionID)
+            if opens { set.insert(session) } else if closes { set.remove(session) }
+            return set.contains(session)
         }
+    }
+
+    /// Statements that only steer the session: never kept on their own.
+    static let sessionWords: Set<String> = ["BEGIN", "START", "COMMIT", "ROLLBACK", "END", "SAVEPOINT", "RELEASE", "SET", "USE",
+                                            "SHOW", "EXPLAIN", "DESCRIBE", "DESC", "PRAGMA"]
+
+    /// The statements of the text that write: each top-level `;` ends one; reads and session statements are left out.
+    static func writes(_ tokens: [Lexer.Token], _ text: String, dialect: SQLDialect) -> [(lead: String, text: String)] {
+        let u = Array(text.unicodeScalars)
+        var out: [(String, String)] = [], start = 0, depth = 0
+        func close(_ end: Int) {
+            defer { start = end + 1 }
+            let part = Array(tokens[min(start, tokens.count)..<min(end, tokens.count)])
+            guard let first = part.first, let last = part.last, let lead = first.word, !sessionWords.contains(lead) else { return }
+            let piece = String(String.UnicodeScalarView(u[first.start..<last.end]))
+            if !SQLReadOnly.check(piece, dialect: dialect).readOnly { out.append((lead, piece)) }
+        }
+        for (i, t) in tokens.enumerated() {
+            if t.isPunct("(") { depth += 1 } else if t.isPunct(")") { depth -= 1 } else if depth == 0 && t.isPunct(";") { close(i) }
+        }
+        close(tokens.count)
+        return out
     }
 
     /// The statement as it ran, with the count the server gave; nil when nothing needs keeping.
     static func statementOnly(_ sql: String, lead: String, tokens: [Lexer.Token], results: [ResultSet], dialect: SQLDialect,
                               table: TableRef? = nil) -> Captured? {
-        if SQLReadOnly.check(sql, dialect: dialect).readOnly { return nil }
-        let op: ChangeOp = lead == "INSERT" ? .insert : lead == "UPDATE" ? .update : lead == "DELETE" ? .delete : .statement
+        let trimmed = SQLReadOnly.trimmedStatement(sql)
+        let toks = tokens.isEmpty ? ((try? Lexer(dialect).tokens(trimmed)) ?? []) : tokens
+        let w = toks.isEmpty ? (SQLReadOnly.check(sql, dialect: dialect).readOnly ? [] : [(lead: lead, text: trimmed)]) : writes(toks, trimmed, dialect: dialect)
+        guard let first = w.first else { return nil }
+        let kind = Set(w.map(\.lead)).count == 1 ? first.lead : ""
+        let op: ChangeOp = kind == "INSERT" ? .insert : kind == "UPDATE" ? .update : kind == "DELETE" ? .delete : .statement
         let affected = results.compactMap(\.affectedRows).last
         if op != .statement && affected == 0 { return nil }
         var text = SQLReadOnly.trimmedStatement(sql)
         if text.count > maxStatementChars { text = String(text.prefix(maxStatementChars)) + "…" }
-        let t = table ?? (op == .statement ? nil : Parser(tokens: tokens, text: SQLReadOnly.trimmedStatement(sql), foldsLower: dialect == .postgres).target())
+        let t = table ?? (op == .statement || w.count > 1 ? nil
+            : (try? Lexer(dialect).tokens(first.text)).flatMap { Parser(tokens: $0, text: first.text, foldsLower: dialect == .postgres).target() })
         return Captured(op: op, schema: t?.schema, table: t?.name ?? "", rows: [], statement: text, affected: affected)
     }
 

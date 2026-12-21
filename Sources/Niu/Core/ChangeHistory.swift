@@ -15,7 +15,7 @@ struct ChangeValue: Codable, Equatable, Sendable {
 
 enum ChangeOp: String, Codable, CaseIterable, Sendable {
     case insert, update, delete
-    /// A statement an MCP client ran that is kept as text only (structure changes, several statements…).
+    /// A statement written by hand (query tab, MCP client) kept as text only (structure changes, several statements…).
     case statement
 
     var title: String {
@@ -92,14 +92,16 @@ struct ChangeEntry: Codable, Identifiable, Equatable, Sendable {
     var op: ChangeOp
     var rows: [ChangeRow]
     var restores: UUID? = nil
-    /// Where the change came from: nil for Niu's own grids and editors, "mcp" for a statement an MCP client ran.
+    /// Where the change came from: nil for Niu's own grids and editors, "sql" for a statement run from a query tab,
+    /// "mcp" for one an MCP client ran.
     var source: String? = nil
-    /// MCP: the statement as it ran, and the number of rows the server said it changed.
+    /// SQL: the statement as it ran, and the number of rows the server said it changed.
     var statement: String? = nil
     var affected: Int? = nil
 
     var isMCP: Bool { source == Self.mcpSource }
     static let mcpSource = "mcp"
+    static let sqlSource = "sql"
 
     var tableLabel: String { schema.map { $0.isEmpty ? table : "\($0).\(table)" } ?? table }
     var isMongo: Bool { kind == DBKind.mongo.rawValue }
@@ -125,8 +127,9 @@ final class ChangeHistoryStore {
     var days = 90
     /// Connections (`ConnectionConfig.id`) whose changes are not recorded (Settings).
     var off: Set<String> = []
-    /// How the writes of MCP clients are kept (Settings › MCP): their rows, restorable, or the statement alone.
-    var mcpMode = MCPChangeCapture.Mode.rows
+    /// How SQL written by hand (query tabs, MCP clients) is kept (Settings › Change History): its rows, restorable, or
+    /// the statement alone.
+    var sqlMode = SQLChangeCapture.Mode.rows
     @ObservationIgnored private let queue = DispatchQueue(label: "niu.changes.write", qos: .utility)
     @ObservationIgnored private var loading: Task<Void, Never>?
 
@@ -141,7 +144,7 @@ final class ChangeHistoryStore {
         enabled = s.changeHistoryEnabled
         days = max(0, s.changeHistoryDays)
         off = Set(s.changeHistoryOff)
-        mcpMode = MCPChangeCapture.Mode(rawValue: s.mcpChangeHistory) ?? .rows
+        sqlMode = SQLChangeCapture.Mode(rawValue: s.changeHistorySQL) ?? .rows
         if loaded { prune() }
     }
 

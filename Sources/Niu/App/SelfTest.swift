@@ -36,9 +36,9 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
-        // NIU_SELFTEST_ONLY=mcphistory: Change History of MCP writes, against a temporary SQLite file.
-        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "mcphistory" {
-            SelfTestMCPHistory.run(check)
+        // NIU_SELFTEST_ONLY=sqlhistory: Change History of hand-written SQL (query tabs, MCP), against a temporary SQLite file.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sqlhistory" {
+            SelfTestSQLHistory.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }

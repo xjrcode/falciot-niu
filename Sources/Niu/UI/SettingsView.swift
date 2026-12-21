@@ -248,11 +248,20 @@ struct ChangeHistorySettingsCard: View {
     var body: some View {
         SettingCard(title: L("Change History")) {
             SettingRow(title: L("Keep a change history"),
-                       detail: L("The rows and documents you change from the grids and document editors are kept, as they were and as they became, encrypted with your key, so Change History can show and restore them. It can be turned off for one connection there.")) {
+                       detail: L("The rows and documents you change from the grids and document editors, and the SQL that changes data, are kept, as they were and as they became, encrypted with your key, so Change History can show and restore them. It can be turned off for one connection there.")) {
                 Toggle("", isOn: Binding(get: { store.settings.changeHistoryEnabled },
                                          set: { store.settings.changeHistoryEnabled = $0; store.settings.save() }))
                     .toggleStyle(.switch)
             }
+            SettingRow(title: L("SQL statements"),
+                       detail: L("Statements that change data, run from a query tab or by an MCP client. Rows: Niu reads the rows a statement changes before and after it runs, in the same transaction, so the change can be restored like one saved from a grid. Statement only: the statement and the number of rows it changed, which cannot be restored. Statements that Niu cannot follow row by row are always kept as statements.")) {
+                Picker("", selection: Binding(get: { store.settings.changeHistorySQL },
+                                              set: { store.settings.changeHistorySQL = $0; store.settings.save() })) {
+                    Text("Rows, restorable").tag(SQLChangeCapture.Mode.rows.rawValue)
+                    Text("Statement only").tag(SQLChangeCapture.Mode.statement.rawValue)
+                }.valuePopUp()
+            }
+            .disabled(!store.settings.changeHistoryEnabled)
             SettingRow(title: L("Days kept"), detail: L("Older changes are deleted. 0 keeps them for ever.")) {
                 TextField("", value: Binding(get: { store.settings.changeHistoryDays },
                                              set: { store.settings.changeHistoryDays = max(0, $0); store.settings.save() }),
@@ -1031,14 +1040,6 @@ struct MCPSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 10)
                 }
-                SettingRow(title: L("Change History of MCP writes"),
-                           detail: L("Rows: Niu reads the rows a statement changes before and after it runs, in the same transaction, so the change can be restored like one saved from a grid. Statement only: the statement and the number of rows it changed, which cannot be restored. Statements that Niu cannot follow row by row are always kept as statements.")) {
-                    Picker("", selection: Binding(get: { store.settings.mcpChangeHistory }, set: { v in update { $0.mcpChangeHistory = v } })) {
-                        Text("Rows, restorable").tag(MCPChangeCapture.Mode.rows.rawValue)
-                        Text("Statement only").tag(MCPChangeCapture.Mode.statement.rawValue)
-                    }.valuePopUp()
-                }
-                .disabled(!store.settings.mcpAllowWrites)
                 if store.settings.mcpEnabled {
                     SettingRow(title: L("Status"), detail: mcp.lastError) {
                         if mcp.running {
