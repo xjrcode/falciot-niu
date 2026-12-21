@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.5.1
+
+- **A clock on date fields.** In the Row panel a field holding a date has a clock before its menu: resting the pointer on it shows the date's card (how long ago or ahead, UTC, the Mac's time zone, seconds and milliseconds). The card's clock no longer points back, since a date can be ahead.
+- **Show in Grid.** A Row panel field's menu scrolls the grid to its cell, puts it in the middle and rings it for a moment.
+- **Fields that stay still.** The pointer passing over the Row panel no longer changes a field's colour or moves its text; a field being typed in shows an accent edge.
+- **A date card only beside its date.** The grid's date card no longer appears if the pointer has already left the date.
+- **A Global SQL example that runs on any API.** The first query's Business Central, OData or OpenAPI block uses a table and columns the API actually has.
+
 ## 0.5.0
 
 - **New tabs.** Horizontal tabs share the width equally until they need to scroll, each with its symbol before the title, in the colour its kind has in the sidebar (Settings › Appearance › Tabs › Icons in colour turns them grey) and, with several databases open, its database after it, quieter, and the close button on hover. After them come the same buttons as with vertical tabs, in the same order and never scrolling away: Global SQL, then round buttons for the console, reload and the query log. Falciot Vola has the same tabs.
