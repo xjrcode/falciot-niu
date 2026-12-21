@@ -85,6 +85,8 @@ struct GridReveal: Equatable {
     let id = UUID()
     var row: Int
     var column: Int?
+    /// The cell to the middle of the grid, marked for a moment (the Row panel's Show in Grid); false: just into view.
+    var center = false
 }
 
 /// Where a grid was: its top visible y and its selected rows.
@@ -387,7 +389,7 @@ struct DataGrid: NSViewRepresentable {
             c.applyMemory()
             if let r = data.reveal, r.id != c.revealed {
                 c.revealed = r.id
-                _ = c.reveal(row: r.row, column: r.column)
+                _ = c.reveal(row: r.row, column: r.column, center: r.center)
             }
             if data.sorted != c.shownSort || c.sortStale || data.sortToken != c.sortToken {
                 c.sortStale = false
@@ -1188,19 +1190,44 @@ struct DataGrid: NSViewRepresentable {
             menuPicture = host
         }
 
-        func reveal(row: Int, column: Int?) -> Bool {
+        func reveal(row: Int, column: Int?, center: Bool = false) -> Bool {
             guard let table, row >= 0, row < table.numberOfRows else { return false }
             applyingSelection = true
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             applyingSelection = false
             modelSelection = table.selectedRowIndexes
-            table.scrollRowToVisible(row)
-            if let column, let c = tableColumnIndex(column) {
-                table.scrollColumnToVisible(c)
-                focusedColumn = column
+            let c = column.flatMap { tableColumnIndex($0) }
+            if center, let clip = table.enclosingScrollView?.contentView {
+                // The cell (or the row) to the middle of what is shown, as far as the grid's edges allow.
+                let cell = c.map { table.frameOfCell(atColumn: $0, row: row) } ?? table.rect(ofRow: row)
+                let shown = clip.documentVisibleRect
+                var to = NSPoint(x: c == nil ? shown.minX : cell.midX - shown.width / 2, y: cell.midY - shown.height / 2)
+                to = clip.constrainBoundsRect(NSRect(origin: to, size: clip.bounds.size)).origin
+                clip.scroll(to: to)
+                table.enclosingScrollView?.reflectScrolledClipView(clip)
+                if c != nil { flash(table.frameOfCell(atColumn: c!, row: row), in: table) }
+            } else {
+                table.scrollRowToVisible(row)
+                if let c { table.scrollColumnToVisible(c) }
             }
+            if let column, c != nil { focusedColumn = column }
             table.window?.makeFirstResponder(table)
             return true
+        }
+
+        /// A ring round `rect` of the table that fades out: where Show in Grid brought the eye.
+        private func flash(_ rect: NSRect, in table: NSTableView) {
+            let ring = NSView(frame: rect.insetBy(dx: -1, dy: -1))
+            ring.wantsLayer = true
+            ring.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            ring.layer?.borderWidth = 2
+            ring.layer?.cornerRadius = 4
+            table.addSubview(ring)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; ring.animator().alphaValue = 0 }) {
+                    MainActor.assumeIsolated { ring.removeFromSuperview() }
+                }
+            }
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {

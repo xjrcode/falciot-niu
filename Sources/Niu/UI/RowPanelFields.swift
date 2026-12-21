@@ -1,4 +1,5 @@
 import AppKit
+import FalciotDates
 import SwiftUI
 
 /// The Row panel's fields are drawn cheaply (`FieldSummary`: SwiftUI text and shapes, no AppKit view), and only the
@@ -115,6 +116,10 @@ struct FieldSummary: View {
     var choices: [ValueChoice]? = nil
     var isBoolean = false
     var hasMenu = false
+    /// The value as a date (`DateHint`): a clock before the menu shows its card when the pointer rests on it.
+    var moment: DateHint.Moment? = nil
+    /// Show in Grid (the field's menu); nil: not offered (several rows shown).
+    var showInGrid: (() -> Void)? = nil
     var heightKey: String? = nil
     let activate: (FieldActivation) -> Void
 
@@ -126,7 +131,8 @@ struct FieldSummary: View {
                 Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
                 Spacer()
                 FieldLinkMarks(outgoing: links, incoming: incoming)
-                if editable && hasMenu {
+                if let moment { DateHintMark(moment: moment) }
+                if (editable && hasMenu) || showInGrid != nil {
                     Image(systemName: "ellipsis.circle").foregroundStyle(.secondary).frame(width: FieldEditor.menuWidth)
                 }
             }
@@ -395,6 +401,49 @@ struct ScrollPositionTap: NSViewRepresentable {
 /// (incoming ones under "Referenced by"). Tooltip and accessibility label as in the grid (the tooltip also names the
 /// place when there is one). The items are the grid's for that cell (`TableTabModel.linkItems`): none for NULL, and
 /// no "referenced by" on a new row.
+/// A clock beside a Row panel field whose value is a date: the pointer resting on it shows the date's card
+/// (`DateHintPanel`), as on the grid's cell.
+struct DateHintMark: View {
+    let moment: DateHint.Moment
+
+    var body: some View {
+        Image(systemName: "clock")
+            .foregroundStyle(.secondary)
+            .frame(width: FieldEditor.menuWidth, height: FieldEditor.headerHeight)
+            .contentShape(Rectangle())
+            .background(DateHintArea(moment: moment))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: DateHint.ago(moment.ms)))
+    }
+}
+
+/// The clock's AppKit side: a view with a `DateHover` over all of it.
+private struct DateHintArea: NSViewRepresentable {
+    let moment: DateHint.Moment
+
+    final class AreaView: NSView {
+        var moment: DateHint.Moment?
+        var hover: DateHover?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        // The Row panel swaps a field's summary for its editor under the pointer: the new clock may already be under it.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { DispatchQueue.main.async { [weak self] in self?.hover?.enterIfInside() } }
+        }
+    }
+
+    func makeNSView(context: Context) -> AreaView {
+        let v = AreaView()
+        v.moment = moment
+        v.hover = DateHover(view: v) { [weak v] in v?.moment }
+        return v
+    }
+
+    func updateNSView(_ v: AreaView, context: Context) { v.moment = moment }
+
+    static func dismantleNSView(_ v: AreaView, coordinator: ()) { v.hover?.remove() }
+}
+
 struct FieldLinkMarks: View {
     let outgoing: [GridMenuItem]
     let incoming: [GridMenuItem]

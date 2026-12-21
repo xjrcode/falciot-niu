@@ -1,6 +1,7 @@
 import FalciotOpenAPI
 import AppKit
 import FalciotBusinessCentral
+import FalciotDates
 import SwiftUI
 
 /// The filter the grid runs: the rows applied (a copy, so editing the bar changes nothing until applied again), how
@@ -2412,6 +2413,27 @@ struct RowDetail: View {
     /// The row and column a field of the panel was made for, found again when it acts (a commit, a chosen value): by
     /// the row's identity and the column's name, so a row that moved acts where it is now, and one that went (a
     /// reload, another page, fewer columns) is left alone; never the row that took its place.
+    /// A field's value as a date (`DateHint`), as the grid's cell shows its card: a MongoDB ObjectId holds the second
+    /// it was made. Nil for a boolean column or a value that is no date.
+    static func moment(_ m: TableTabModel, row r: Int, col i: Int) -> DateHint.Moment? {
+        guard r < m.grid.rows.count, i < m.grid.rows[r].count, !m.grid.boolColumns.contains(i),
+              let v = m.grid.rows[r][i], !v.isEmpty else { return nil }
+        if r < m.grid.kinds.count, i < m.grid.kinds[r].count, m.grid.kinds[r][i] == .objectId { return DateHint.objectId(v) }
+        return DateHint.parse(v)
+    }
+
+    /// The field menu's Show in Grid: the grid scrolls the field's cell to its middle, selects its row and marks the
+    /// cell for a moment. The row and column are found again when chosen (by the row's key, else where it was).
+    static func showInGrid(_ m: TableTabModel, row r: Int, col i: Int) -> () -> Void {
+        let id = m.rowID(r), name = i < m.grid.columns.count ? m.grid.columns[i].name : nil
+        return { [weak m] in
+            guard let m, let name, let c = m.columnIndex(name) else { return }
+            let row = id.flatMap { m.rowIndex($0) } ?? (id == nil ? r : nil)
+            guard let row, row < m.grid.rows.count else { return }
+            m.grid.reveal = GridReveal(row: row, column: c, center: true)
+        }
+    }
+
     static func target(_ m: TableTabModel, row r: Int, col i: Int) -> () -> (row: Int, col: Int)? {
         let id = m.rowID(r), name = i < m.grid.columns.count ? m.grid.columns[i].name : nil
         return { [weak m] in
@@ -2561,17 +2583,21 @@ struct RowDetail: View {
                                 let menu = { [at = Self.target(model, row: r, col: i)] in
                                     at().map { CellValueMenu.items(model, rows: IndexSet(integer: $0.row), col: $0.col) } ?? []
                                 }
+                                let moment = Self.moment(model, row: r, col: i)
+                                let showInGrid = Self.showInGrid(model, row: r, col: i)
                                 LiveField(index: i, live: live) {
                                     FieldSummary(name: c.name, type: c.typeName, value: value, isDefault: isDefault, editable: editable,
                                                  links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                  hasMenu: editable && CellValueMenu.hasItems(model, rows: IndexSet(integer: r), col: i),
+                                                 moment: moment, showInGrid: showInGrid,
                                                  heightKey: model.widthKey) { live.activate(i, $0) }
                                 } editor: {
                                     FieldEditor(name: c.name, type: c.typeName, value: value, isDefault: isDefault,
                                                 row: r, editable: editable, links: links, incoming: incoming, choices: choices, isBoolean: isBoolean,
                                                 onChoose: { [at = Self.target(model, row: r, col: i)] ch in
                                                     if let p = at() { model.choose(row: p.row, col: p.col, ch) }
-                                                }, heightKey: model.widthKey, menu: menu, onChange: Self.commit(model, row: r, col: i),
+                                                }, heightKey: model.widthKey, menu: menu, moment: moment, showInGrid: showInGrid,
+                                                onChange: Self.commit(model, row: r, col: i),
                                                 index: i, focus: $fieldFocus, activation: live.activation?.index == i ? live.activation?.kind : nil,
                                                 onActivated: { live.activationDone(i) }, onTab: { tab(from: i, back: $0) },
                                                 onDraft: { live.setDraft(i, $0) }, onBusy: { live.setBusy(i, $0) })
@@ -2804,6 +2830,10 @@ struct FieldEditor: View {
     /// Where a tall field's height is kept (`ColumnWidths`, under this key and the column's name); nil: not kept.
     var heightKey: String? = nil
     var menu: () -> [GridMenuItem] = { [] }
+    /// The value as a date: a clock before the menu shows its card (`DateHintMark`).
+    var moment: DateHint.Moment? = nil
+    /// Show in Grid, first in the menu; nil: not offered (several rows shown).
+    var showInGrid: (() -> Void)? = nil
     let onChange: (Cell) -> Void
     /// The panel's focus (`RowDetail`): the text field takes it as `index`.
     var index = 0
@@ -2853,8 +2883,11 @@ struct FieldEditor: View {
                 Text(verbatim: type).font(.caption).foregroundStyle(.tertiary)
                 Spacer()
                 FieldLinkMarks(outgoing: links, incoming: incoming)
-                if editable {
-                    let items = menu()
+                if let moment { DateHintMark(moment: moment) }
+                do {
+                    let values = editable ? menu() : []
+                    let items = (showInGrid.map { [GridMenuItem(title: L("Show in Grid"), action: $0)] } ?? [])
+                        + (showInGrid != nil && !values.isEmpty ? [.separator] : []) + values
                     if !items.isEmpty {
                         Menu {
                             ForEach(Array(items.enumerated()), id: \.offset) { _, it in

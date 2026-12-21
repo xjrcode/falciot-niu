@@ -3,11 +3,11 @@
   "pins" : [
     {
       "identity" : "falciot-core",
-      "kind" : "remoteSourceControl",
+      "kind" : "localSourceControl",
       "location" : "https://github.com/xjrcode/falciot-core.git",
       "state" : {
-        "revision" : "3a785500f24e669ce4cf0d835c00919bc292c2bd",
-        "version" : "0.3.0"
+        "revision" : "53df7cb1cf76c446ce98089356253632fe32e333",
+        "version" : "0.3.1"
       }
     },
     {
