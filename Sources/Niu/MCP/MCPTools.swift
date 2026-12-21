@@ -47,7 +47,7 @@ struct MCPTools {
               "database": databaseArg],
              required: ["connection", "table"]),
         tool("run_query",
-             "Run one SQL statement on a SQL connection and return columns, rows (cells as text, null for NULL; long cells are cut), the number of rows returned, whether more rows were left out, and the time taken. Read-only unless the person allowed writes in Niu's settings, and always read-only on connections tagged production: then only one statement that reads (SELECT, WITH … SELECT, VALUES, TABLE, SHOW, EXPLAIN, DESCRIBE, read-only PRAGMA) is accepted, and where the database supports it it also runs inside a read-only transaction. Database errors come back as tool errors with the database's message.",
+             "Run one SQL statement on a SQL connection and return columns, rows (cells as text, null for NULL; long cells are cut), the number of rows returned, whether more rows were left out, and the time taken. Read-only unless the person allowed writes in Niu's settings, and always read-only on connections tagged production: then only one statement that reads (SELECT, WITH … SELECT, VALUES, TABLE, SHOW, EXPLAIN, DESCRIBE, read-only PRAGMA) is accepted, and where the database supports it it also runs inside a read-only transaction. Writes are recorded in Niu's Change History, where the person can review and restore them. Database errors come back as tool errors with the database's message.",
              ["connection": connectionArg, "sql": str("The SQL statement, in the connection's dialect."),
               "limit": limitArg, "database": databaseArg],
              required: ["connection", "sql"]),
@@ -284,13 +284,29 @@ struct MCPTools {
         } else {
             verdict = nil
         }
-        return try await pool.with(c) { s in
-            try await s.perform { () throws -> [String: Any] in
+        // Writes go to Change History (`MCPChangeCapture`) when it records this connection.
+        let history: MCPChangeCapture.Mode? = readOnly ? nil : await MainActor.run {
+            ChangeHistoryStore.shared.records(c) ? ChangeHistoryStore.shared.mcpMode : nil
+        }
+        let (out, kept) = try await pool.with(c) { s in
+            try await s.perform { () throws -> ([String: Any], MCPChangeCapture.Kept?) in
                 guard case .sql(let d) = s.backend else { throw MCPToolError(message: "Not a SQL connection") }
                 try MCPSQLRunner.use(d, database: database, config: c)
-                return try MCPSQLRunner.run(d, kind: c.kind, sql: sql, readOnly: verdict, limit: max)
+                guard let mode = history else { return (try MCPSQLRunner.run(d, kind: c.kind, sql: sql, readOnly: verdict, limit: max), nil) }
+                let started = Date()
+                let o = try MCPChangeCapture.run(d, kind: c.kind, connectionID: c.id.uuidString, sql: sql, mode: mode)
+                let shown = MCPSQLRunner.output(o.results, elapsed: Date().timeIntervalSince(started), readOnly: nil, kind: c.kind, limit: max)
+                return (shown, o.captured.map { MCPChangeCapture.Kept(captured: $0, database: d.currentDatabase) })
             }
         }
+        if let kept {
+            let k = kept.captured
+            let entry = ChangeEntry(connectionID: c.id.uuidString, connection: c.name, tag: c.tag.rawValue, kind: c.kind.rawValue,
+                                    database: kept.database, schema: k.schema, table: k.table, op: k.op, rows: k.rows,
+                                    source: ChangeEntry.mcpSource, statement: k.statement, affected: k.affected)
+            await MainActor.run { ChangeHistoryStore.shared.record(entry) }
+        }
+        return out
     }
 
     private func mongoFind(_ a: [String: Any]) async throws -> Any {
@@ -405,7 +421,11 @@ enum MCPSQLRunner {
             if kind == .sqlite || kind == .csv { _ = try d.execute("PRAGMA query_only = 0") }
             results = try d.execute(sql)
         }
-        let elapsed = Date().timeIntervalSince(started)
+        return output(results, elapsed: Date().timeIntervalSince(started), readOnly: verdict, kind: kind, limit: limit)
+    }
+
+    /// What the client gets: the last result with columns (else the last one), cut to `limit`.
+    static func output(_ results: [ResultSet], elapsed: TimeInterval, readOnly verdict: SQLReadOnly.Verdict?, kind: DBKind, limit: Int) -> [String: Any] {
         let rs = results.last(where: { !$0.columns.isEmpty }) ?? results.last ?? ResultSet()
         var out = MCPJSON.result(rs, limit: limit)
         out["elapsed_ms"] = (elapsed * 1000).rounded()

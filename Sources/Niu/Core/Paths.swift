@@ -73,6 +73,9 @@ struct AppSettings: Codable, Equatable {
     /// Statements that change data or structure, when they come from an MCP client. Off by default; never allowed
     /// on a connection tagged production.
     var mcpAllowWrites = false
+    /// How Change History keeps those writes (`MCPChangeCapture.Mode`): "rows", read before and after so they can be
+    /// restored (the default), or "statement", the statement and its row count only.
+    var mcpChangeHistory = "rows"
     /// "system", "light" or "dark".
     var theme = "system"
     /// "" follows the system; otherwise "en", "es" or "ca".
@@ -206,6 +209,7 @@ struct AppSettings: Codable, Equatable {
         mcpPort = value(.mcpPort, 7398)
         mcpToken = value(.mcpToken, "")
         mcpAllowWrites = value(.mcpAllowWrites, false)
+        mcpChangeHistory = value(.mcpChangeHistory, "rows")
         theme = value(.theme, "system")
         language = value(.language, "")
         dumpToolFolder = value(.dumpToolFolder, "")

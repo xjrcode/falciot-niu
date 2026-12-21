@@ -2659,3 +2659,10 @@
 "Icons in colour" = "Icones en color";
 "Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey." = "La icona de cada pestanya en el color que el seu tipus té a la barra lateral: les taules en blau, les vistes en lila, les cues en rosa… Desactivat, totes les icones són grises.";
 "Show in Grid" = "Mostra a la graella";
+"Only the statement was kept for this change, so it cannot be restored from here." = "D'aquest canvi només se n'ha desat la sentència, així que no es pot restaurar des d'aquí.";
+"Statement run by an MCP client" = "Sentència executada per un client MCP";
+"No changes recorded yet. Changes saved from the grids and document editors, and writes from MCP clients, appear here." = "Encara no hi ha cap canvi desat. Aquí hi apareixen els canvis desats des de les graelles i els editors de documents, i les escriptures dels clients MCP.";
+"Change History of MCP writes" = "Historial de canvis de les escriptures MCP";
+"Rows: Niu reads the rows a statement changes before and after it runs, in the same transaction, so the change can be restored like one saved from a grid. Statement only: the statement and the number of rows it changed, which cannot be restored. Statements that Niu cannot follow row by row are always kept as statements." = "Files: Niu llegeix les files que canvia una sentència abans i després d'executar-la, dins la mateixa transacció, perquè el canvi es pugui restaurar com un de desat des d'una graella. Només la sentència: la sentència i el nombre de files que ha canviat, que no es pot restaurar. Les sentències que Niu no pot seguir fila per fila sempre es desen com a sentències.";
+"Rows, restorable" = "Files, restaurables";
+"Statement only" = "Només la sentència";

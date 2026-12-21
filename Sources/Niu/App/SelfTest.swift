@@ -36,6 +36,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=mcphistory: Change History of MCP writes, against a temporary SQLite file.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "mcphistory" {
+            SelfTestMCPHistory.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=rowpanel: the Row panel's checks that need no window, alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "rowpanel" {
             SelfTestRowPanel.offScreen(check)

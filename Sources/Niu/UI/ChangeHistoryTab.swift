@@ -73,7 +73,8 @@ final class ChangeHistoryTabModel {
                 && (database == nil || e.database == database)
                 && (op == nil || e.op == op)
                 && (start.map { e.date >= $0 } ?? true)
-                && (q.isEmpty || e.tableLabel.lowercased().contains(q) || e.database.lowercased().contains(q))
+                && (q.isEmpty || e.tableLabel.lowercased().contains(q) || e.database.lowercased().contains(q)
+                    || (e.statement?.lowercased().contains(q) ?? false))
         }
     }
 
@@ -160,6 +161,7 @@ final class ChangeHistoryTabModel {
 
     /// Why the chosen entry cannot be restored here; nil when it can.
     func blocker(_ e: ChangeEntry) -> String? {
+        if e.rows.isEmpty { return L("Only the statement was kept for this change, so it cannot be restored from here.") }
         if e.connectionID != connectionID { return String(format: L("Open the connection %@ to restore this change."), e.connection) }
         if e.op == .insert && !e.isMongo && e.rows.allSatisfy(\.key.isEmpty) {
             return L("The server made the key of these rows, so they cannot be found again: delete them from the table.")
@@ -281,6 +283,7 @@ final class ChangeHistoryTabModel {
     static func graphRevert(_ g: GraphQLAPI, _ e: ChangeEntry, _ r: ChangeRow, fields f: Set<String>?) -> BusinessCentralDriver.Write? {
         func id(_ vs: [ChangeValue]) -> String? { vs.first { $0.name == "id" }?.value ?? nil }
         switch e.op {
+        case .statement: return nil
         case .update:
             return g.write(.update, table: e.table, id: id(r.keyAfter), values: r.before.filter { f?.contains($0.name) ?? true }.map { ($0.name, $0.value) })
         case .delete: return g.write(.create, table: e.table, id: nil, values: r.before.map { ($0.name, $0.value) })
@@ -445,7 +448,7 @@ struct ChangeHistoryTabView: View {
             .width(min: 70, ideal: 120)
             TableColumn(L("Connection")) { e in Text(verbatim: e.connection).lineLimit(1) }.width(min: 70, ideal: 110)
             TableColumn(L("Table")) { e in
-                Text(verbatim: e.database.isEmpty ? e.tableLabel : "\(e.database) · \(e.tableLabel)").lineLimit(1).truncationMode(.middle)
+                Text(verbatim: place(e)).lineLimit(1).truncationMode(.middle)
             }
             .width(min: 90, ideal: 170)
             TableColumn(L("Operation")) { e in
@@ -462,11 +465,11 @@ struct ChangeHistoryTabView: View {
                 }
             }
             .width(min: 80, ideal: 150)
-            TableColumn(L("Rows")) { e in Text(verbatim: "\(e.rows.count)").monospacedDigit() }.width(min: 36, ideal: 50)
+            TableColumn(L("Rows")) { e in Text(verbatim: rowCount(e)).monospacedDigit() }.width(min: 36, ideal: 50)
         }
         .overlay {
             if model.store.loaded && model.entries.isEmpty {
-                Text(model.store.entries.isEmpty ? "No changes recorded yet. Changes saved from the grids and document editors appear here."
+                Text(model.store.entries.isEmpty ? "No changes recorded yet. Changes saved from the grids and document editors, and writes from MCP clients, appear here."
                                                  : "No change matches the filters.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(30)
             } else if !model.store.loaded {
@@ -475,23 +478,37 @@ struct ChangeHistoryTabView: View {
         }
     }
 
-    /// "Update", "Update · restored" (a later change restored it), "Update · restore" (it restores another).
+    /// The database and table; for a statement with no table, the statement's start.
+    private func place(_ e: ChangeEntry) -> String {
+        let what = e.table.isEmpty ? (e.statement ?? "").split(whereSeparator: \.isNewline).joined(separator: " ") : e.tableLabel
+        return e.database.isEmpty ? what : "\(e.database) · \(what)"
+    }
+
+    /// The rows kept; for a statement kept alone, the count the server gave (– when it gave none).
+    private func rowCount(_ e: ChangeEntry) -> String {
+        if !e.rows.isEmpty { return "\(e.rows.count)" }
+        return e.affected.map { "\($0)" } ?? "–"
+    }
+
+    /// "Update", "Update · restored" (a later change restored it), "Update · restore" (it restores another),
+    /// "Update · MCP" (an MCP client ran it).
     private func opTitle(_ e: ChangeEntry) -> String {
         var parts = [e.op.title]
+        if e.isMCP { parts.append("MCP") }
         if model.restored.contains(e.id) { parts.append(L("restored")) }
         if e.restores != nil { parts.append(L("restore")) }
         return parts.joined(separator: " · ")
     }
 
     private func color(_ op: ChangeOp) -> Color {
-        switch op { case .insert: return .green; case .update: return .blue; case .delete: return .red }
+        switch op { case .insert: return .green; case .update: return .blue; case .delete: return .red; case .statement: return .purple }
     }
 
     @ViewBuilder private var detail: some View {
         if let e = model.selected {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label { Text(verbatim: e.tableLabel).font(.headline) } icon: { Image(systemName: e.op.icon).foregroundStyle(color(e.op)) }
+                    Label { Text(verbatim: e.table.isEmpty ? e.op.title : e.tableLabel).font(.headline) } icon: { Image(systemName: e.op.icon).foregroundStyle(color(e.op)) }
                     Text(verbatim: [opTitle(e), e.connection, e.database, e.date.formatted(date: .abbreviated, time: .standard)]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
@@ -502,9 +519,9 @@ struct ChangeHistoryTabView: View {
                 }
                 .padding(12)
                 Divider()
+                if let text = e.statement { statementView(text, alone: e.rows.isEmpty); Divider() }
                 if e.rows.count > 1 { rowList(e); Divider() }
-                fieldList(e)
-                Divider()
+                if !e.rows.isEmpty { fieldList(e); Divider() }
                 actions(e)
             }
         } else {
@@ -577,6 +594,20 @@ struct ChangeHistoryTabView: View {
         }
     }
 
+    /// The statement an MCP client ran, selectable; it takes the room of the fields when nothing else was kept.
+    private func statementView(_ text: String, alone: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Statement run by an MCP client").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ScrollView {
+                Text(verbatim: text).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 40, maxHeight: alone ? .infinity : 110)
+        }
+        .padding(12)
+        .frame(maxHeight: alone ? .infinity : nil, alignment: .top)
+    }
+
     /// "Restored" on a field or row a later change put back (partial: only some of the row's fields).
     private func restoredBadge(_ date: Date?, partial: Bool) -> some View {
         Label(partial ? L("Partly restored") : L("Restored"), systemImage: "arrow.uturn.backward")
@@ -596,7 +627,7 @@ struct ChangeHistoryTabView: View {
         let none = model.nothingTicked(e), all = model.allTicked(e)
         let restoreTitle: String = {
             switch e.op {
-            case .update: return L("Restore Selected Fields")
+            case .update, .statement: return L("Restore Selected Fields")
             case .delete: return L("Recover Selected Rows")
             case .insert: return L("Delete Selected Rows")
             }
@@ -604,25 +635,35 @@ struct ChangeHistoryTabView: View {
         return VStack(alignment: .leading, spacing: 8) {
             if let block { Text(verbatim: block).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 2) {
-                Button { model.toggleAll(e) } label: {
-                    Image(systemName: all ? "checkmark.square" : none ? "square" : "minus.square")
-                }
-                .iconControl(all ? L("Deselect All") : L("Select All"),
-                             help: all ? L("Untick every row and field") : L("Tick every row and field"))
-                if !none {
-                    Button { model.restore(e) } label: { Image(systemName: "arrow.uturn.backward") }
-                        .iconControl(restoreTitle)
-                        .disabled(block != nil || model.busy)
-                    Button { model.copy(e) } label: { Image(systemName: "doc.on.doc") }
-                        .iconControl(L("Copy Revert Statement"),
-                                     help: L("Copies the statements that put the selected rows back, to run them yourself"))
+                if e.rows.isEmpty, let text = e.statement {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    } label: { Image(systemName: "doc.on.doc") }
+                        .iconControl(L("Copy Statement"))
+                } else {
+                    Button { model.toggleAll(e) } label: {
+                        Image(systemName: all ? "checkmark.square" : none ? "square" : "minus.square")
+                    }
+                    .iconControl(all ? L("Deselect All") : L("Select All"),
+                                 help: all ? L("Untick every row and field") : L("Tick every row and field"))
+                    if !none {
+                        Button { model.restore(e) } label: { Image(systemName: "arrow.uturn.backward") }
+                            .iconControl(restoreTitle)
+                            .disabled(block != nil || model.busy)
+                        Button { model.copy(e) } label: { Image(systemName: "doc.on.doc") }
+                            .iconControl(L("Copy Revert Statement"),
+                                         help: L("Copies the statements that put the selected rows back, to run them yourself"))
+                    }
                 }
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
             }
             .font(.system(size: 13, weight: .regular))
-            Text("A restore goes to Review Changes: nothing runs until you apply it.")
-                .font(.caption).foregroundStyle(.secondary)
+            if !e.rows.isEmpty {
+                Text("A restore goes to Review Changes: nothing runs until you apply it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
     }

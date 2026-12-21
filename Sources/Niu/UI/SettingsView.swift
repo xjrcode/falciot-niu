@@ -1031,6 +1031,14 @@ struct MCPSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 10)
                 }
+                SettingRow(title: L("Change History of MCP writes"),
+                           detail: L("Rows: Niu reads the rows a statement changes before and after it runs, in the same transaction, so the change can be restored like one saved from a grid. Statement only: the statement and the number of rows it changed, which cannot be restored. Statements that Niu cannot follow row by row are always kept as statements.")) {
+                    Picker("", selection: Binding(get: { store.settings.mcpChangeHistory }, set: { v in update { $0.mcpChangeHistory = v } })) {
+                        Text("Rows, restorable").tag(MCPChangeCapture.Mode.rows.rawValue)
+                        Text("Statement only").tag(MCPChangeCapture.Mode.statement.rawValue)
+                    }.valuePopUp()
+                }
+                .disabled(!store.settings.mcpAllowWrites)
                 if store.settings.mcpEnabled {
                     SettingRow(title: L("Status"), detail: mcp.lastError) {
                         if mcp.running {

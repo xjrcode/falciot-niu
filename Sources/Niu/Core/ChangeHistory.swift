@@ -15,12 +15,15 @@ struct ChangeValue: Codable, Equatable, Sendable {
 
 enum ChangeOp: String, Codable, CaseIterable, Sendable {
     case insert, update, delete
+    /// A statement an MCP client ran that is kept as text only (structure changes, several statements…).
+    case statement
 
     var title: String {
         switch self {
         case .insert: return L("Insert")
         case .update: return L("Update")
         case .delete: return L("Delete")
+        case .statement: return L("Statement")
         }
     }
 
@@ -29,6 +32,7 @@ enum ChangeOp: String, Codable, CaseIterable, Sendable {
         case .insert: return "plus.circle"
         case .update: return "pencil.circle"
         case .delete: return "trash.circle"
+        case .statement: return "terminal"
         }
     }
 }
@@ -88,6 +92,14 @@ struct ChangeEntry: Codable, Identifiable, Equatable, Sendable {
     var op: ChangeOp
     var rows: [ChangeRow]
     var restores: UUID? = nil
+    /// Where the change came from: nil for Niu's own grids and editors, "mcp" for a statement an MCP client ran.
+    var source: String? = nil
+    /// MCP: the statement as it ran, and the number of rows the server said it changed.
+    var statement: String? = nil
+    var affected: Int? = nil
+
+    var isMCP: Bool { source == Self.mcpSource }
+    static let mcpSource = "mcp"
 
     var tableLabel: String { schema.map { $0.isEmpty ? table : "\($0).\(table)" } ?? table }
     var isMongo: Bool { kind == DBKind.mongo.rawValue }
@@ -113,6 +125,8 @@ final class ChangeHistoryStore {
     var days = 90
     /// Connections (`ConnectionConfig.id`) whose changes are not recorded (Settings).
     var off: Set<String> = []
+    /// How the writes of MCP clients are kept (Settings › MCP): their rows, restorable, or the statement alone.
+    var mcpMode = MCPChangeCapture.Mode.rows
     @ObservationIgnored private let queue = DispatchQueue(label: "niu.changes.write", qos: .utility)
     @ObservationIgnored private var loading: Task<Void, Never>?
 
@@ -127,6 +141,7 @@ final class ChangeHistoryStore {
         enabled = s.changeHistoryEnabled
         days = max(0, s.changeHistoryDays)
         off = Set(s.changeHistoryOff)
+        mcpMode = MCPChangeCapture.Mode(rawValue: s.mcpChangeHistory) ?? .rows
         if loaded { prune() }
     }
 
@@ -166,7 +181,7 @@ final class ChangeHistoryStore {
 
     /// Keeps `e` (newest first) and writes its file off the main thread.
     func record(_ e: ChangeEntry) {
-        guard enabled, let keys = SecretStore.keys, !e.rows.isEmpty else { return }
+        guard enabled, let keys = SecretStore.keys, !e.rows.isEmpty || e.statement != nil else { return }
         entries.insert(e, at: 0)
         let url = file(e)
         queue.async {
@@ -255,6 +270,7 @@ enum ChangeRevert {
     static func sql(_ e: ChangeEntry, _ row: ChangeRow, fields: Set<String>? = nil, dialect d: SQLDialect) -> String? {
         let t = d.qualified(TableRef(schema: e.schema, name: e.table))
         switch e.op {
+        case .statement: return nil
         case .update:
             let sets = row.before.filter { fields?.contains($0.name) ?? true }
             guard !sets.isEmpty, !row.key.isEmpty else { return nil }
@@ -274,6 +290,7 @@ enum ChangeRevert {
     /// What the restore of `row` records in the history: the opposite change.
     static func draft(_ e: ChangeEntry, _ row: ChangeRow, fields: Set<String>? = nil) -> ChangeRow {
         switch e.op {
+        case .statement: return row
         case .update:
             let names = fields ?? Set(row.before.map(\.name))
             return ChangeRow(key: row.keyAfter, before: row.after.filter { names.contains($0.name) },
@@ -299,6 +316,7 @@ enum ChangeRevert {
     static func odata(_ e: ChangeEntry, _ row: ChangeRow, fields: Set<String>? = nil, place: BusinessCentralDriver.Place,
                       etag: String?) -> BusinessCentralDriver.Write? {
         switch e.op {
+        case .statement: return nil
         case .update:
             let sets = row.before.filter { (fields?.contains($0.name) ?? true) && !place.readOnly.contains($0.name) }
             guard !sets.isEmpty, let path = place.rowPath(keyDict(row.keyAfter)) else { return nil }
@@ -322,6 +340,7 @@ enum ChangeRevert {
             String(decoding: BusinessCentralDriver.body(vs.map { ($0.name, $0.value) }, types: [:]), as: UTF8.self)
         }
         switch e.op {
+        case .statement: return nil
         case .update:
             let sets = row.before.filter { fields?.contains($0.name) ?? true }
             guard !sets.isEmpty, !row.keyAfter.isEmpty else { return nil }
@@ -337,7 +356,7 @@ enum ChangeRevert {
 
     /// The opposite operation (a restore of a delete is an insert…).
     static func inverse(_ op: ChangeOp) -> ChangeOp {
-        switch op { case .insert: return .delete; case .delete: return .insert; case .update: return .update }
+        switch op { case .insert: return .delete; case .delete: return .insert; case .update: return .update; case .statement: return .statement }
     }
 
     /// The query that reads the row as it is now, to compare with what the change left. nil: nothing to compare (an
@@ -359,6 +378,7 @@ enum ChangeRevert {
     /// A delete expects no row.
     static func expected(_ e: ChangeEntry, _ row: ChangeRow) -> [ChangeValue] {
         switch e.op {
+        case .statement: return []
         case .update, .insert: return row.after.filter { $0.isDefault != true }
         case .delete: return []
         }
@@ -367,6 +387,7 @@ enum ChangeRevert {
     /// What differs between what the change left and the row read now (`found`: nil, no row). Empty: no conflict.
     static func conflicts(_ e: ChangeEntry, _ row: ChangeRow, found: [Cell]?, columns: [String]) -> [String] {
         switch e.op {
+        case .statement: return []
         case .delete:
             return found == nil ? [] : [L("A row with the same key exists now.")]
         case .update, .insert:
@@ -392,6 +413,7 @@ enum ChangeRevert {
         guard let idText = row.docID else { return nil }
         let idValue = try MongoJSON.parse(idText)
         switch e.op {
+        case .statement: return nil
         case .delete, .update:
             guard let text = row.docBefore, case .document(let before) = try MongoJSON.parse(text) else { return nil }
             if e.op == .update, let fields {
@@ -429,6 +451,7 @@ enum ChangeRevert {
     /// What differs between the document now (`found`: nil, gone) and what the change left.
     static func mongoConflicts(_ e: ChangeEntry, _ row: ChangeRow, found: BSONDocument?) -> [String] {
         switch e.op {
+        case .statement: return []
         case .delete: return found == nil ? [] : [L("A document with the same _id exists now.")]
         case .update, .insert:
             guard let found else { return [L("The document is no longer there.")] }

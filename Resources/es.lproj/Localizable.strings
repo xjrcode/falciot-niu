@@ -2659,3 +2659,10 @@
 "Icons in colour" = "Iconos en color";
 "Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey." = "El icono de cada pestaña en el color que su tipo tiene en la barra lateral: las tablas en azul, las vistas en morado, las colas en rosa… Desactivado, todos los iconos son grises.";
 "Show in Grid" = "Mostrar en la cuadrícula";
+"Only the statement was kept for this change, so it cannot be restored from here." = "De este cambio solo se guardó la sentencia, así que no se puede restaurar desde aquí.";
+"Statement run by an MCP client" = "Sentencia ejecutada por un cliente MCP";
+"No changes recorded yet. Changes saved from the grids and document editors, and writes from MCP clients, appear here." = "Aún no hay cambios guardados. Aquí aparecen los cambios guardados desde las cuadrículas y los editores de documentos, y las escrituras de los clientes MCP.";
+"Change History of MCP writes" = "Historial de cambios de las escrituras MCP";
+"Rows: Niu reads the rows a statement changes before and after it runs, in the same transaction, so the change can be restored like one saved from a grid. Statement only: the statement and the number of rows it changed, which cannot be restored. Statements that Niu cannot follow row by row are always kept as statements." = "Filas: Niu lee las filas que cambia una sentencia antes y después de ejecutarla, en la misma transacción, para que el cambio se pueda restaurar como uno guardado desde una cuadrícula. Solo la sentencia: la sentencia y el número de filas que cambió, que no se puede restaurar. Las sentencias que Niu no puede seguir fila a fila siempre se guardan como sentencias.";
+"Rows, restorable" = "Filas, restaurables";
+"Statement only" = "Solo la sentencia";

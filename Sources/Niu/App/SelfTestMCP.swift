@@ -299,6 +299,13 @@ enum SelfTestMCP {
         check(server.running && server.boundPort == port, "live: changing only the write switch keeps the listener")
         let (iErr, iText, ins) = tool("run_query", ["connection": "MCP Test SQLite", "sql": "INSERT INTO pets(name) VALUES ('Nova')"])
         check(!iErr && ins["affected_rows"] as? Int == 1 && ins["read_only"] as? Bool == false, "live: write allowed when the setting is on (\(iErr ? iText : "ok"))")
+        if let cfg = store.connections.first(where: { $0.name == "MCP Test SQLite" }), ChangeHistoryStore.shared.records(cfg) {
+            let e = ChangeHistoryStore.shared.entries.first
+            check(e?.isMCP == true && e?.op == .insert && e?.rows.count == 1 && e?.table == "pets" && e?.connectionID == cfg.id.uuidString,
+                  "live: the MCP write is in Change History with its row")
+        } else {
+            print("note: Change History does not record in this run (no secrets key): the live MCP history check was skipped")
+        }
         let (pErr, pText, _) = tool("run_query", ["connection": "MCP Prod SQLite", "sql": "DELETE FROM pets"])
         check(pErr && pText.contains("production"), "live: production connection stays read-only (\(pText))")
         let (_, _, cnt) = tool("run_query", ["connection": "MCP Prod SQLite", "sql": "SELECT count(*) AS n FROM pets"])
