@@ -56,22 +56,58 @@ enum SummaryFilter {
         return each.count == 1 ? each[0] : each.map { "(" + $0 + ")" }.joined(separator: "\n   OR ")
     }
 
+    /// The same as rows of a table's filter bar (which joins them with AND), when it can be said so: one column down
+    /// and a single stretch (a range of dates, BETWEEN, one value, or NULL alone). Nil: only `condition` says it.
+    static func rules(fields: [Field], groups: [[String]], ordered: Bool) -> [FilterRule]? {
+        guard fields.count == 1, let f = fields.first else { return nil }
+        let labels = groups.compactMap { $0.count == 1 ? $0[0] : nil }
+        let named = labels.filter { $0 != Summary.nullLabel }
+        func rule(_ op: FilterOp, _ a: String = "", _ b: String = "") -> FilterRule {
+            FilterRule(enabled: true, target: .column(f.name), op: op, value: a, value2: b)
+        }
+        guard !labels.isEmpty else { return nil }
+        if named.isEmpty { return [rule(.isNull)] }
+        guard named.count == labels.count else { return nil }
+        if let runs = runs(f, named, ordered: ordered) {
+            return runs.count == 1 ? [rule(.greaterEq, runs[0].from), rule(.less, runs[0].to)] : nil
+        }
+        if named.count == 1 { return [rule(.equal, named[0])] }
+        if between(f, named, ordered: ordered) {
+            let sorted = named.sorted(by: Summary.before)
+            return [rule(.between, sorted[0], sorted[sorted.count - 1])]
+        }
+        return nil
+    }
+
+    /// Date groups as stretches of days (each to before its `to`), joined where they touch, or all into one when
+    /// `ordered`. Nil: the labels are not all date groups.
+    private static func runs(_ f: Field, _ named: [String], ordered: Bool) -> [(from: String, to: String)]? {
+        guard f.dated, !named.isEmpty else { return nil }
+        let spans = named.compactMap(span)
+        guard spans.count == named.count else { return nil }
+        var runs: [(from: String, to: String)] = []
+        for s in spans.sorted(by: { $0.from < $1.from }) {
+            if let last = runs.last, ordered || last.to == s.from { runs[runs.count - 1].to = max(last.to, s.to) } else { runs.append(s) }
+        }
+        return runs
+    }
+
+    /// Numbers, or dates taken one by one, in order: what lies between the first and the last is in the stretch.
+    private static func between(_ f: Field, _ named: [String], ordered: Bool) -> Bool {
+        ordered && named.count > 1 && (f.numbers ? named.allSatisfy { Summary.number($0) != nil } : named.allSatisfy(Summary.looksLikeDate))
+    }
+
     private static func one(_ f: Field, _ labels: [String], ordered: Bool, dialect: SQLDialect) -> String {
         let col = dialect.quoteIdent(f.name)
         func text(_ s: String) -> String { f.numbers && Summary.number(s) != nil ? s : dialect.literal(s) }
         let null = labels.contains(Summary.nullLabel)
         let named = labels.filter { $0 != Summary.nullLabel }
         var parts: [String] = []
-        let spans = f.dated ? named.map(span) : []
-        if !named.isEmpty, spans.count == named.count, spans.allSatisfy({ $0 != nil }) {
+        if let runs = runs(f, named, ordered: ordered) {
             // Date groups: from the first day of a group to before the first day after it, so a time of day on the
             // last day is kept too (BETWEEN two days would stop at its midnight).
-            var runs: [(from: String, to: String)] = []
-            for s in spans.compactMap({ $0 }).sorted(by: { $0.from < $1.from }) {
-                if let last = runs.last, ordered || last.to == s.from { runs[runs.count - 1].to = max(last.to, s.to) } else { runs.append(s) }
-            }
             parts = runs.map { "\(col) >= \(dialect.literal($0.from)) AND \(col) < \(dialect.literal($0.to))" }
-        } else if ordered, named.count > 1, f.numbers ? named.allSatisfy({ Summary.number($0) != nil }) : named.allSatisfy(Summary.looksLikeDate) {
+        } else if between(f, named, ordered: ordered) {
             // Numbers, or dates taken one by one: between the first and the last of the stretch.
             let sorted = named.sorted(by: Summary.before)
             parts = ["\(col) BETWEEN \(text(sorted[0])) AND \(text(sorted[sorted.count - 1]))"]

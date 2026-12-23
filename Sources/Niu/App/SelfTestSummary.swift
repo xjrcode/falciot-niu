@@ -20,6 +20,46 @@ enum SelfTestSummary {
         }
     }
 
+    /// A stretch marked on a table's chart becomes the table's filter.
+    @MainActor
+    static func tableFilter(_ check: (Bool, String) -> Void) {
+        let path = NSTemporaryDirectory() + "niu-marked-\(UUID().uuidString).sqlite"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        _ = SelfTestBackup.sqliteExec(path, """
+            CREATE TABLE sales (id INTEGER PRIMARY KEY, day TEXT, store TEXT, qty INTEGER);
+            INSERT INTO sales VALUES (1, '2026-01-05', 'North', 2), (2, '2026-01-31 23:10:00', 'South', 4), (3, '2026-02-01', 'North', 1),
+                                     (4, '2026-03-09', NULL, 7), (5, '2026-04-02', 'East', 3);
+            """)
+        var c = ConnectionConfig()
+        c.name = "Selftest marked"; c.kind = .sqlite; c.filePath = path
+        let s = DBSession(config: c)
+        defer { s.close() }
+        func settle(_ m: TableTabModel) async { for _ in 0..<500 where m.loading { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        let m: TableTabModel? = SelfTestBackup.wait(15) { () -> TableTabModel? in
+            do { try await s.connect() } catch { return nil }
+            guard let d = s.sql else { return nil }
+            let m = TableTabModel(session: s, driver: d, table: TableRef(name: "sales"))
+            for _ in 0..<500 where m.loading || m.grid.rows.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+            return m
+        } ?? nil
+        guard let m, m.grid.rows.count == 5 else { check(false, "marked filter: the table loads"); return }
+        func mark(_ fields: [SummaryFilter.Field], _ groups: [[String]]) {
+            let cond = SummaryFilter.condition(fields: fields, groups: groups, ordered: true, dialect: m.dialect) ?? ""
+            m.filterByMarked(SummaryFilter.rules(fields: fields, groups: groups, ordered: true), condition: cond)
+            _ = SelfTestBackup.wait(10) { try? await Task.sleep(nanoseconds: 50_000_000); await settle(m) }
+        }
+        let day = SummaryFilter.Field(name: "day", dated: true), store = SummaryFilter.Field(name: "store")
+        mark([day], [["2026-01"], ["2026-02"]])
+        check(m.grid.rows.map { $0[0] ?? "" } == ["1", "2", "3"] && m.filters.count == 2 && m.showFilters && m.applied?.rules.count == 2,
+              "marked filter: two months are two rows of the bar, and the last day's evening is kept (\(m.grid.rows.count) rows, \(m.applied?.sql ?? "-"))")
+        mark([day], [["2026-01"]])
+        check(m.grid.rows.map { $0[0] ?? "" } == ["1", "2"] && m.filters.count == 3 && m.filters.filter(\.enabled).count == 2,
+              "marked filter: a narrower stretch reuses the row that says the same and unticks the one it replaces (\(m.filters.count) rows)")
+        mark([store], [["North"], ["NULL"]])
+        check(m.grid.rows.map { $0[0] ?? "" } == ["1"] && m.filters.last?.target == .raw && m.filters.filter(\.enabled).count == 3,
+              "marked filter: what the rows cannot say goes in as one SQL row, with the other columns' rows kept (\(m.applied?.sql ?? "-"))")
+    }
+
     /// A click on a pivot's column title puts its rows in that column's order.
     @MainActor
     static func pivotOrder(_ check: (Bool, String) -> Void) {
@@ -125,6 +165,19 @@ enum SelfTestSummary {
               && SummaryFilter.select(statement: "SELECT 1 AS b;\n", condition: "b = 2") == "SELECT *\nFROM (\nSELECT 1 AS b\n) AS chosen\nWHERE b = 2;"
               && SummaryFilter.select(statement: nil, condition: "b = 2") == nil,
               "summary filter: the statement keeps a table's filter, or wraps the query that gave the result")
+        func rules(_ f: [F], _ g: [[String]], ordered: Bool = true) -> [String]? {
+            SummaryFilter.rules(fields: f, groups: g, ordered: ordered)?.map { r in
+                guard case .column(let c) = r.target else { return "?" }
+                return ([c, r.op.rawValue, r.value, r.value2].filter { !$0.isEmpty }).joined(separator: " ")
+            }
+        }
+        check(rules([day], [["2026-01"], ["2026-02"]]) ?? [] == ["day >= 2026-01-01", "day < 2026-03-01"]
+              && rules([qty], [["2"], ["5"]]) ?? [] == ["qty BETWEEN 2 5"] && rules([store], [["North"]]) ?? [] == ["store = North"]
+              && rules([store], [["NULL"]]) ?? [] == ["store IS NULL"],
+              "summary filter: one stretch of one column is rows of the filter bar")
+        check(rules([store], [["North"], ["South"]]) == nil && rules([store], [["North"], ["NULL"]]) == nil
+              && rules([day], [["2026-01"], ["2026-04"]], ordered: false) == nil && rules([store, day], [["North", "2026-01"]]) == nil,
+              "summary filter: what the bar's rows cannot say is left to the condition")
         check(make(SummarySpec(rows: ["day", "store"])).rowDated == [true, false] && make(SummarySpec(rows: ["day"], dates: .exact)).rowDated == [false],
               "summary: it says which columns down had their dates grouped")
 

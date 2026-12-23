@@ -1447,6 +1447,44 @@ final class TableTabModel: PendingSource {
         }
     }
 
+    /// A stretch marked on the chart becomes the filter: `rules` added to the bar (one that says the same is reused),
+    /// the ticked rows on the same columns unticked (none removed), the others left as they are; then it runs. When
+    /// the bar joins its rows with OR, or the stretch has no rows of its own, it goes in as one SQL row (`condition`).
+    func filterByMarked(_ rules: [FilterRule]?, condition: String) {
+        var next = filters
+        let wanted: [FilterRule]
+        if let rules, combine == .and || next.allSatisfy({ !$0.enabled }) {
+            if combine != .and, rules.count > 1 { wanted = [FilterRule(enabled: true, target: .raw, value: condition)] } else { wanted = rules }
+        } else {
+            wanted = [FilterRule(enabled: true, target: .raw, value: condition)]
+        }
+        let columns = Set(wanted.compactMap { r -> String? in if case .column(let c) = r.target { return c }; return nil })
+        for i in next.indices {
+            if case .column(let c) = next[i].target, columns.contains(c) { next[i].enabled = false }
+        }
+        for w in wanted {
+            if let j = next.firstIndex(where: { $0.target == w.target && $0.op == w.op && $0.value == w.value && $0.value2 == w.value2 }) {
+                next[j].enabled = true
+            } else {
+                next.append(w)
+            }
+        }
+        let running = next.filter(\.enabled)
+        let sql: String?
+        do { sql = try buildFilter(running, combine: combine, columns: filterColumns, dialect: dialect) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        guarded { [weak self] in
+            guard let self else { return }
+            filters = next
+            filterErrors = [:]
+            showFilters = true
+            applied = sql.map { AppliedFilter(rules: running, combine: combine, sql: $0) }
+            reload(keepPage: false)
+        }
+    }
+
     /// A column title's Filter…: a ticked row on that column added at the end (the others as they are), the bar shown
     /// and the row's value field focused. Nothing runs until the person applies.
     func addColumnFilter(_ col: Int) {
@@ -2337,7 +2375,8 @@ struct TableTabView: View {
         guard model.api == nil, !model.isOpenAPI, model.session.sql != nil else { return nil }
         let d = model.dialect, table = d.qualified(model.table), filter = model.applied?.sql
         return SummaryDrill(dialect: d, select: { SummaryFilter.select(table: table, filter: filter, condition: $0) },
-                            open: { model.workspace?.openQueryTab($0) })
+                            open: { model.workspace?.openQueryTab($0) },
+                            filter: { model.filterByMarked($0, condition: $1) })
     }
 
     /// Said above a Pivot or Chart when the page is not the whole table (or the whole filter's result).

@@ -3233,7 +3233,10 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   and single dates in order as `BETWEEN`, names as `IN (…)`, NULL as `IS NULL`; several columns down, one `AND`
   group per marked group. Open as SQL puts `SELECT * FROM table WHERE (its filter) AND (…)` in a new query tab for a
   table, and the result's statement wrapped as a derived table for a query tab; Global SQL only copies the condition.
-  Nothing runs until the person runs it.
+  Nothing runs until the person runs it. In a table tab, Filter makes the stretch the table's filter and reloads
+  (`TableTabModel.filterByMarked`): `SummaryFilter.rules` gives rows for the bar when one column's single stretch
+  says it (`>=` and `<` for dates, BETWEEN, `=`, IS NULL); ticked rows on the same column are unticked, not removed;
+  anything else, or a bar joined with OR, goes in as one SQL row.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
   `table-chart-pie`, `table-chart-marked`.
 - A query tab shows `RunningOverlay` over its results while a run is under way; Cancel stops waiting (the run's

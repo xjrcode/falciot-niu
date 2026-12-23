@@ -270,6 +270,8 @@ struct SummaryDrill {
     var select: ((String) -> String?)? = nil
     /// Opens a statement in a new query tab.
     var open: ((String) -> Void)? = nil
+    /// Makes what is marked the tab's own filter: as rows of its filter bar when it can be said so, else the condition.
+    var filter: (([FilterRule]?, String) -> Void)? = nil
 }
 
 /// The Pivot or the Chart of a grid's rows, with what it summarises chosen above it.
@@ -362,7 +364,8 @@ struct SummaryPane: View {
         // In the summary's own order and with every group drawn, what lies between two groups is in the stretch.
         let ordered = spec.sort == .label && plot.categoriesLeftOut == 0
         guard let condition = SummaryFilter.condition(fields: fields, groups: Array(plot.labels[range]), ordered: ordered, dialect: drill.dialect) else { return nil }
-        return SummaryChart.Chosen(condition: condition, sql: drill.select?(condition))
+        let rules = SummaryFilter.rules(fields: fields, groups: Array(plot.labels[range]), ordered: ordered)
+        return SummaryChart.Chosen(condition: condition, sql: drill.select?(condition), filter: drill.filter.map { f in { f(rules, condition) } })
     }
 
     private func set(_ change: (inout SummarySpec) -> Void) {
@@ -527,6 +530,8 @@ struct SummaryChart: View {
     struct Chosen {
         var condition: String
         var sql: String?
+        /// Filters the tab by what is marked.
+        var filter: (() -> Void)? = nil
     }
 
     @State private var hover: String?
@@ -563,6 +568,10 @@ struct SummaryChart: View {
             let a = plot.categories[r.lowerBound], b = plot.categories[r.upperBound]
             HStack(spacing: 8) {
                 Text(verbatim: a == b ? a : a + " – " + b).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                if let filter = c.filter {
+                    Button { marked = nil; filter() } label: { Text(verbatim: L("Filter")) }
+                        .help(L("Filter the table by what is marked"))
+                }
                 if let sql = c.sql, let open {
                     Button { open(sql) } label: { Text(verbatim: L("Open as SQL")) }
                         .help(L("Open a query with the rows of what is marked in a new query tab"))
