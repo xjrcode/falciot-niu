@@ -790,6 +790,18 @@ private struct SpaceItems: View {
         }
     }
 
+    /// The Schema Map's row: for the SQL engines whose foreign keys are read and the APIs whose metadata relates
+    /// their tables.
+    @ViewBuilder private var mapRow: some View {
+        let title = L("Schema Map")
+        if SchemaMapSource.available(space.kind, sql: space.session.sql != nil, api: space.session.api != nil),
+           query.isEmpty || title.lowercased().contains(query) {
+            Label { Text(verbatim: title) } icon: { SidebarSymbolIcon(.slots).foregroundStyle(Color.paletteIcon) }
+                .help(L("The tables of this database and the relations between them, and the path from one table to another"))
+                .sidebarRow(tag(WorkspaceModel.schemaMapKey))
+        }
+    }
+
     @ViewBuilder private var sql: some View {
         let tables = filtered(space.items.filter { $0.kind == .table })
         let views = filtered(space.items.filter { $0.kind == .view })
@@ -808,6 +820,7 @@ private struct SpaceItems: View {
             Label { Text(verbatim: enumTitle) } icon: { Image.object(.enumTypes) }
                 .sidebarRow(tag("schema:enums"))
         }
+        mapRow
         if space.itemsError != nil || (space.items.isEmpty && space.routines.isEmpty) {
             listState(empty: L("No tables"))
         }
@@ -877,6 +890,7 @@ private struct SpaceItems: View {
             Label { Text("Console") } icon: { SidebarSymbolIcon(.code).foregroundStyle(Color.paletteIcon) }
                 .sidebarRow(tag("action:graphql"))
         }
+        mapRow
         if space.itemsError != nil || space.items.isEmpty { listState(empty: L("No tables")) }
         if space.kind == .openapi && grouped {
             // An OpenAPI document's operations by their first tag, as Vola's folders; untagged ones at the top.
@@ -1098,6 +1112,9 @@ private struct ItemMenu: View {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Copy Name") { copyToPasteboard(t.name) }
             Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
+            if t.kind == .table, SchemaMapSource.available(space.kind, sql: space.session.sql != nil, api: space.session.api != nil) {
+                Button(L("Show in Schema Map")) { model.openSchemaMap(focus: t, in: space) }
+            }
             if let d = space.session.sql {
                 Button("New Query: SELECT") {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)

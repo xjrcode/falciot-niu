@@ -3261,6 +3261,67 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   results are dropped when they arrive). `NIU_SELFTEST_ONLY=bigresult` runs a two-million-row query on a temporary
   SQLite file and measures how long the main thread is held.
 
+## Schema Map
+
+A database's tables and the relations between them, drawn (`SchemaMapTab.swift`, `SchemaMapCanvas.swift`); one tab per
+database, from the sidebar's Schema Map row or a table's Show in Schema Map. PostgreSQL, MySQL, MariaDB, SQL Server,
+SQLite and BigQuery (the engines whose foreign keys are read, `ForeignKeyCatalog.supported`), and Business Central,
+OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose document does not relate its tables.
+
+- An API's map comes from the metadata the connection already holds, with no further request
+  (`SchemaMapSource.api`): a `$metadata`'s single-valued navigation properties that name the property holding the
+  target's key (`BusinessCentralDriver.foreignKeys(in:webServices:)`), a GraphQL schema's `<field>.id` columns whose
+  type a table lists (`GraphQLAPI.foreignKeys`). Its tables are the ones the sidebar lists. A path is listed and
+  drawn, with no SQL.
+- A `$metadata`'s relations (`BusinessCentralDriver.relations(in:webServices:)`), between each type's first entity
+  set: a single-valued navigation property references its target on the properties its `ReferentialConstraint`
+  names (`Property` is the declaring type's, `ReferencedProperty` the target's), or on `<navigation>Id`. A collection
+  with a constraint is read the same way, unless `Property` is the declaring type's own key and the other is not the
+  target's: then the target holds the key. A collection that names no property (an order's lines) is a relation
+  from the target, without columns unless one from the target is already known; so is a single-valued one that
+  names none. A relation whose columns are part of its own table's key is owned (the row is a part of the one it
+  references); so are the relations to a type that contains the table (`ContainsTarget`) when none is so marked.
+
+- `ForeignKeyCatalog.loadAll` reads every foreign key of the database in one catalog query (SQLite two; BigQuery the
+  dataset on screen); `SchemaGraph` (Core/SchemaGraph.swift) makes the graph: a relation per key, each followed in both
+  directions, a self-reference kept apart. Only declared keys: a relation has an `origin` so that guessed or
+  hand-drawn ones can be told apart later.
+- The map is focus first: one table in the middle and the tables at most Reach (1, 2 or 3) relations away
+  (`neighbourhood`), the tables it references at its left, the ones that reference it at its right, one column of
+  tables per level (`SchemaLayout.place`; a tall level folds into several columns). A table with more than
+  `SchemaGraph.hubDegree` relations is shown but not opened by itself; a table with relations off the map shows "+N",
+  which brings them. At most `SchemaMapModel.tableCap` tables at once. A table moved by hand stays where it was put
+  until the focus, the reach or the view changes.
+- Whole Schema (the switch beside Focus) puts every table on the map instead (`SchemaGraph.layers`,
+  `SchemaLayout.placeAll`): a table that references no other at the left and every other one a column past the
+  furthest table it references, so every key points left (a key that closes a cycle aside); the tables with no
+  relation in rows underneath. The same cap of tables. A database of at most `SchemaMapModel.wholeUpTo` tables opens
+  whole when the map is opened without a table; focusing a table goes back to the focus view.
+- Zoom to Fit (and every fit the map does by itself) does not go below `detailScale` while tables show columns: the
+  map then starts at its top-left corner and the rest is a scroll away. With Columns at None it fits everything; so
+  does a path on show. Below `detailScale` the map is `compact`: every table is its name alone in a box as tall as a
+  name, and the map is laid out for that (again when the zoom crosses the scale).
+  The canvas clips to its own bounds (`clipsToBounds`: a view draws past them by default).
+- Find Path's From and To lists offer first the table the map is on (the focused one; in the whole view the
+  selected one).
+- A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
+  comes on the map. Below `SchemaMapModel.detailScale` every table draws its name alone. A relation leaves the key's
+  column with a crow's foot and arrives at the referenced column with a bar.
+- Find Path: `SchemaGraph.paths` lists the simple paths between two tables, at most six relations long: the shortest
+  length first, then up to two relations more, twelve at most, cheapest first (`SchemaGraph.cost`): the length; half
+  a relation more per audit column such as `created_by`; a quarter per hub; 0.2 plus 0.04 per table that references
+  it (up to 20) for every table the path only turns round at, reached by a key and left by another table's key to it
+  (two tables that merely share a salesperson), while a table that holds both keys (an order's lines between the
+  order and the item) costs nothing; 0.3 less per owned relation. From and To offer each other's reach
+  (`SchemaGraph.reachable`, the same six relations): the map's table first, a line, the tables in reach by name, and
+  under a second line, dimmed, the ones no path joins; picking one of those clears the other end. The Focus list
+  offers first the tables of the path on show, in the path's order (without one, the two ends picked), then a line
+  and every table by name. The one picked is drawn on the map and `SchemaJoin.sql`
+  writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
+  LEFT JOIN and so is every join after it.
+- Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`,
+  `schema-map-whole`, `schema-map-wide`, `schema-map-pan`.
+
 ## Local MCP server
 
 - Off by default (Settings › MCP). When on, it listens on `127.0.0.1` only, port 7398 by default (1024–65535), at

@@ -276,6 +276,10 @@ enum ScreenshotRunner {
             target = { SettingsWindow.current }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { scrollSettings() }
             frames = 300
+        case _ where schemaMapViews.contains(view):
+            connectDemo()
+            whenReady { ws in schemaMapScene(view, ws) }
+            frames = 480
         case _ where foreignKeyViews.contains(view):
             connectDemo()
             whenReady { ws in foreignKeyScene(view, ws) }

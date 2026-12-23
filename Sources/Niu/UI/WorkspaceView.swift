@@ -156,6 +156,7 @@ struct WorkspaceView: View {
         case .globalSQL(let m): GlobalSQLTabView(model: m, title: tab.title)
         case .changes(let m): ChangeHistoryTabView(model: m)
         case .graphQL(let m): GraphQLConsoleView(model: m, title: tab.title)
+        case .schemaMap(let m): SchemaMapTabView(model: m)
         }
     }
 }

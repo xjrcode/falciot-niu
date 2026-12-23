@@ -20,6 +20,8 @@ enum TabContent {
     case changes(ChangeHistoryTabModel)
     /// A GraphQL connection's console (`GraphQLConsoleTab.swift`).
     case graphQL(GraphQLConsoleModel)
+    /// A database's tables and the relations between them (`SchemaMapTab.swift`).
+    case schemaMap(SchemaMapModel)
 }
 
 /// Server-level entries of the sidebar, known after connecting.
@@ -521,6 +523,7 @@ final class WorkspaceModel {
         case .slots(let m): m.reload()
         case .sequences(let m): m.reload()
         case .enumTypes(let m): m.reload()
+        case .schemaMap(let m): m.reload()
         default: break
         }
     }
@@ -579,6 +582,7 @@ final class WorkspaceModel {
         case "action:graphql": openGraphQLConsole(in: s)
         case "schema:sequences": openSequences(in: s)
         case "schema:enums": openEnumTypes(in: s)
+        case Self.schemaMapKey: openSchemaMap(in: s)
         default:
             if local.hasPrefix("table:"), let t = s.items.first(where: { "table:\($0.id)" == local }) { openTable(t, in: s) }
             else if local.hasPrefix("routine:"), let r = s.routines.first(where: { "routine:\($0.id)" == local }) { openRoutine(r, in: s) }
@@ -599,6 +603,7 @@ final class WorkspaceModel {
         if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil || s.session.api != nil }
         if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" || local == "action:graphql" { return true }
         if local == "schema:sequences" || local == "schema:enums" { return features.schemaObjects }
+        if local == Self.schemaMapKey { return SchemaMapSource.available(s.kind, sql: s.session.sql != nil, api: s.session.api != nil) }
         if local.hasPrefix("table:") { return s.items.contains { "table:\($0.id)" == local } }
         if local.hasPrefix("routine:") { return s.routines.contains { "routine:\($0.id)" == local } }
         if local.hasPrefix("coll:") { return s.items.contains { "coll:\($0.name)" == local } }
@@ -724,6 +729,32 @@ final class WorkspaceModel {
         if let type, case .enumTypes(let m)? = activeTab?.content, m.wanted == nil {
             if let t = m.types.first(where: { $0.name == type || $0.id == type }) { m.selection = t.id; m.filter = t.name }
             else { m.wanted = type; m.reload() }
+        }
+    }
+
+    static let schemaMapKey = "schema:map"
+
+    /// The Schema Map of one database (`space`, else the focused one): a tab per database. `focus`: the table to put
+    /// in the middle (a table's "Show in Schema Map"); an open map moves to it.
+    func openSchemaMap(focus: TableRef? = nil, in space: DatabaseSpace? = nil) {
+        let s = target(space)
+        guard SchemaMapSource.available(s.kind, sql: s.session.sql != nil, api: s.session.api != nil) else { return }
+        let source: SchemaMapSource
+        if let d = s.session.sql { source = .sql(d, kind: s.kind) }
+        else if let d = s.session.api { source = .api(d, database: s.name) }
+        else { return }
+        let key = WorkspaceTab.key(Self.schemaMapKey, space: s.id)
+        if let t = tabs.first(where: { $0.key == key }), case .schemaMap(let m) = t.content {
+            if let focus { m.setFocus(focus.id) }
+            selectedTab = t.id
+            return
+        }
+        let title = hasSeveralDatabases ? L("Schema Map") + " · " + s.name : L("Schema Map")
+        open(Self.schemaMapKey, in: s, title: title, icon: SidebarSymbol.slots.rawValue) {
+            let m = SchemaMapModel(session: s.session, source: source, space: s, focus: focus?.id)
+            m.openTable = { [weak self, weak s] t in self?.openTable(t, in: s) }
+            m.openQuery = { [weak self, weak s] sql in self?.openQueryTab(sql, in: s) }
+            return .schemaMap(m)
         }
     }
 
