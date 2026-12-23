@@ -36,6 +36,11 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "bigresult" {
+            SelfTestBigResult.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=summary: the summaries behind the Pivot and Chart views alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "summary" {
             SelfTestSummary.run(check)

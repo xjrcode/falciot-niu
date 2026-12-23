@@ -27,6 +27,10 @@ final class QueryTabModel: PendingSource {
     var selectedResult = 0
     var error: String?
     var running = false
+    /// When the run under way began (the results show how long it has taken, and Cancel); nil: nothing runs.
+    var runStarted: Date?
+    /// The latest run: an older one, no longer waited for, shows nothing when it ends.
+    @ObservationIgnored private var runToken = 0
     var elapsed: TimeInterval = 0
     var gridVersion = 0
     /// The text of the last run (Export… runs the statement of a result again when it is read-only).
@@ -293,13 +297,16 @@ final class QueryTabModel: PendingSource {
         running = true
         error = nil
         let start = Date()
+        runToken &+= 1
+        let token = runToken
+        runStarted = start
         let config = session.config, session = self.session, home = restoring, bound = self.database
         // Statements that change data go to Change History (`SQLChangeCapture`) when it records this connection.
         let history: SQLChangeCapture.Mode? = config.kind.readOnlySource || !ChangeHistoryStore.shared.records(config)
             ? nil : ChangeHistoryStore.shared.sqlMode
         let sessionKey = SQLChangeCapture.sessionKey(session)
         Task {
-            defer { running = false }
+            defer { if token == runToken { running = false; runStarted = nil } }
             // BigQuery: the dataset (its connection's database is the project).
             let database = config.kind == .bigquery && !bound.isEmpty ? bound
                 : ((try? await session.perform { d.currentDatabase }) ?? config.database)
@@ -326,6 +333,7 @@ final class QueryTabModel: PendingSource {
                     return (rs, now, kept)
                 }
                 if let kept { ChangeHistoryStore.shared.record(kept.entry(config, source: ChangeEntry.sqlSource)) }
+                guard token == runToken else { return }
                 note = left.map { String(format: L("The statements ran in %@ (USE); this tab stays on %@. To work in %@, choose it in the tab's database menu."), $0, bound, $0) }
                 lastRun = trimmed
                 results = rs
@@ -345,6 +353,7 @@ final class QueryTabModel: PendingSource {
                                                 millis: Int(elapsed * 1000), rows: Self.rowCount(rs), error: nil)
                 if Self.changesObjects(trimmed) { objectsChanged() }
             } catch {
+                guard token == runToken else { return }
                 self.error = error.localizedDescription
                 // PostgreSQL, SQLSTATE 22P02 naming an enum type: its labels, read from the catalog, appended.
                 if config.kind == .postgres, (error as? DBError)?.sqlState == EnumErrorHint.sqlState {
@@ -363,6 +372,18 @@ final class QueryTabModel: PendingSource {
             }
         }
     }
+
+    /// Stops waiting for the run under way: what it brings back is not shown.
+    func cancelRun() {
+        guard runStarted != nil else { return }
+        runToken &+= 1
+        running = false
+        runStarted = nil
+        note = L("Stopped waiting. The server may still be working on that request; the next one starts after it.")
+    }
+
+    /// The statement result `i` came from, when it is known.
+    func statement(of i: Int) -> String? { statements.indices.contains(i) ? statements[i] : nil }
 
     /// Rows of the last result that has rows, else the rows the statements changed.
     nonisolated static func rowCount(_ rs: [ResultSet]) -> Int? {
@@ -493,6 +514,11 @@ struct QueryTabView: View {
                                onFormat: { model.format(compact: $0, indent: FormatPrefs.indent()) })
                         .frame(minHeight: 120, idealHeight: 220)
                     results.frame(minHeight: 140)
+                        .overlay {
+                            if model.runStarted != nil {
+                                RunningOverlay(started: model.runStarted, what: L("Running the statements…")) { model.cancelRun() }
+                            }
+                        }
                 }
             }
         }
@@ -542,7 +568,10 @@ struct QueryTabView: View {
                     if model.summary.view != .grid {
                         SummaryPane(model: model.summary,
                                     data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion * 1000 + model.selectedResult),
-                                    widthKey: "summary|query|\(ObjectIdentifier(model).hashValue)|\(model.selectedResult)", actions: model.gridActions)
+                                    widthKey: "summary|query|\(ObjectIdentifier(model).hashValue)|\(model.selectedResult)", actions: model.gridActions,
+                                    drill: SummaryDrill(dialect: model.driver.dialect,
+                                                        select: { SummaryFilter.select(statement: model.statement(of: min(model.selectedResult, model.results.count - 1)), condition: $0) },
+                                                        open: { model.openInNewTab($0) }))
                     } else {
                     SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                                   showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
