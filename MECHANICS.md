@@ -3275,7 +3275,9 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   (two tables that merely share a salesperson), while a table that holds both keys (an order's lines between the
   order and the item) costs nothing; 0.3 less per owned relation. From and To offer each other's reach
   (`SchemaGraph.reachable`, the same six relations): the map's table first, a line, the tables in reach by name, and
-  under a second line, dimmed, the ones no path joins; picking one of those clears the other end. The one picked is drawn on the map and `SchemaJoin.sql`
+  under a second line, dimmed, the ones no path joins; picking one of those clears the other end. The Focus list
+  offers first the tables of the path on show, in the path's order (without one, the two ends picked), then a line
+  and every table by name. The one picked is drawn on the map and `SchemaJoin.sql`
   writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
   LEFT JOIN and so is every join after it.
 - Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`,

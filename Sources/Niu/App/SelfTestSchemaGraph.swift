@@ -275,6 +275,7 @@ enum SelfTestSchemaGraph {
         m.pathFrom = "customers"; m.pathTo = "products"
         m.findPaths()
         guard settle({ m.columns["products"] != nil }) else { check(false, "schema map model: reads the path's columns"); return }
+        check(m.pathTables == ["customers", "orders", "order_items", "products"], "schema map model: the Focus list's first tables are the path's (\(m.pathTables))")
         check(m.showPaths && m.paths.count == 1 && m.pathIndex == 0 && m.visible.contains("products"),
               "schema map model: a path is found and its tables come on the map (\(m.visible))")
         check(m.shownPath.flatMap(m.sql) == """
@@ -314,7 +315,7 @@ enum SelfTestSchemaGraph {
         m.pathTo = "notes"
         m.findPaths()
         m.closePaths()
-        check(!m.showPaths && m.shownPath == nil, "schema map model: the paths close")
+        check(!m.showPaths && m.shownPath == nil && m.pathTables == [m.pathFrom, m.pathTo].compactMap { $0 }, "schema map model: the paths close, the two ends stay first in the Focus list")
         m.setFocus("categories")
         check(m.visible == ["categories"] && m.rows(of: "categories").contains { $0.name == "parent_id" && $0.foreign },
               "schema map model: a table that references itself shows its key")
@@ -495,12 +496,15 @@ enum SelfTestSchemaGraph {
               && !SelfTestSchemaGraph.shop().reachable(from: "orders").contains("settings"),
               "schema map: the tables a path can reach (\(g.reachable(from: "orders").sorted()))")
         let shop = SelfTestSchemaGraph.shop()
-        let offer = SchemaTablePicker.offer(shop.tables, query: "", first: "orders", reach: shop.reachable(from: "customers"))
-        check(offer.first?.id == "orders" && !offer.others.contains { $0.id == "orders" } && offer.others.first?.id == "order_items"
+        let offer = SchemaTablePicker.offer(shop.tables, query: "", first: ["orders"], reach: shop.reachable(from: "customers"))
+        check(offer.first.map(\.id) == ["orders"] && !offer.others.contains { $0.id == "orders" } && offer.others.first?.id == "order_items"
               && Set(offer.apart.map(\.id)) == ["customers", "employees", "settings"] && offer.top?.id == "orders",
               "schema map: a list offers the map's table, then the ones in reach, and apart the ones no path joins (\(offer.apart.map(\.id)))")
-        let free = SchemaTablePicker.offer(shop.tables, query: "ord", first: "settings", reach: nil)
-        check(free.first == nil && free.others.map(\.id) == ["orders", "order_items"] && free.apart.isEmpty,
+        let free = SchemaTablePicker.offer(shop.tables, query: "ord", first: ["settings"], reach: nil)
+        let onPath = SchemaTablePicker.offer(shop.tables, query: "", first: ["shipments", "order_items", "orders"], reach: nil)
+        check(onPath.first.map(\.id) == ["shipments", "order_items", "orders"] && onPath.others.count == shop.tables.count - 3 && onPath.apart.isEmpty,
+              "schema map: the Focus list offers a path's tables first, in the path's order")
+        check(free.first.isEmpty && free.others.map(\.id) == ["orders", "order_items"] && free.apart.isEmpty,
               "schema map: with no other end every table is offered, a search narrows the list")
     }
 

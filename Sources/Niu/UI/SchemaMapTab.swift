@@ -138,6 +138,13 @@ final class SchemaMapModel {
 
     var visible: [String] { levels.map(\.id) }
 
+    /// What the Focus list offers first: the tables of the path on show, from one end to the other; without one, the
+    /// two ends picked in Find Path.
+    var pathTables: [String] {
+        if let p = shownPath { return graph.tables(on: p).map { graph.tables[$0].id } }
+        return [pathFrom, pathTo].compactMap { $0 }
+    }
+
     /// The table the map is on: the focused one, or in the whole view the selected one. Find Path offers it first.
     var current: String? { whole ? selection : focus }
 
@@ -475,7 +482,7 @@ struct SchemaMapTabView: View {
             SegmentedPicker(selection: $model.whole, options: [(false, L("Focus")), (true, L("Whole Schema"))])
                 .help(L("One table with the tables around it, or every table of the database"))
             if !model.whole {
-                SchemaTablePicker(prompt: L("Table"), tables: tables, selection: model.focus, title: model.title) { model.setFocus($0) }
+                SchemaTablePicker(prompt: L("Table"), tables: tables, selection: model.focus, first: model.pathTables, title: model.title) { model.setFocus($0) }
                 if labels { label(L("Reach")) }
                 SegmentedPicker(selection: $model.hops, options: [(1, "1"), (2, "2"), (3, "3")])
                     .help(L("How many relations away from the focused table the map reaches"))
@@ -485,11 +492,11 @@ struct SchemaMapTabView: View {
                             options: [(SchemaColumnMode.keys, L("Keys")), (SchemaColumnMode.all, L("All")), (SchemaColumnMode.none, L("None"))])
             BarDivider()
             if labels { label(L("Find Path")) }
-            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: model.current, reach: model.pathTo.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(from: $0) }
+            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: [model.current].compactMap { $0 }, reach: model.pathTo.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(from: $0) }
             Button { model.swapPath() } label: { Image(systemName: "arrow.left.arrow.right") }
                 .iconControl(L("Swap the two tables"))
                 .disabled(model.pathFrom == nil && model.pathTo == nil)
-            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: model.current, reach: model.pathFrom.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(to: $0) }
+            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: [model.current].compactMap { $0 }, reach: model.pathFrom.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(to: $0) }
             Spacer(minLength: 8)
             Button { model.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                 .iconControl(L("Zoom Out"))
@@ -524,8 +531,8 @@ struct SchemaTablePicker: View {
     let prompt: String
     let tables: [TableRef]
     let selection: String?
-    /// The table offered first in the list: the one the map is on.
-    var first: String? = nil
+    /// The tables offered first in the list, in this order: the one the map is on (Find Path), the path's (Focus).
+    var first: [String] = []
     /// The tables a path can join to the other end, when that end is picked: the rest are listed apart, dimmed.
     var reach: Set<String>? = nil
     let title: (String) -> String
@@ -535,25 +542,26 @@ struct SchemaTablePicker: View {
     @State private var query = ""
     @FocusState private var searching: Bool
 
-    /// What the list offers: the map's own table, then the others by name; under them, apart, the tables no path
-    /// joins to the other end.
+    /// What the list offers: the tables asked for first, in the order asked; then the others by name; under them,
+    /// apart, the tables no path joins to the other end.
     struct Offer: Equatable {
-        var first: TableRef?
+        var first: [TableRef] = []
         var others: [TableRef] = []
         var apart: [TableRef] = []
-        var isEmpty: Bool { first == nil && others.isEmpty && apart.isEmpty }
-        var top: TableRef? { first ?? others.first ?? apart.first }
+        var isEmpty: Bool { first.isEmpty && others.isEmpty && apart.isEmpty }
+        var top: TableRef? { first.first ?? others.first ?? apart.first }
     }
 
-    static func offer(_ tables: [TableRef], query: String, first: String?, reach: Set<String>?, limit: Int = 300) -> Offer {
+    static func offer(_ tables: [TableRef], query: String, first: [String], reach: Set<String>?, limit: Int = 300) -> Offer {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let all = Array((q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }).prefix(limit))
         var o = Offer()
         for t in all {
             if let reach, !reach.contains(t.id) { o.apart.append(t) }
-            else if t.id == first { o.first = t }
+            else if first.contains(t.id) { o.first.append(t) }
             else { o.others.append(t) }
         }
+        o.first.sort { (first.firstIndex(of: $0.id) ?? 0) < (first.firstIndex(of: $1.id) ?? 0) }
         return o
     }
 
@@ -578,13 +586,11 @@ struct SchemaTablePicker: View {
                 let o = offer
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if let t = o.first {
-                            row(t, dimmed: false)
-                            if !o.others.isEmpty { Divider().padding(.vertical, 4) }
-                        }
+                        ForEach(o.first, id: \.id) { row($0, dimmed: false) }
+                        if !o.first.isEmpty, !o.others.isEmpty { Divider().padding(.vertical, 4) }
                         ForEach(o.others, id: \.id) { row($0, dimmed: false) }
                         if !o.apart.isEmpty {
-                            if o.first != nil || !o.others.isEmpty { Divider().padding(.vertical, 4) }
+                            if !o.first.isEmpty || !o.others.isEmpty { Divider().padding(.vertical, 4) }
                             Text(verbatim: L("No path joins these to the other table")).font(.caption).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6).padding(.bottom, 2)
                             ForEach(o.apart, id: \.id) { row($0, dimmed: true) }
