@@ -3211,12 +3211,18 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 - `Summary.make` (Core/Summary.swift) works on the rows the grid already holds, never on the server: one or two
   to four columns down, none to two across, and one to four values (the row count, or Count / Count distinct / Sum /
   Average / Minimum / Maximum of a column). A table tab's summary is of its page; the pane says so when the page is not everything.
+- More than `SummaryModel.inline` rows are summarised off the main thread: the pane keeps the last summary under a
+  `RunningOverlay` (Cancel goes back to the grid), and a summary no longer wanted is cancelled.
 - A column is treated as dates only when every value in it starts `yyyy-mm-dd`; then it is grouped by year, quarter,
   month or day. Numbers are plain decimal texts, summed as `Decimal`. Nothing here depends on the driver's types.
 - Until the person chooses, `SummarySpec.suggested` picks the first date column (else the text column with the fewest
   values) and the sum of the first number column that is not a key (else the row count).
 - The pivot is drawn by `DataGrid` (`SummaryFormat.grid`): with several columns down, a group's name is written on
   its first row only; totals are the last row and the last columns (one per value).
+- A click on a pivot's column title orders its rows by that column (`SummaryModel.pivotSort`, applied in
+  `SummaryFormat.grid`): names or values, rows with no value last, the totals row always last, and every row then
+  carries its group's names. Without a click the arrow sits on the title the Order pop-up follows. Changing the
+  summary or the Order pop-up clears the click. The chart keeps the Order pop-up's order.
 - The pane asks its window for no room of its own (a fixed ideal size, no minimum, its note two lines at most): a
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
 - The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),

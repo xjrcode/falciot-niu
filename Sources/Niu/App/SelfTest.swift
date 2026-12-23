@@ -45,6 +45,8 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "summary" {
             SelfTestSummary.run(check)
             SelfTestSummary.sizes(check)
+            SelfTestSummary.background(check)
+            SelfTestSummary.pivotOrder(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }

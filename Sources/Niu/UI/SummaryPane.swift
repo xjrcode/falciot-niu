@@ -28,11 +28,19 @@ final class SummaryModel {
     var chart: SummaryChartKind?
     /// The stretch marked on the chart: its categories, by index.
     var marked: ClosedRange<Int>?
+    /// The pivot's column whose title was clicked: its rows are in that column's order (nil: the spec's own order).
+    var pivotSort: GridSort?
 
     private struct Key: Equatable {
         var version: Int, rowSet: Int, count: Int, columns: [String], spec: SummarySpec
     }
     @ObservationIgnored private var made: (key: Key, summary: Summary)?
+    /// More rows than this are summarised off the main thread (a couple of million take seconds).
+    static let inline = 50_000
+    /// When the summary being worked out off the main thread was begun; nil: none is.
+    private(set) var working: Date?
+    @ObservationIgnored private var pending: Key?
+    @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var guess: (columns: [String], count: Int, spec: SummarySpec)?
 
     func spec(for data: GridData) -> SummarySpec {
@@ -49,9 +57,38 @@ final class SummaryModel {
         let names = data.columns.map(\.name)
         let key = Key(version: data.version, rowSet: data.rowSet, count: data.rows.count, columns: names, spec: spec(for: data))
         if let made, made.key == key { return made.summary }
-        let s = Summary.make(columns: names, rows: data.rows, spec: key.spec)
-        made = (key, s)
-        return s
+        guard data.rows.count > Self.inline else {
+            let s = Summary.make(columns: names, rows: data.rows, spec: key.spec)
+            made = (key, s)
+            return s
+        }
+        // Meanwhile: the summary there was of these columns (the pane says it is working), else nothing.
+        if pending != key { start(key, rows: data.rows) }
+        return made.flatMap { $0.key.columns == names ? $0.summary : nil } ?? Summary()
+    }
+
+    private func start(_ key: Key, rows: [[Cell]]) {
+        pending = key
+        task?.cancel()
+        task = Task { [weak self] in
+            // Not from inside the body that asked: what the pane watches changes after it.
+            await Task.yield()
+            guard let self, self.pending == key else { return }
+            if self.working == nil { self.working = Date() }
+            let s = await Task.detached(priority: .userInitiated) { Summary.make(columns: key.columns, rows: rows, spec: key.spec) }.value
+            guard !Task.isCancelled, self.pending == key else { return }
+            self.made = (key, s)
+            self.pending = nil
+            self.working = nil
+        }
+    }
+
+    /// Stops the summary being worked out and goes back to the grid.
+    func cancel() {
+        task?.cancel(); task = nil
+        pending = nil
+        working = nil
+        view = .grid
     }
 }
 
@@ -79,7 +116,9 @@ enum SummaryFormat {
 
     /// The pivot as a grid: the groups down first (a group's name is written on its first row only), one column per
     /// group across and their total, and the totals in the last row.
-    static func grid(_ s: Summary, version: Int) -> GridData {
+    /// `sort`: a column of this grid to put the rows in order by (every row then carries its names; the totals stay
+    /// last). `byValue`: without `sort`, the rows are in the order of their first value, largest first, not by name.
+    static func grid(_ s: Summary, version: Int, sort: GridSort? = nil, byValue: Bool = false) -> GridData {
         var names = s.rowTitles
         var used = Set(names)
         func unique(_ n: String) -> String {
@@ -99,10 +138,34 @@ enum SummaryFormat {
         var rows: [[Cell]] = []
         rows.reserveCapacity(s.rows.count + 1)
         var previous: [String] = []
-        for r in s.rows {
+        var ordered = s.rows
+        let sort = sort.flatMap { $0.column < names.count ? $0 : nil }
+        if let sort {
+            let c = sort.column
+            func value(_ r: Summary.Row) -> Decimal? {
+                let i = c - lead
+                return i < r.values.count ? r.values[i] : (i - r.values.count < r.totals.count ? r.totals[i - r.values.count] : nil)
+            }
+            // Stable, so rows that are equal there keep the order they had; rows with no value last either way.
+            ordered = s.rows.enumerated().sorted { a, b in
+                if c < lead {
+                    let x = a.element.labels[c], y = b.element.labels[c]
+                    if x != y { return sort.ascending ? Summary.before(x, y) : Summary.before(y, x) }
+                } else {
+                    let x = value(a.element), y = value(b.element)
+                    if x != y {
+                        guard let x else { return false }
+                        guard let y else { return true }
+                        return sort.ascending ? x < y : x > y
+                    }
+                }
+                return a.offset < b.offset
+            }.map(\.element)
+        }
+        for r in ordered {
             // A group's name on its first row only: blank while everything before it is as in the row above.
             var labels = r.labels
-            for i in 0..<max(0, labels.count - 1) {
+            for i in 0..<(sort == nil ? max(0, labels.count - 1) : 0) {
                 guard i < previous.count, previous[i] == r.labels[i] else { break }
                 labels[i] = ""
             }
@@ -115,6 +178,9 @@ enum SummaryFormat {
         var g = GridData(columns: names.map { ColumnInfo(name: $0) }, rows: rows, version: version)
         g.metadata = true
         g.numberColumns = Set(lead..<names.count)
+        // The title that carries the arrow: the clicked one, else the one the spec's order follows.
+        g.sorted = sort ?? (byValue ? GridSort(column: lead + (across ? s.columnKeys.count * s.valueTitles.count : 0), ascending: false)
+                                    : GridSort(column: 0, ascending: true))
         return g
     }
 }
@@ -238,15 +304,22 @@ struct SummaryPane: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 Divider()
             }
-            if summary.rows.isEmpty {
+            if summary.rows.isEmpty, model.working != nil {
+                Color.clear
+            } else if summary.rows.isEmpty {
                 Text(verbatim: L("Nothing to summarise")).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let plot {
                 SummaryChart(plot: plot, kind: kind, valueTitle: summary.valueTitle, dates: summary.datesDown,
                              marked: $model.marked, chosen: drill.map { d in { chosen(plot, $0, summary: summary, spec: spec, drill: d) } }, open: drill?.open)
             } else {
-                DataGrid(data: SummaryFormat.grid(summary, version: stamp(spec)), selectableCells: true, showRowNumbers: false, actions: actions)
+                DataGrid(data: SummaryFormat.grid(summary, version: stamp(spec), sort: model.pivotSort, byValue: spec.sort == .value),
+                         selectableCells: true, showRowNumbers: false,
+                         callbacks: GridCallbacks(onSort: { c, asc in model.pivotSort = GridSort(column: c, ascending: asc) }), actions: actions)
                     .widths(widthKey, persist: false)
             }
+        }
+        .overlay {
+            if model.working != nil { RunningOverlay(started: model.working, what: L("Summarising the rows…")) { model.cancel() } }
         }
         // Whatever the summary holds, the pane asks its window for nothing: it is drawn in the room the tab has.
         .frame(minWidth: 0, idealWidth: 400, maxWidth: .infinity, minHeight: 0, idealHeight: 300, maxHeight: .infinity)
@@ -258,6 +331,7 @@ struct SummaryPane: View {
         h.combine(data.version); h.combine(data.rowSet); h.combine(data.rows.count)
         h.combine(spec.rows); h.combine(spec.columns); h.combine(spec.values)
         h.combine(spec.dates); h.combine(spec.sort)
+        h.combine(model.pivotSort?.column); h.combine(model.pivotSort?.ascending)
         return h.finalize()
     }
 
@@ -295,6 +369,8 @@ struct SummaryPane: View {
         var s = model.spec(for: data)
         change(&s)
         model.chosen = s
+        // Another summary, or the order chosen in the bar: the clicked title no longer says the order.
+        model.pivotSort = nil
     }
 
     private func holdsNumbers(_ name: String) -> Bool {

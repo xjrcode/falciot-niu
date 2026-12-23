@@ -20,6 +20,56 @@ enum SelfTestSummary {
         }
     }
 
+    /// A click on a pivot's column title puts its rows in that column's order.
+    @MainActor
+    static func pivotOrder(_ check: (Bool, String) -> Void) {
+        let rows: [[Cell]] = [["North", "Lamp", "2"], ["North", "Desk", "9"], ["South", "Lamp", "4"], ["East", "Desk", "1"], ["East", "Lamp", nil]]
+        let s = Summary.make(columns: ["store", "item", "qty"], rows: rows, spec: SummarySpec(rows: ["store"], column: "item", value: "qty", function: .sum))
+        func first(_ sort: GridSort?, byValue: Bool = false) -> [String] {
+            SummaryFormat.grid(s, version: 1, sort: sort, byValue: byValue).rows.map { $0[0] ?? "" }
+        }
+        // Columns: store, Desk, Lamp, Total.
+        let plain = SummaryFormat.grid(s, version: 1)
+        check(first(nil) == ["East", "North", "South", L("Total")] && plain.sorted == GridSort(column: 0, ascending: true)
+              && SummaryFormat.grid(s, version: 1, byValue: true).sorted == GridSort(column: 3, ascending: false),
+              "pivot order: without a click the arrow is on the title the summary's own order follows")
+        check(first(GridSort(column: 0, ascending: false)) == ["South", "North", "East", L("Total")]
+              && first(GridSort(column: 3, ascending: false)) == ["North", "South", "East", L("Total")]
+              && first(GridSort(column: 3, ascending: true)) == ["East", "South", "North", L("Total")],
+              "pivot order: a clicked title orders the rows by its names or its values, the totals last")
+        check(first(GridSort(column: 1, ascending: true)) == ["East", "North", "South", L("Total")]
+              && first(GridSort(column: 1, ascending: false)) == ["North", "East", "South", L("Total")]
+              && first(GridSort(column: 9, ascending: true)) == first(nil),
+              "pivot order: rows with no value there come last either way; a column that is not there orders nothing")
+        let two = Summary.make(columns: ["store", "item", "qty"], rows: rows, spec: SummarySpec(rows: ["store", "item"], value: "qty", function: .sum))
+        check(SummaryFormat.grid(two, version: 1).rows.map { $0[0] ?? "" } == ["East", "", "North", "", "South", L("Total")]
+              && SummaryFormat.grid(two, version: 1, sort: GridSort(column: 2, ascending: false)).rows.map { $0[0] ?? "" } == ["North", "South", "North", "East", "East", L("Total")],
+              "pivot order: ordered by a clicked title, every row carries its group's name")
+    }
+
+    /// Many rows are summarised off the main thread: the pane is given what there was, then the summary.
+    @MainActor
+    static func background(_ check: (Bool, String) -> Void) {
+        var rows: [[Cell]] = []
+        for i in 0..<(SummaryModel.inline + 10_000) { rows.append(["store \(i % 7)", "\(i % 5)"]) }
+        let data = GridData(columns: ["store", "qty"].map { ColumnInfo(name: $0) }, rows: rows, version: 1)
+        let m = SummaryModel()
+        m.view = .pivot
+        m.chosen = SummarySpec(rows: ["store"], value: "qty", function: .sum)
+        let first = m.summary(of: data)
+        let done: Bool? = SelfTestBackup.wait(20) {
+            for _ in 0..<1500 where m.summary(of: data).rows.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+            return m.working == nil
+        }
+        let want = Summary.make(columns: ["store", "qty"], rows: rows, spec: m.chosen)
+        check(first.rows.isEmpty && done == true && m.summary(of: data).rows == want.rows && want.rows.count == 7,
+              "summary: many rows are summarised off the main thread, and the pane gets the same summary")
+        m.chosen = SummarySpec(rows: ["qty"])
+        let stale = m.summary(of: data)
+        m.cancel()
+        check(stale.rows == want.rows && m.view == .grid && m.working == nil, "summary: while another is worked out the last one stays, and Cancel goes back to the grid")
+    }
+
     static func run(_ check: (Bool, String) -> Void) {
         let columns = ["id", "day", "store", "item", "qty", "price"]
         let rows: [[Cell]] = [

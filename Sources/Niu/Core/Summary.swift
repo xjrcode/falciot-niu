@@ -212,7 +212,9 @@ struct Summary: Sendable {
         var colIndex: [String: Int] = [:], colLabels: [String] = [], colParts: [[String]] = []
         var cells: [[Int: [Tally]]] = [], rowTally: [[Tally]] = [], colTally: [[Tally]] = [], grand = empty
         if across.isEmpty { colLabels = [""]; colParts = [[]]; colTally = [empty] }
-        for r in rows {
+        for (n, r) in rows.enumerated() {
+            // Worked out in a task for many rows: one that is cancelled stops here, with nothing.
+            if n & 0x3FFF == 0x3FFF, Task.isCancelled { return Summary() }
             let key = down.map { label(r, $0) }
             let ri: Int
             if let i = rowIndex[key] { ri = i } else {
