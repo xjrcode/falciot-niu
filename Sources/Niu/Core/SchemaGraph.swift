@@ -17,10 +17,17 @@ struct SchemaRelation: Hashable, Sendable, Identifiable {
     var to: TableRef
     var refColumns: [String]
     var origin: Origin = .declared
+    /// The table that holds the key is a part of the one it references (an order's lines): the key is in its own
+    /// primary key, or the source says the parent contains it. Among paths of one length, one through such a
+    /// relation comes first.
+    var owned = false
 
     var id: String {
         [from.id, name, columns.joined(separator: ","), to.id, refColumns.joined(separator: ",")].joined(separator: "\u{1f}")
     }
+    /// The key as `table.column` of the table that holds it; a relation whose columns the source does not give (an
+    /// API's navigation property without a constraint): `table · name`.
+    var keyTitle: String { columns.isEmpty ? from.id + " · " + name : ForeignKey.describe(from, columns) }
     var isSelfReference: Bool { from.id == to.id }
 
     /// Columns that say who touched a row (`created_by`, `updatedBy`, `modified_by_id`…): nearly every table has them
@@ -78,12 +85,15 @@ struct SchemaGraph: Sendable {
     init() {}
 
     /// `tables`: the tables the database lists (in the order they are offered); the tables a key names that are not
-    /// among them (another schema) are added after them. A key read twice is kept once.
-    init(tables: [TableRef], foreignKeys: [ForeignKey]) {
+    /// among them (another schema) are added after them. A key read twice is kept once. `owned`: the ids of the keys
+    /// whose table is a part of the one referenced (`SchemaRelation.owned`). `bare`: keys without columns are
+    /// relations too (an API's; in a SQL catalog such a row is a broken one and is left out).
+    init(tables: [TableRef], foreignKeys: [ForeignKey], owned: Set<String> = [], bare: Bool = false) {
         for t in tables { add(t) }
         var seen = Set<String>()
-        for fk in foreignKeys where !fk.columns.isEmpty && fk.columns.count == fk.refColumns.count {
-            let r = SchemaRelation(name: fk.name, from: fk.table, columns: fk.columns, to: fk.refTable, refColumns: fk.refColumns)
+        for fk in foreignKeys where (bare || !fk.columns.isEmpty) && fk.columns.count == fk.refColumns.count {
+            var r = SchemaRelation(name: fk.name, from: fk.table, columns: fk.columns, to: fk.refTable, refColumns: fk.refColumns)
+            r.owned = owned.contains(fk.id)
             guard seen.insert(r.id).inserted else { continue }
             let a = add(fk.table), b = add(fk.refTable)
             let i = relations.count
@@ -209,6 +219,23 @@ struct SchemaGraph: Sendable {
 
     // MARK: paths
 
+    /// The tables a path can reach from `id`: those at most `maxDepth` relations away, in either direction (the
+    /// limit of `paths`). Find Path offers these.
+    func reachable(from id: String, maxDepth: Int = 6) -> Set<String> {
+        guard let s = indexOf[id] else { return [] }
+        var dist = [s: 0]
+        var queue = [s], head = 0
+        while head < queue.count {
+            let u = queue[head]; head += 1
+            guard let d = dist[u], d < maxDepth else { continue }
+            for st in adjacency[u] {
+                let v = target(st)
+                if dist[v] == nil { dist[v] = d + 1; queue.append(v) }
+            }
+        }
+        return Set(dist.keys.filter { $0 != s }.map { tables[$0].id })
+    }
+
     /// The table indices a path goes through, its start first.
     func tables(on p: SchemaPath) -> [Int] {
         var out = [p.start]
@@ -277,20 +304,30 @@ struct SchemaGraph: Sendable {
         return (Array(found.prefix(limit)), truncated)
     }
 
-    /// A path's length, plus half a relation for every audit column on the way (`SchemaRelation.isAudit`) and a
-    /// quarter for every hub it goes through: among paths of one length, the plainest comes first.
+    /// A path's length, adjusted so that among paths of one length the one most likely meant comes first:
+    /// - half a relation more for every audit column on the way (`SchemaRelation.isAudit`), a quarter for every hub;
+    /// - more for every table the path only turns round at: reached by a key and left by another table's key to it
+    ///   (orders → salespeople ← items). The two tables merely share a value there, and the more tables point at it
+    ///   the less it says (0.2, plus 0.04 per table that references it, up to 20). Going through a table that holds
+    ///   both keys (orders ← lines → items) costs nothing: that table is what joins them;
+    /// - 0.3 less for every relation to the table a row is a part of (`SchemaRelation.owned`).
     func cost(_ p: SchemaPath) -> Double {
         var c = Double(p.steps.count)
-        for s in p.steps where relations[s.relation].isAudit { c += 0.5 }
+        for s in p.steps {
+            if relations[s.relation].isAudit { c += 0.5 }
+            if relations[s.relation].owned { c -= 0.3 }
+        }
         for i in tables(on: p).dropFirst().dropLast() where adjacency[i].count > Self.hubDegree { c += 0.25 }
+        for (a, b) in zip(p.steps, p.steps.dropFirst()) where a.forward && !b.forward {
+            let referencing = adjacency[target(a)].reduce(0) { $0 + ($1.forward ? 0 : 1) }
+            c += 0.2 + 0.04 * Double(min(referencing, 20))
+        }
         return c
     }
 
     /// The key each step of a path follows, as `table.column` of the table that holds it (`orders.customer_id`; a
     /// composite key: `shipments.(order_id, line_no)`).
-    func keys(of p: SchemaPath) -> [String] {
-        p.steps.map { ForeignKey.describe(relations[$0.relation].from, relations[$0.relation].columns) }
-    }
+    func keys(of p: SchemaPath) -> [String] { p.steps.map { relations[$0.relation].keyTitle } }
 
     /// `orders → customers`, with the key's columns when two paths go through the same tables:
     /// `orders (billing_customer_id) → customers`.
@@ -298,7 +335,7 @@ struct SchemaGraph: Sendable {
         var out = tables[p.start].id
         for s in p.steps {
             let r = relations[s.relation]
-            let cols = columns ? " (" + r.columns.joined(separator: ", ") + ")" : ""
+            let cols = columns ? " (" + (r.columns.isEmpty ? r.name : r.columns.joined(separator: ", ")) + ")" : ""
             out += s.forward ? cols + " → " + tables[target(s)].id : " ← " + tables[target(s)].id + cols
         }
         return out
@@ -401,10 +438,8 @@ enum SchemaLayout {
             return cx
         }
 
-        for id in byLevel[0] ?? [] {
-            origin[id] = CGPoint(x: -nodeWidth / 2, y: -height(id) / 2)
-            centre[id] = 0
-        }
+        // The focused table in the middle; should a level 0 ever hold more, they are stacked, never one over another.
+        _ = stack((byLevel[0] ?? []).sorted { $0.localizedStandardCompare($1) == .orderedAscending }, x: -nodeWidth / 2, direction: 1)
         for direction in [-1, 1] {
             var x = CGFloat(direction) * (nodeWidth / 2 + columnGap)
             var level = direction

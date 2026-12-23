@@ -78,7 +78,7 @@ enum SelfTestSchemaGraph {
         let found = g.paths(from: "customers", to: "products")
         check(found.paths.count == 2 && !found.truncated
               && g.describe(found.paths[0]) == "customers ← orders (customer_id) ← order_items (order_id) (product_id) → products"
-              && found.paths[0].cost == 3 && found.paths[1].cost == 4
+              && found.paths[0].cost == 3 && abs(found.paths[1].cost - 4.28) < 0.001
               && g.describe(found.paths[1], columns: false) == "customers ← orders → users ← products",
               "schema map: the plain path comes before the one through audit columns (\(found.paths.map { g.describe($0) }))")
         check(g.tables(on: found.paths[0]).map { g.tables[$0].id } == ["customers", "orders", "order_items", "products"],
@@ -294,6 +294,25 @@ enum SelfTestSchemaGraph {
         m.pathTo = "notes"
         m.findPaths()
         check(m.paths.isEmpty && m.pathIndex == nil && m.showPaths, "schema map model: no path to an unrelated table")
+        m.setPath(from: "customers")
+        m.setPath(to: "notes")
+        check(m.pathTo == "notes" && m.pathFrom == nil && !m.showPaths, "schema map model: picking an end out of reach starts a new pair")
+        m.setPath(from: "customers"); m.setPath(to: "products")
+        m.viewSize = CGSize(width: 420, height: 300)
+        m.columnMode = .all
+        m.fit()
+        let boxes = m.visible.compactMap { m.frame(of: $0) }
+        var piled = false
+        for (i, a) in boxes.enumerated() { for b in boxes.dropFirst(i + 1) where a.intersects(b) { piled = true } }
+        check(m.showPaths && m.compact && m.scale < SchemaMapModel.detailScale && !piled && boxes.allSatisfy { $0.height == SchemaLayout.headerHeight }
+              && boxes.allSatisfy { $0.maxX * m.scale + m.offset.x <= 420 && $0.minX * m.scale + m.offset.x >= 0 },
+              "schema map model: a path too big for its columns is seen whole as names, each box as tall as a name (\(m.scale))")
+        m.zoom(by: 1 / m.scale)
+        check(!m.compact && (m.frame(of: "orders")?.height ?? 0) > SchemaLayout.headerHeight, "schema map model: zooming in brings the columns back")
+        m.columnMode = .keys
+        m.viewSize = CGSize(width: 1000, height: 700)
+        m.pathTo = "notes"
+        m.findPaths()
         m.closePaths()
         check(!m.showPaths && m.shownPath == nil, "schema map model: the paths close")
         m.setFocus("categories")
@@ -338,7 +357,7 @@ enum SelfTestSchemaGraph {
 
         // An API's map: its relations and columns from the metadata it holds, and no SQL for a path.
         guard let catalog = graphCatalog else { check(false, "schema map api: the GraphQL fixture"); return }
-        let api = SchemaMapSource(keys: { _ in GraphQLAPI.foreignKeys(catalog) },
+        let api = SchemaMapSource(keys: { _ in SchemaMapSource.Keys(keys: GraphQLAPI.foreignKeys(catalog)) },
                                   columns: { t in (catalog.columns[t.name] ?? []).map { ColumnDef(name: $0.name, type: $0.type, nullable: true, isPrimaryKey: $0.name == "id", extra: "") } },
                                   dialect: nil)
         let a = SchemaMapModel(session: small, source: api, space: nil, focus: "orders")
@@ -366,6 +385,125 @@ enum SelfTestSchemaGraph {
         return GraphQLAPI.Schema(json: ["__schema": ["queryType": ["name": "Query"], "types": types]] as [String: Any]).map { GraphQLAPI.Catalog(schema: $0) }
     }
 
+    /// An invented `$metadata` shaped as a published page with its lines: an order contains its lines, a line names its
+    /// order by the document number (part of its own key) and, in another column, the order it was made from; orders
+    /// and items both name a seller; notes belong to an order through a collection that names no property.
+    static let documentsXML = """
+    <?xml version="1.0" encoding="utf-8"?>
+    <edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+      <edmx:DataServices>
+        <Schema Namespace="D" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+          <EntityType Name="order">
+            <Key><PropertyRef Name="no"/></Key>
+            <Property Name="no" Type="Edm.String" Nullable="false"/>
+            <Property Name="sellerCode" Type="Edm.String"/>
+            <NavigationProperty Name="lines" Type="Collection(D.line)" ContainsTarget="true"/>
+            <NavigationProperty Name="notes" Type="Collection(D.note)"/>
+            <NavigationProperty Name="sellerLink" Type="Collection(D.seller)">
+              <ReferentialConstraint Property="sellerCode" ReferencedProperty="code"/>
+            </NavigationProperty>
+          </EntityType>
+          <EntityType Name="line">
+            <Key><PropertyRef Name="documentNo"/><PropertyRef Name="lineNo"/></Key>
+            <Property Name="documentNo" Type="Edm.String" Nullable="false"/>
+            <Property Name="lineNo" Type="Edm.Int32" Nullable="false"/>
+            <Property Name="madeFromNo" Type="Edm.String"/>
+            <Property Name="itemNo" Type="Edm.String"/>
+            <NavigationProperty Name="madeFromLink" Type="Collection(D.order)">
+              <ReferentialConstraint Property="madeFromNo" ReferencedProperty="no"/>
+            </NavigationProperty>
+            <NavigationProperty Name="documentLink" Type="Collection(D.order)">
+              <ReferentialConstraint Property="documentNo" ReferencedProperty="no"/>
+            </NavigationProperty>
+            <NavigationProperty Name="itemLink" Type="Collection(D.item)">
+              <ReferentialConstraint Property="itemNo" ReferencedProperty="no"/>
+            </NavigationProperty>
+          </EntityType>
+          <EntityType Name="item">
+            <Key><PropertyRef Name="no"/></Key>
+            <Property Name="no" Type="Edm.String" Nullable="false"/>
+            <Property Name="sellerCode" Type="Edm.String"/>
+            <NavigationProperty Name="seller" Type="D.seller">
+              <ReferentialConstraint Property="sellerCode" ReferencedProperty="code"/>
+            </NavigationProperty>
+            <NavigationProperty Name="stock" Type="Collection(D.stock)">
+              <ReferentialConstraint Property="no" ReferencedProperty="itemNo"/>
+            </NavigationProperty>
+          </EntityType>
+          <EntityType Name="seller">
+            <Key><PropertyRef Name="code"/></Key>
+            <Property Name="code" Type="Edm.String" Nullable="false"/>
+          </EntityType>
+          <EntityType Name="note">
+            <Key><PropertyRef Name="id"/></Key>
+            <Property Name="id" Type="Edm.Guid" Nullable="false"/>
+          </EntityType>
+          <EntityType Name="stock">
+            <Key><PropertyRef Name="id"/></Key>
+            <Property Name="id" Type="Edm.Guid" Nullable="false"/>
+            <Property Name="itemNo" Type="Edm.String"/>
+          </EntityType>
+          <EntityContainer Name="default">
+            <EntitySet Name="orders" EntityType="D.order"/>
+            <EntitySet Name="lines" EntityType="D.line"/>
+            <EntitySet Name="items" EntityType="D.item"/>
+            <EntitySet Name="sellers" EntityType="D.seller"/>
+            <EntitySet Name="notes" EntityType="D.note"/>
+            <EntitySet Name="stock" EntityType="D.stock"/>
+          </EntityContainer>
+        </Schema>
+      </edmx:DataServices>
+    </edmx:Edmx>
+    """
+
+    /// How a `$metadata`'s navigation properties become relations, and which path comes first among those of one length.
+    static func documents(_ check: (Bool, String) -> Void) {
+        guard let csdl = CSDL.parse(Data(documentsXML.utf8)) else { check(false, "schema map odata: the documents fixture"); return }
+        let found = BusinessCentralDriver.relations(in: csdl, webServices: false)
+        func key(_ from: String, _ cols: [String], _ to: String, _ ref: [String]) -> ForeignKey? {
+            found.keys.first { $0.table.name == from && $0.columns == cols && $0.refTable.name == to && $0.refColumns == ref }
+        }
+        let document = key("lines", ["documentNo"], "orders", ["no"]), madeFrom = key("lines", ["madeFromNo"], "orders", ["no"])
+        check(document != nil && madeFrom != nil && key("lines", ["itemNo"], "items", ["no"]) != nil && key("orders", ["sellerCode"], "sellers", ["code"]) != nil
+              && key("items", ["sellerCode"], "sellers", ["code"]) != nil,
+              "schema map odata: a constraint's Property is the declaring type's, a collection's too (\(found.keys.map(\.sourcePlace)))")
+        check(key("stock", ["itemNo"], "items", ["no"]) != nil && key("items", ["no"], "stock", ["itemNo"]) == nil,
+              "schema map odata: a collection constrained on the declaring type's own key is a key of the other table")
+        let bare = found.keys.filter { $0.columns.isEmpty }
+        check(bare.count == 1 && bare[0].table.name == "notes" && bare[0].refTable.name == "orders" && bare[0].name == "notes"
+              && !found.keys.contains { $0.table.name == "orders" && $0.refTable.name == "lines" } && found.bare,
+              "schema map odata: a collection that names no property is a relation without columns, unless one is known (\(bare.map(\.sourceTitle)))")
+        check(found.owned == Set([document?.id].compactMap { $0 }),
+              "schema map odata: the key that is part of its table's own key is the one to its parent (\(found.owned.count))")
+
+        let g = SchemaGraph(tables: csdl.targets(webServices: false).map { TableRef(schema: nil, name: $0.name, kind: .table) },
+                            foreignKeys: found.keys, owned: found.owned, bare: found.bare)
+        let ways = g.paths(from: "orders", to: "items").paths
+        check(ways.count == 3 && ways.allSatisfy { $0.steps.count == 2 }
+              && g.keys(of: ways[0]) == ["lines.documentNo", "lines.itemNo"] && g.keys(of: ways[1]) == ["lines.madeFromNo", "lines.itemNo"]
+              && g.describe(ways[2], columns: false) == "orders → sellers ← items" && ways[0].cost < ways[1].cost && ways[1].cost < ways[2].cost,
+              "schema map: among paths of one length, the lines' own key first and the shared lookup last (\(ways.map { g.keys(of: $0) }))")
+        let toNotes = g.paths(from: "notes", to: "orders").paths
+        check(toNotes.count == 1 && g.keys(of: toNotes[0]) == ["notes · notes"] && g.describe(toNotes[0]) == "notes (notes) → orders",
+              "schema map: a relation without columns is followed and named by its property")
+        check(SchemaGraph(tables: [], foreignKeys: found.keys).relations.count == found.keys.count - 1,
+              "schema map: a key without columns is no relation where the source does not say so")
+
+        // What Find Path offers: the tables within reach of the other end, the map's own table first.
+        check(g.reachable(from: "orders") == ["lines", "items", "sellers", "notes", "stock"] && g.reachable(from: "orders", maxDepth: 1) == ["lines", "sellers", "notes"]
+              && g.reachable(from: "nope").isEmpty && SelfTestSchemaGraph.shop().reachable(from: "orders").contains("shipments")
+              && !SelfTestSchemaGraph.shop().reachable(from: "orders").contains("settings"),
+              "schema map: the tables a path can reach (\(g.reachable(from: "orders").sorted()))")
+        let shop = SelfTestSchemaGraph.shop()
+        let offer = SchemaTablePicker.offer(shop.tables, query: "", first: "orders", reach: shop.reachable(from: "customers"))
+        check(offer.first?.id == "orders" && !offer.others.contains { $0.id == "orders" } && offer.others.first?.id == "order_items"
+              && Set(offer.apart.map(\.id)) == ["customers", "employees", "settings"] && offer.top?.id == "orders",
+              "schema map: a list offers the map's table, then the ones in reach, and apart the ones no path joins (\(offer.apart.map(\.id)))")
+        let free = SchemaTablePicker.offer(shop.tables, query: "ord", first: "settings", reach: nil)
+        check(free.first == nil && free.others.map(\.id) == ["orders", "order_items"] && free.apart.isEmpty,
+              "schema map: with no other end every table is offered, a search narrows the list")
+    }
+
     /// The relations an API's metadata gives, whole: a GraphQL schema's and a `$metadata`'s.
     static func sources(_ check: (Bool, String) -> Void) {
         if let c = graphCatalog {
@@ -377,11 +515,12 @@ enum SelfTestSchemaGraph {
             check(g.layers().loose == ["warehouses"] && g.layers().levels.map(\.id) == ["customers", "orders"], "schema map graphql: its tables in layers")
         } else { check(false, "schema map graphql: the fixture") }
         if let csdl = CSDL.parse(Data(SelfTestBusinessCentral.metadata.utf8)) {
-            let keys = BusinessCentralDriver.foreignKeys(in: csdl, webServices: false)
+            let keys = BusinessCentralDriver.relations(in: csdl, webServices: false).keys
             check(keys.contains { $0.table.name == "salesOrders" && $0.columns == ["customerId"] && $0.refTable.name == "customers" && $0.refColumns == ["id"] }
                   && !keys.contains { $0.table.name == "customers" },
-                  "schema map odata: a navigation property that names its key is a relation, a collection is not (\(keys.map(\.name)))")
+                  "schema map odata: a navigation property that names its key is a relation; its collection the other way is the same one (\(keys.map(\.name)))")
         } else { check(false, "schema map odata: the $metadata fixture") }
+        documents(check)
         check(SchemaMapSource.available(.postgres, sql: true, api: false) && SchemaMapSource.available(.graphql, sql: false, api: true)
               && SchemaMapSource.available(.businesscentral, sql: false, api: true) && SchemaMapSource.available(.odata, sql: false, api: true)
               && !SchemaMapSource.available(.openapi, sql: false, api: true) && !SchemaMapSource.available(.csv, sql: true, api: false)

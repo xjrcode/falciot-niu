@@ -3234,6 +3234,14 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   target's key (`BusinessCentralDriver.foreignKeys(in:webServices:)`), a GraphQL schema's `<field>.id` columns whose
   type a table lists (`GraphQLAPI.foreignKeys`). Its tables are the ones the sidebar lists. A path is listed and
   drawn, with no SQL.
+- A `$metadata`'s relations (`BusinessCentralDriver.relations(in:webServices:)`), between each type's first entity
+  set: a single-valued navigation property references its target on the properties its `ReferentialConstraint`
+  names (`Property` is the declaring type's, `ReferencedProperty` the target's), or on `<navigation>Id`. A collection
+  with a constraint is read the same way, unless `Property` is the declaring type's own key and the other is not the
+  target's: then the target holds the key. A collection that names no property (an order's lines) is a relation
+  from the target, without columns unless one from the target is already known; so is a single-valued one that
+  names none. A relation whose columns are part of its own table's key is owned (the row is a part of the one it
+  references); so are the relations to a type that contains the table (`ContainsTarget`) when none is so marked.
 
 - `ForeignKeyCatalog.loadAll` reads every foreign key of the database in one catalog query (SQLite two; BigQuery the
   dataset on screen); `SchemaGraph` (Core/SchemaGraph.swift) makes the graph: a relation per key, each followed in both
@@ -3251,7 +3259,9 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   relation in rows underneath. The same cap of tables. A database of at most `SchemaMapModel.wholeUpTo` tables opens
   whole when the map is opened without a table; focusing a table goes back to the focus view.
 - Zoom to Fit (and every fit the map does by itself) does not go below `detailScale` while tables show columns: the
-  map then starts at its top-left corner and the rest is a scroll away. With Columns at None, or a path on show, it fits everything.
+  map then starts at its top-left corner and the rest is a scroll away. With Columns at None it fits everything; so
+  does a path on show. Below `detailScale` the map is `compact`: every table is its name alone in a box as tall as a
+  name, and the map is laid out for that (again when the zoom crosses the scale).
   The canvas clips to its own bounds (`clipsToBounds`: a view draws past them by default).
 - Find Path's From and To lists offer first the table the map is on (the focused one; in the whole view the
   selected one).
@@ -3259,8 +3269,13 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   comes on the map. Below `SchemaMapModel.detailScale` every table draws its name alone. A relation leaves the key's
   column with a crow's foot and arrives at the referenced column with a bar.
 - Find Path: `SchemaGraph.paths` lists the simple paths between two tables, at most six relations long: the shortest
-  length first, then up to two relations more, twelve at most, cheapest first (length, plus half a relation per audit
-  column such as `created_by`, plus a quarter per hub). The one picked is drawn on the map and `SchemaJoin.sql`
+  length first, then up to two relations more, twelve at most, cheapest first (`SchemaGraph.cost`): the length; half
+  a relation more per audit column such as `created_by`; a quarter per hub; 0.2 plus 0.04 per table that references
+  it (up to 20) for every table the path only turns round at, reached by a key and left by another table's key to it
+  (two tables that merely share a salesperson), while a table that holds both keys (an order's lines between the
+  order and the item) costs nothing; 0.3 less per owned relation. From and To offer each other's reach
+  (`SchemaGraph.reachable`, the same six relations): the map's table first, a line, the tables in reach by name, and
+  under a second line, dimmed, the ones no path joins; picking one of those clears the other end. The one picked is drawn on the map and `SchemaJoin.sql`
   writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
   LEFT JOIN and so is every join after it.
 - Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`,

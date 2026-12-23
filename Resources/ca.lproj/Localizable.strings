@@ -2733,3 +2733,4 @@
 "Whole Schema" = "Tot l'esquema";
 "One table with the tables around it, or every table of the database" = "Una taula amb les taules que l'envolten, o totes les taules de la base de dades";
 "only the first %d" = "només les primeres %d";
+"No path joins these to the other table" = "Cap camí les uneix amb l'altra taula";

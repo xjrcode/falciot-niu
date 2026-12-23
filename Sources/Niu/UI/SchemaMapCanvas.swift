@@ -95,8 +95,9 @@ final class SchemaMapCanvas: NSView {
         var nodes: [String: Node] = [:]
         for id in ids {
             guard let p = m.positions[id] else { continue }
-            let rows = m.rows(of: id)
-            nodes[id] = Node(frame: CGRect(x: p.x, y: p.y, width: SchemaLayout.nodeWidth, height: SchemaLayout.nodeHeight(rows: rows.count)),
+            // Too small for columns: the name alone, in a box as tall as a name.
+            let rows = m.compact ? [] : m.rows(of: id)
+            nodes[id] = Node(frame: CGRect(x: p.x, y: p.y, width: SchemaLayout.nodeWidth, height: m.height(of: id)),
                              rows: rows, hidden: m.graph.hidden(of: id, visible: shown).count)
         }
         let path = m.shownPath
@@ -291,7 +292,7 @@ final class SchemaMapCanvas: NSView {
             return
         }
         let hidden = m.graph.hidden(of: id, visible: Set(m.visible)).count
-        if hidden > 0, m.scale >= SchemaMapModel.detailScale || m.rows(of: id).isEmpty, badge(f, count: hidden).contains(w) {
+        if hidden > 0, m.scale >= SchemaMapModel.detailScale || m.compact || m.rows(of: id).isEmpty, badge(f, count: hidden).contains(w) {
             m.expand(id)
             return
         }
@@ -363,7 +364,7 @@ final class SchemaMapCanvas: NSView {
     @objc private func focusTable(_ s: Any?) { if let id = id(s) { model?.setFocus(id) } }
     @objc private func expandTable(_ s: Any?) { if let id = id(s) { model?.expand(id) } }
     @objc private func hideTable(_ s: Any?) { if let id = id(s) { model?.hide(id) } }
-    @objc private func pathFrom(_ s: Any?) { if let id = id(s), let m = model { m.pathFrom = id; m.findPaths() } }
-    @objc private func pathTo(_ s: Any?) { if let id = id(s), let m = model { m.pathTo = id; m.findPaths() } }
+    @objc private func pathFrom(_ s: Any?) { if let id = id(s) { model?.setPath(from: id) } }
+    @objc private func pathTo(_ s: Any?) { if let id = id(s) { model?.setPath(to: id) } }
     @objc private func copyName(_ s: Any?) { if let id = id(s), let m = model { copyToPasteboard(m.graph.table(id)?.name ?? id) } }
 }

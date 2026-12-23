@@ -43,7 +43,10 @@ final class SchemaMapModel {
     var whole = false { didSet { if whole != oldValue { expanded = []; hidden = []; pinned = []; rebuild(); fit() } } }
     /// How many relations away from the focus the map reaches by itself.
     var hops = 1 { didSet { if hops != oldValue { pinned = []; rebuild(); fit() } } }
-    var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { rebuild() } } }
+    var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { settleCompact(); rebuild() } } }
+    /// The map is too small for columns to be read (`detailScale`): every table is its name alone, and as tall as
+    /// that, so the map is laid out for names. The layout changes when the zoom crosses that scale.
+    private(set) var compact = false
     /// The tables on the map, with their level.
     private(set) var levels: [SchemaLevel] = []
     private(set) var positions: [String: CGPoint] = [:]
@@ -112,7 +115,7 @@ final class SchemaMapModel {
             do {
                 let keys = try await session.perform(origin: .app) { try source.keys(schema) }
                 guard g == generation else { return }
-                graph = SchemaGraph(tables: listed, foreignKeys: keys)
+                graph = SchemaGraph(tables: listed, foreignKeys: keys.keys, owned: keys.owned, bare: keys.bare)
                 columns = [:]; columnsAsked = []
                 let first = !loaded
                 loaded = true
@@ -206,7 +209,7 @@ final class SchemaMapModel {
             truncated = all.truncated
             let order = levels.map(\.id)
             var heights: [String: CGFloat] = [:]
-            for id in order { heights[id] = SchemaLayout.nodeHeight(rows: rows(of: id).count) }
+            for id in order { heights[id] = height(of: id) }
             let placed = SchemaLayout.placeAll(layered, loose: loose, heights: heights) { [graph] in graph.neighbours(of: $0) }
             var next: [String: CGPoint] = [:]
             for id in order { next[id] = pinned.contains(id) ? (positions[id] ?? placed[id] ?? .zero) : (placed[id] ?? .zero) }
@@ -234,8 +237,9 @@ final class SchemaMapModel {
         if let p = shownPath {
             let ids = graph.tables(on: p).map { graph.tables[$0].id }
             if let first = ids.firstIndex(where: { level[$0] != nil }) {
-                for i in stride(from: first - 1, through: 0, by: -1) { add(ids[i], (level[ids[i + 1]] ?? 0) - 1) }
-                for i in ids.indices.dropFirst(first + 1) { add(ids[i], (level[ids[i - 1]] ?? 0) + 1) }
+                // Never level 0: that is the focused table's place alone.
+                for i in stride(from: first - 1, through: 0, by: -1) { let l = (level[ids[i + 1]] ?? 0) - 1; add(ids[i], l == 0 ? -1 : l) }
+                for i in ids.indices.dropFirst(first + 1) { let l = (level[ids[i - 1]] ?? 0) + 1; add(ids[i], l == 0 ? 1 : l) }
             }
         }
         order.removeAll { hidden.contains($0) && $0 != focus && !onPath.contains($0) }
@@ -243,7 +247,7 @@ final class SchemaMapModel {
         truncated = cut
 
         var heights: [String: CGFloat] = [:]
-        for id in order { heights[id] = SchemaLayout.nodeHeight(rows: rows(of: id).count) }
+        for id in order { heights[id] = height(of: id) }
         let placed = SchemaLayout.place(levels, heights: heights) { [graph] in graph.neighbours(of: $0) }
         var next: [String: CGPoint] = [:]
         for id in order { next[id] = pinned.contains(id) ? (positions[id] ?? placed[id] ?? .zero) : (placed[id] ?? .zero) }
@@ -271,7 +275,16 @@ final class SchemaMapModel {
         return out
     }
 
-    func height(of id: String) -> CGFloat { SchemaLayout.nodeHeight(rows: rows(of: id).count) }
+    func height(of id: String) -> CGFloat { compact ? SchemaLayout.headerHeight : SchemaLayout.nodeHeight(rows: rows(of: id).count) }
+
+    /// `compact` as the scale and the columns asked for make it; true when it changed.
+    @discardableResult
+    private func settleCompact() -> Bool {
+        let c = columnMode != .none && scale < Self.detailScale
+        guard c != compact else { return false }
+        compact = c
+        return true
+    }
 
     func frame(of id: String) -> CGRect? {
         positions[id].map { CGRect(x: $0.x, y: $0.y, width: SchemaLayout.nodeWidth, height: height(of: id)) }
@@ -299,9 +312,26 @@ final class SchemaMapModel {
         return paths[i]
     }
 
+    /// Picks one end of the path. An end the other cannot reach (`SchemaGraph.reachable`) clears the other: the
+    /// lists offer it apart, to start a new pair, never to end in "no path".
+    func setPath(from id: String) {
+        pathFrom = id
+        if let to = pathTo, !graph.reachable(from: id).contains(to) { pathTo = nil }
+        findPaths()
+    }
+
+    func setPath(to id: String) {
+        pathTo = id
+        if let from = pathFrom, !graph.reachable(from: id).contains(from) { pathFrom = nil }
+        findPaths()
+    }
+
     /// Lists the paths between the two tables picked and shows the first on the map.
     func findPaths() {
-        guard let a = pathFrom, let b = pathTo, a != b else { return }
+        guard let a = pathFrom, let b = pathTo, a != b else {
+            if showPaths { paths = []; pathIndex = nil; closePaths() }
+            return
+        }
         let found = graph.paths(from: a, to: b)
         paths = found.paths
         pathsTruncated = found.truncated
@@ -338,12 +368,15 @@ final class SchemaMapModel {
         let k = next / scale
         offset = CGPoint(x: p.x - (p.x - offset.x) * k, y: p.y - (p.y - offset.y) * k)
         scale = next
+        // Crossing the scale at which columns are drawn lays the map out anew, for names or for columns.
+        if settleCompact() { rebuild() }
         revision += 1
     }
 
     /// Shows every table of the map, at its natural size when they fit. While tables show columns the map is not
     /// made smaller than the scale at which columns are drawn (`detailScale`): it starts at its top-left corner and
-    /// the rest is a scroll away, instead of tall boxes with a name alone.
+    /// the rest is a scroll away. A path on show is the exception: it is seen whole, as names alone if it must
+    /// (`compact`).
     func fit() {
         fitPending = true
         fitIfPending()
@@ -353,14 +386,28 @@ final class SchemaMapModel {
     /// The canvas calls this once it has a size.
     func fitIfPending() {
         guard fitPending, viewSize.width > 40, viewSize.height > 40 else { return }
-        var box = CGRect.null
-        for id in visible { if let f = frame(of: id) { box = box.union(f) } }
+        let margin: CGFloat = 36
+        func bounds() -> CGRect {
+            var box = CGRect.null
+            for id in visible { if let f = frame(of: id) { box = box.union(f) } }
+            return box
+        }
+        func fitting(_ box: CGRect) -> CGFloat { min((viewSize.width - 2 * margin) / box.width, (viewSize.height - 2 * margin) / box.height, 1) }
+        // Measured with the columns on show first.
+        if compact { compact = false; rebuild() }
+        var box = bounds()
         guard !box.isNull else { return }
         fitPending = false
-        let margin: CGFloat = 36
-        let s = min((viewSize.width - 2 * margin) / box.width, (viewSize.height - 2 * margin) / box.height, 1)
-        // A path on show is seen whole, whatever the scale.
-        let least = columnMode == .none || shownPath != nil ? Self.scaleRange.lowerBound : Self.detailScale
+        var s = fitting(box)
+        var least = columnMode == .none ? Self.scaleRange.lowerBound : Self.detailScale
+        if s < least, shownPath != nil {
+            // Too big for its columns: names alone, laid out for names, just under the scale where columns come back.
+            compact = true
+            rebuild()
+            box = bounds()
+            s = min(fitting(box), Self.detailScale * 0.98)
+            least = Self.scaleRange.lowerBound
+        }
         scale = min(max(s, least), Self.scaleRange.upperBound)
         func start(_ room: CGFloat, _ low: CGFloat, _ mid: CGFloat, _ length: CGFloat) -> CGFloat {
             length * scale <= room - 2 * margin ? room / 2 - mid * scale : margin - low * scale
@@ -438,11 +485,11 @@ struct SchemaMapTabView: View {
                             options: [(SchemaColumnMode.keys, L("Keys")), (SchemaColumnMode.all, L("All")), (SchemaColumnMode.none, L("None"))])
             BarDivider()
             if labels { label(L("Find Path")) }
-            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: model.current, title: model.title) { model.pathFrom = $0; model.findPaths() }
+            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: model.current, reach: model.pathTo.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(from: $0) }
             Button { model.swapPath() } label: { Image(systemName: "arrow.left.arrow.right") }
                 .iconControl(L("Swap the two tables"))
                 .disabled(model.pathFrom == nil && model.pathTo == nil)
-            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: model.current, title: model.title) { model.pathTo = $0; model.findPaths() }
+            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: model.current, reach: model.pathFrom.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(to: $0) }
             Spacer(minLength: 8)
             Button { model.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                 .iconControl(L("Zoom Out"))
@@ -479,6 +526,8 @@ struct SchemaTablePicker: View {
     let selection: String?
     /// The table offered first in the list: the one the map is on.
     var first: String? = nil
+    /// The tables a path can join to the other end, when that end is picked: the rest are listed apart, dimmed.
+    var reach: Set<String>? = nil
     let title: (String) -> String
     let pick: (String) -> Void
 
@@ -486,12 +535,29 @@ struct SchemaTablePicker: View {
     @State private var query = ""
     @FocusState private var searching: Bool
 
-    private var matches: [TableRef] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        var all = q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }
-        if let first, let i = all.firstIndex(where: { $0.id == first }), i > 0 { all.insert(all.remove(at: i), at: 0) }
-        return Array(all.prefix(300))
+    /// What the list offers: the map's own table, then the others by name; under them, apart, the tables no path
+    /// joins to the other end.
+    struct Offer: Equatable {
+        var first: TableRef?
+        var others: [TableRef] = []
+        var apart: [TableRef] = []
+        var isEmpty: Bool { first == nil && others.isEmpty && apart.isEmpty }
+        var top: TableRef? { first ?? others.first ?? apart.first }
     }
+
+    static func offer(_ tables: [TableRef], query: String, first: String?, reach: Set<String>?, limit: Int = 300) -> Offer {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let all = Array((q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }).prefix(limit))
+        var o = Offer()
+        for t in all {
+            if let reach, !reach.contains(t.id) { o.apart.append(t) }
+            else if t.id == first { o.first = t }
+            else { o.others.append(t) }
+        }
+        return o
+    }
+
+    private var offer: Offer { Self.offer(tables, query: query, first: first, reach: reach) }
 
     var body: some View {
         Button { query = ""; open = true } label: {
@@ -508,27 +574,41 @@ struct SchemaTablePicker: View {
                 TextField(L("Search tables"), text: $query)
                     .textFieldStyle(.roundedBorder)
                     .focused($searching)
-                    .onSubmit { if let t = matches.first { choose(t.id) } }
+                    .onSubmit { if let t = offer.top { choose(t.id) } }
+                let o = offer
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(matches, id: \.id) { t in
-                            Button { choose(t.id) } label: {
-                                Text(verbatim: title(t.id)).font(Theme.tableMono).lineLimit(1).truncationMode(.middle)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 3).padding(.horizontal, 6)
-                                    .background(t.id == selection ? Color.paletteSelection : .clear, in: RoundedRectangle(cornerRadius: 5))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                        if let t = o.first {
+                            row(t, dimmed: false)
+                            if !o.others.isEmpty { Divider().padding(.vertical, 4) }
+                        }
+                        ForEach(o.others, id: \.id) { row($0, dimmed: false) }
+                        if !o.apart.isEmpty {
+                            if o.first != nil || !o.others.isEmpty { Divider().padding(.vertical, 4) }
+                            Text(verbatim: L("No path joins these to the other table")).font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.bottom, 2)
+                            ForEach(o.apart, id: \.id) { row($0, dimmed: true) }
                         }
                     }
                 }
-                if matches.isEmpty { Text(verbatim: L("No tables")).foregroundStyle(.secondary).padding(.bottom, 6) }
+                if o.isEmpty { Text(verbatim: L("No tables")).foregroundStyle(.secondary).padding(.bottom, 6) }
             }
             .padding(8)
             .frame(width: 280, height: 320)
             .onAppear { searching = true }
         }
+    }
+
+    private func row(_ t: TableRef, dimmed: Bool) -> some View {
+        Button { choose(t.id) } label: {
+            Text(verbatim: title(t.id)).font(Theme.tableMono).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(dimmed ? .secondary : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3).padding(.horizontal, 6)
+                .background(t.id == selection ? Color.paletteSelection : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func choose(_ id: String) {

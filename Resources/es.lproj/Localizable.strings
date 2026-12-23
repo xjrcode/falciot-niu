@@ -2733,3 +2733,4 @@
 "Whole Schema" = "Todo el esquema";
 "One table with the tables around it, or every table of the database" = "Una tabla con las tablas que la rodean, o todas las tablas de la base de datos";
 "only the first %d" = "solo las primeras %d";
+"No path joins these to the other table" = "Ningún camino las une con la otra tabla";
