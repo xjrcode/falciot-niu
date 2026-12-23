@@ -5,6 +5,8 @@ import AppKit
 final class QueryTabModel: PendingSource {
     /// The result grid's place (`GridMemory`), one per result: kept while the tab lives.
     @ObservationIgnored let gridActions = GridActions()
+    /// The Pivot and Chart views of the result shown.
+    let summary = SummaryModel()
     /// The connection of the tab's database; the database picker in the header moves the tab to another (`rebind`).
     private(set) var session: DBSession
     private(set) var driver: SQLDriver
@@ -537,6 +539,11 @@ struct QueryTabView: View {
                 } else {
                     let ed = model.editor(min(model.selectedResult, model.results.count - 1))
                     if let e = ed?.error { ErrorBanner(text: e) { ed?.error = nil }; Divider() }
+                    if model.summary.view != .grid {
+                        SummaryPane(model: model.summary,
+                                    data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion * 1000 + model.selectedResult),
+                                    widthKey: "summary|query|\(ObjectIdentifier(model).hashValue)|\(model.selectedResult)", actions: model.gridActions)
+                    } else {
                     SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                                   showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
                         if let ed { RowDetail(model: ed, shown: model.showRowPanel).id(ObjectIdentifier(ed)) }
@@ -564,6 +571,7 @@ struct QueryTabView: View {
                         .remembers("result \(model.selectedResult)")
                         .arranged(model.columnOrders[idx])
                     }
+                    }
                 }
             } else {
                 VStack(spacing: 6) {
@@ -575,6 +583,7 @@ struct QueryTabView: View {
             Divider()
             BottomBar {
                 if let r = current {
+                    if !r.columns.isEmpty, model.error == nil { ResultViewPicker(model: model.summary) }
                     Text(verbatim: r.columns.isEmpty ? (r.message ?? "") : String(format: L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -584,8 +593,10 @@ struct QueryTabView: View {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .iconControl(L("Export Rows…"), help: L("Export this result to a CSV, JSON or SQL file (⌥⌘E)"))
-                    Button { model.showRowPanel.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
-                        .accessibilityAddTraits(model.showRowPanel ? .isSelected : [])
+                    if model.summary.view == .grid {
+                        Button { model.showRowPanel.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
+                            .accessibilityAddTraits(model.showRowPanel ? .isSelected : [])
+                    }
                 }
             }
         }

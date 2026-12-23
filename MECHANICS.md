@@ -3203,6 +3203,25 @@ Vola come from falciot-core (`FalciotBusinessCentral`: `OData`, `CSDL`, `Busines
   no CA file, a name the certificate lacks, TLS off, the cluster name as host (under 5 s), a wrong password, no SRV
   record. Verified against MongoDB 7.0 through an OpenSSH bastion (linuxserver/openssh-server).
 
+## Pivot and Chart views
+
+A table tab, a query tab's result and Global SQL's result have three views of the same rows, chosen in the bar under
+them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
+
+- `Summary.make` (Core/Summary.swift) works on the rows the grid already holds, never on the server: one or two
+  columns down, none or one across, and a value (the row count, or Count / Count distinct / Sum / Average / Minimum /
+  Maximum of a column). A table tab's summary is of its page; the pane says so when the page is not everything.
+- A column is treated as dates only when every value in it starts `yyyy-mm-dd`; then it is grouped by year, quarter,
+  month or day. Numbers are plain decimal texts, summed as `Decimal`. Nothing here depends on the driver's types.
+- Until the person chooses, `SummarySpec.suggested` picks the first date column (else the text column with the fewest
+  values) and the sum of the first number column that is not a key (else the row count).
+- The pivot is drawn by `DataGrid` (`SummaryFormat.grid`): with two columns down, the first one's name is written on
+  its first row only; totals are the last row and the last column. Across, at most `Summary.maxColumns` groups.
+- The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),
+  lines, areas or a pie; it keeps the largest groups (`SummaryPlot.limit`) and says how many it left out.
+- Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
+  `table-chart-pie`.
+
 ## Local MCP server
 
 - Off by default (Settings › MCP). When on, it listens on `127.0.0.1` only, port 7398 by default (1024–65535), at

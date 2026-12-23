@@ -43,7 +43,9 @@ enum SelfTestHeaderSections {
             let segs = header(content)
             check(segs.count == m.modes.count, "header sections: \(name): the sections in the header, \(segs.count) segments")
             check(segs.allSatisfy { content.bounds.maxY - $0.maxY < 90 }, "header sections: \(name): the segments in the header band (the top 90 pt)")
-            check(anchors(content).allSatisfy { $0.minY > 60 }, "header sections: \(name): no segmented control in the bar under the content")
+            // The bar under the content has one segmented control alone: Grid / Pivot / Chart, never the sections.
+            let low = anchors(content).filter { $0.minY <= 60 }
+            check(low.count == ResultView.allCases.count, "header sections: \(name): the bar under the content has the view's segments alone (\(low.count))")
             var dataHeight: CGFloat?
             // Each section by a click on its segment, then Data again.
             var steps: [(Int, TableTabModel.Mode)] = []

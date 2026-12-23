@@ -12,10 +12,12 @@ import AppKit
 /// table without the filter bar): the chrome surface around the grid.
 extension ScreenshotRunner {
     static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
-                                          "surface-filters", "surface-plain"]
+                                          "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-chart",
+                                          "table-chart-lines", "table-chart-pie"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
-        let name = ["table-filters", "table-export", "table-keys", "surface-filters", "surface-plain"].contains(view) ? "orders" : "customers"
+        let name = ["table-filters", "table-export", "table-keys", "surface-filters", "surface-plain"].contains(view)
+            || view.hasPrefix("table-pivot") || view.hasPrefix("table-chart") ? "orders" : "customers"
         // After the tab the demo window opens by itself (orders), or that one would end up in front.
         after({ ws.activeTab != nil }) {
             guard let t = ws.items.first(where: { $0.name == name }) else { return }
@@ -28,6 +30,7 @@ extension ScreenshotRunner {
                 case "table-export": export(m)
                 case "table-keys": keys(m, ws)
                 case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
+                case "table-pivot", "table-pivot-two", "table-chart", "table-chart-lines", "table-chart-pie": summary(m, view)
                 default: importCSV(m)
                 }
             }
@@ -41,6 +44,22 @@ extension ScreenshotRunner {
         r.value = value
         r.enabled = enabled
         return r
+    }
+
+    /// table-pivot (the orders' total by month and status), table-pivot-two (by status then month, largest first),
+    /// table-chart (the total by status, bars), table-chart-lines (by month, one line per status), table-chart-pie.
+    private static func summary(_ m: TableTabModel, _ view: String) {
+        m.showDetail = false
+        switch view {
+        case "table-pivot": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
+        case "table-pivot-two": m.summary.chosen = SummarySpec(rows: ["status", "ordered_at"], value: "total", function: .sum, sort: .value)
+        case "table-chart-lines": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
+        case "table-chart-pie": m.summary.chosen = SummarySpec(rows: ["status"]); m.summary.chart = .pie
+        default: m.summary.chosen = SummarySpec(rows: ["status"], value: "total", function: .sum, sort: .value)
+        }
+        m.summary.view = view.hasPrefix("table-pivot") ? .pivot : .chart
+        let s = m.summary.summary(of: m.grid)
+        print("screenshot: summary \(view): \(s.rows.count) rows, across \(s.columnKeys), grand \(SummaryFormat.text(s.grand)), dates \(s.datesDown)")
     }
 
     private static func surface(_ m: TableTabModel, filters: Bool) {

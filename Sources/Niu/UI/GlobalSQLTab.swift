@@ -111,6 +111,8 @@ final class GlobalSQLModel {
 
     let editor = EditorHandle()
     @ObservationIgnored let gridActions = GridActions()
+    /// The Pivot and Chart views of the result.
+    let summary = SummaryModel()
     var text = ""
     var result: ResultSet?
     var error: String?
@@ -908,6 +910,10 @@ struct GlobalSQLTabView: View {
                     Divider()
                 }
                 let ed = model.rows
+                if model.summary.view != .grid {
+                    SummaryPane(model: model.summary, data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion),
+                                widthKey: "summary|globalsql|\(ObjectIdentifier(model).hashValue)", actions: model.gridActions)
+                } else {
                 SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                               showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
                     if let ed { RowDetail(model: ed, shown: model.showRowPanel).id(ObjectIdentifier(ed)) }
@@ -919,6 +925,7 @@ struct GlobalSQLTabView: View {
                                                       onSort: { c, asc in model.sort(column: c, ascending: asc) }),
                              actions: model.gridActions)
                         .widths("globalsql|\(ObjectIdentifier(model).hashValue)", persist: false)
+                }
                 }
             } else if model.result != nil {
                 Text("The final statement returned no rows.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -932,6 +939,7 @@ struct GlobalSQLTabView: View {
             Divider()
             BottomBar {
                 if let r = model.result, !r.columns.isEmpty {
+                    if model.error == nil { ResultViewPicker(model: model.summary) }
                     Text(verbatim: String(format: L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
                 }
                 if case .done = model.finalState {
@@ -950,7 +958,7 @@ struct GlobalSQLTabView: View {
                     Button("Forget Data") { model.clearData() }.help("Forget the rows read (the next run reads every block)")
                 }
                 ElapsedText(seconds: model.elapsed)
-                if model.result.map({ !$0.columns.isEmpty }) == true {
+                if model.result.map({ !$0.columns.isEmpty }) == true, model.summary.view == .grid {
                     Button { model.showRowPanel.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
                         .accessibilityAddTraits(model.showRowPanel ? .isSelected : [])
                 }

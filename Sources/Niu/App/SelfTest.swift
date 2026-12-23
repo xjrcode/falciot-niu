@@ -36,6 +36,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=summary: the summaries behind the Pivot and Chart views alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "summary" {
+            SelfTestSummary.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sqlhistory: Change History of hand-written SQL (query tabs, MCP), against a temporary SQLite file.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sqlhistory" {
             SelfTestSQLHistory.run(check)

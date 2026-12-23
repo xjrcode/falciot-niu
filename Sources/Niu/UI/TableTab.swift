@@ -150,6 +150,8 @@ final class TableTabModel: PendingSource {
     @ObservationIgnored var follow: ((LinkFilter) -> Void)?
     /// ⌘J / ⇧⌘J reach the grid through it (it knows the focused cell).
     @ObservationIgnored let gridActions = GridActions()
+    /// The Pivot and Chart views of the rows shown.
+    let summary = SummaryModel()
     /// The Row panel's width as last dragged: the panel is made again on every tab or mode switch, and starts at it.
     @ObservationIgnored var rowPanelWidth: CGFloat = 280
     /// Where the Row panel's fields were scrolled to, and for which row and search: put back when the panel is made
@@ -2130,6 +2132,15 @@ struct TableTabView: View {
                 else if model.showFilters { TableFilterBar(model: model); Divider() }
                 if let e = model.error { ErrorBanner(text: e) { model.error = nil }; Divider() }
                 if let n = model.notice { NoticeBanner(text: n) { model.notice = nil }; Divider() }
+                if model.summary.view != .grid {
+                    SummaryPane(model: model.summary, data: model.grid, scope: summaryScope, widthKey: "summary|" + model.widthKey,
+                                actions: model.gridActions)
+                        .overlay {
+                            if model.pageStarted != nil {
+                                RunningOverlay(started: model.pageStarted, what: model.pagePhase) { model.cancelLoad() }
+                            }
+                        }
+                } else {
                 SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560, showSide: model.showDetail, keepsSide: true,
                               onResize: { model.rowPanelWidth = $0 }) {
                     RowDetail(model: model, shown: model.showDetail)
@@ -2167,6 +2178,7 @@ struct TableTabView: View {
                             RunningOverlay(started: model.pageStarted, what: model.pagePhase) { model.cancelLoad() }
                         }
                     }
+                }
                 }
             } else if model.mode == .definition {
                 ViewDefinitionPane(model: model)
@@ -2262,28 +2274,36 @@ struct TableTabView: View {
                 Spacer()
                 ViewDefinitionPane.barButtons(model)
             } else if model.mode == .data {
+                let rows = model.summary.view == .grid
+                ResultViewPicker(model: model.summary)
                 if !model.isOpenAPI { filterButton }
-                Button { model.addRow() } label: { Image(systemName: "plus") }
-                    .disabled(model.isView).iconControl(L("Add Row"), help: L("Add a row"))
-                Button { model.deleteRows(model.selection) } label: { Image(systemName: "minus") }
-                    .disabled(model.selection.isEmpty || model.isView)
-                    .iconControl(L("Delete Rows"), help: L("Mark the selected rows for deletion"))
+                if rows {
+                    Button { model.addRow() } label: { Image(systemName: "plus") }
+                        .disabled(model.isView).iconControl(L("Add Row"), help: L("Add a row"))
+                    Button { model.deleteRows(model.selection) } label: { Image(systemName: "minus") }
+                        .disabled(model.selection.isEmpty || model.isView)
+                        .iconControl(L("Delete Rows"), help: L("Mark the selected rows for deletion"))
+                }
                 BarDivider()
                 OffsetChip(offset: model.offset) { model.clearOffset() }
                 Text(verbatim: rangeText).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                     .help(String(format: L("%d ms"), Int(model.elapsed * 1000)))
                 Spacer(minLength: 4)
-                if !model.isOpenAPI { GridSortButton(model: model) }
-                GridColumnsButton(model: model)
+                if rows {
+                    if !model.isOpenAPI { GridSortButton(model: model) }
+                    GridColumnsButton(model: model)
+                }
                 Button { model.prevPage() } label: { Image(systemName: "chevron.left") }.disabled(!model.hasPreviousPage).iconControl(L("Previous page"))
                 Button { model.nextPage() } label: { Image(systemName: "chevron.right") }
                     .disabled(!model.hasNextPage)
                     .iconControl(L("Next page"))
                 PageSizeMenu(presets: model.pagePresets, limit: model.limit, offset: model.offset,
                              choose: { model.changeLimit($0) }, apply: { model.setPage(limit: $0, offset: $1) })
-                Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
-                    .accessibilityAddTraits(model.showDetail ? .isSelected : [])
+                if rows {
+                    Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.iconControl(L("Row detail"))
+                        .accessibilityAddTraits(model.showDetail ? .isSelected : [])
+                }
             } else if model.mode == .info {
                 Spacer()
                 Button { model.info.load() } label: { Image(systemName: "arrow.clockwise") }
@@ -2309,6 +2329,13 @@ struct TableTabView: View {
         }
         .fixedSize()
         .help(model.applied.map { L("Filter (⌘F)") + (model.api != nil ? "\n$filter=" : "\nWHERE ") + $0.sql } ?? L("Show or hide the filters (⌘F)"))
+    }
+
+    /// Said above a Pivot or Chart when the page is not the whole table (or the whole filter's result).
+    private var summaryScope: String? {
+        let n = model.grid.rows.count
+        guard model.offset > 0 || model.hasNextPage || (model.total.map { $0 > n } ?? false) else { return nil }
+        return String(format: L("This summarises the %d rows of this page, not every row. A larger page or a filter changes what it covers."), n)
     }
 
     private var rangeText: String {
