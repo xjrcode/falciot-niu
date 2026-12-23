@@ -173,6 +173,23 @@ enum SelfTestSchemaGraph {
         let tallest = folded.values.map(\.y).max() ?? 0
         check(xs.count == 5 && tallest < SchemaLayout.maxColumnHeight / 2 && folded.count == 121,
               "schema map: a level of 120 tables takes several columns (\(xs.count))")
+        // The whole database: every key points to the left, the tables without relations under the rest.
+        let all = g.layers()
+        let depth = Dictionary(uniqueKeysWithValues: all.levels.map { ($0.id, $0.level) })
+        check(depth["customers"] == 1 && depth["users"] == 1 && depth["orders"] == 2 && depth["products"] == 2 && depth["invoices"] == 3
+              && depth["order_items"] == 3 && depth["refunds"] == 4 && depth["shipments"] == 4 && !all.truncated
+              && all.loose == ["employees", "settings"],
+              "schema map: the whole database in layers, a table past the furthest one it references (\(all.levels))")
+        let whole = SchemaLayout.placeAll(all.levels, loose: all.loose, heights: [:]) { g.neighbours(of: $0) }
+        func box(_ id: String) -> CGRect { CGRect(origin: whole[id] ?? .zero, size: CGSize(width: SchemaLayout.nodeWidth, height: SchemaLayout.headerHeight)) }
+        var onTop = false
+        for (i, a) in g.tables.enumerated() { for b in g.tables.dropFirst(i + 1) where box(a.id).intersects(box(b.id)) { onTop = true } }
+        check(whole.count == 10 && !onTop && g.relations.allSatisfy { $0.isSelfReference || box($0.to.id).maxX < box($0.from.id).minX }
+              && all.levels.allSatisfy { box($0.id).maxY < box("settings").minY } && box("employees").minY == box("settings").minY,
+              "schema map: the whole database is placed with no table over another and the loose ones below")
+        let ring = SchemaGraph(tables: [], foreignKeys: [fk("ab", "a", ["x"], "b", ["id"]), fk("bc", "b", ["x"], "c", ["id"]), fk("ca", "c", ["x"], "a", ["id"])])
+        check(Set(ring.layers().levels.map(\.level)) == [1, 2, 3] && g.layers(cap: 3).truncated && g.layers(cap: 3).levels.count == 3,
+              "schema map: a cycle of keys still gets its layers, and a cap is said")
         check(SchemaLayout.nodeHeight(rows: 0) == SchemaLayout.headerHeight && SchemaLayout.nodeHeight(rows: 3) > SchemaLayout.headerHeight + 3 * SchemaLayout.rowHeight,
               "schema map: a table is as tall as its title and its columns")
     }
@@ -280,5 +297,28 @@ enum SelfTestSchemaGraph {
         m.setFocus("categories")
         check(m.visible == ["categories"] && m.rows(of: "categories").contains { $0.name == "parent_id" && $0.foreign },
               "schema map model: a table that references itself shows its key")
+
+        // No list of tables here, so the unrelated `notes` is not in the graph; `categories` only references itself.
+        m.whole = true
+        guard settle({ m.columns.count == 6 }) else { check(false, "schema map model: reads every table's columns"); return }
+        let frames = m.visible.compactMap { m.frame(of: $0) }
+        var over = false
+        for (i, a) in frames.enumerated() { for b in frames.dropFirst(i + 1) where a.intersects(b) { over = true } }
+        func x(_ id: String) -> CGFloat { m.positions[id]?.x ?? 0 }
+        check(m.visible.count == 6 && frames.count == 6 && !over && x("customers") < x("orders") && x("orders") < x("order_items")
+              && x("order_items") < x("shipments") && (m.frame(of: "categories")?.minY ?? 0) > (m.frame(of: "shipments")?.maxY ?? 0),
+              "schema map model: the whole database on the map (\(m.visible))")
+        m.hide("orders")
+        check(!m.visible.contains("orders") && m.visible.count == 5, "schema map model: any table is hidden from the whole database")
+        m.setFocus("orders")
+        check(!m.whole && m.focus == "orders" && m.visible == ["orders", "customers", "order_items"], "schema map model: focusing a table leaves the whole view")
+        s.close()
+        let small = DBSession(config: c)
+        defer { small.close() }
+        guard SelfTestBackup.wait(15, { do { try await small.connect(); return true } catch { return false } }) == true, let again = small.sql else {
+            check(false, "schema map sqlite: connects again"); return
+        }
+        let w = SchemaMapModel(session: small, driver: again, kind: .sqlite, space: nil)
+        check(settle({ w.loaded }) && w.whole && w.visible.count == 6, "schema map model: a small database opens whole when no table is asked for")
     }
 }

@@ -6,10 +6,10 @@ import AppKit
 /// invoices and refunds of the foreign-key scenes.
 ///
 /// Views: schema-map (orders in the middle, two relations of reach, the key columns), schema-map-path (the paths
-/// from customers to suppliers, the first drawn on the map with its SQL) and schema-map-far (three relations of
-/// reach, drawn small: names alone).
+/// from customers to suppliers, the first drawn on the map with its SQL), schema-map-far (three relations of
+/// reach, drawn small: names alone) and schema-map-whole (every table of the database).
 extension ScreenshotRunner {
-    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far"]
+    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far", "schema-map-whole"]
 
     static let schemaMapDemoSQL = foreignKeyDemoSQL + """
         CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id), name TEXT NOT NULL);
@@ -44,6 +44,8 @@ extension ScreenshotRunner {
                     m.pathFrom = "customers"
                     m.pathTo = "suppliers"
                     m.findPaths()
+                case "schema-map-whole":
+                    m.whole = true
                 case "schema-map-far":
                     m.hops = 3
                     m.zoom(by: 0.45 / max(m.scale, 0.01))

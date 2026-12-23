@@ -171,6 +171,38 @@ struct SchemaGraph: Sendable {
         return (order.map { SchemaLevel(id: tables[$0].id, level: level[$0] ?? 0) }, truncated)
     }
 
+    /// The whole database in layers: a table that references no other is on level 1 and every other one a level
+    /// past the furthest table it references, so that every key points to the left (a key that closes a cycle is
+    /// the exception). `loose`: the tables with no relation to another. At most `cap` tables, the related ones
+    /// first: `truncated`.
+    func layers(cap: Int = 300) -> (levels: [SchemaLevel], loose: [String], truncated: Bool) {
+        let n = tables.count
+        let referenced = adjacency.map { steps in steps.filter(\.forward).map { target($0) } }
+        // -1: not seen; -2: being worked out (a key back to it closes a cycle and is left out).
+        var depth = [Int](repeating: -1, count: n)
+        for root in 0..<n where depth[root] == -1 {
+            var stack: [(table: Int, next: Int)] = [(root, 0)]
+            depth[root] = -2
+            while let top = stack.last {
+                let out = referenced[top.table]
+                if top.next < out.count {
+                    stack[stack.count - 1].next += 1
+                    let v = out[top.next]
+                    if depth[v] == -1 { depth[v] = -2; stack.append((v, 0)) }
+                } else {
+                    depth[top.table] = out.reduce(0) { max($0, depth[$1] >= 0 ? depth[$1] + 1 : 0) }
+                    stack.removeLast()
+                }
+            }
+        }
+        var levels: [SchemaLevel] = [], loose: [String] = []
+        for i in 0..<n where !adjacency[i].isEmpty && levels.count < cap { levels.append(SchemaLevel(id: tables[i].id, level: depth[i] + 1)) }
+        for i in 0..<n where adjacency[i].isEmpty && levels.count + loose.count < cap { loose.append(tables[i].id) }
+        // A table whose referenced tables were all cut would stand alone in a far column: the cut is by list order,
+        // so it only happens past the cap, and the map says it is not whole.
+        return (levels, loose, levels.count + loose.count < n)
+    }
+
     /// The neighbours of `id` that `visible` does not have: the "+N" a table shows while some of its relations are
     /// off the map.
     func hidden(of id: String, visible: Set<String>) -> [String] { neighbours(of: id).filter { !visible.contains($0) } }
@@ -387,6 +419,26 @@ enum SchemaLayout {
                 x = stack(sorted, x: x, direction: CGFloat(direction))
                 level += direction
             }
+        }
+        return origin
+    }
+
+    static let looseGap: CGFloat = 40
+
+    /// The whole database (`SchemaGraph.layers`): the layers left to right, and under them the tables with no
+    /// relation, in rows as wide as the layers (four tables at least, more when there are many).
+    static func placeAll(_ levels: [SchemaLevel], loose: [String], heights: [String: CGFloat], neighbours: (String) -> [String]) -> [String: CGPoint] {
+        var origin = place(levels, heights: heights, neighbours: neighbours)
+        var box = CGRect.null
+        for (id, p) in origin { box = box.union(CGRect(x: p.x, y: p.y, width: nodeWidth, height: heights[id] ?? headerHeight)) }
+        let left = box.isNull ? 0 : box.minX
+        let fitting = Int(((box.isNull ? 0 : box.width) + looseGap) / (nodeWidth + looseGap))
+        let perRow = max(fitting, 4, Int((Double(loose.count) * 0.3).squareRoot().rounded(.up)))
+        var y = box.isNull ? 0 : box.maxY + columnGap
+        for start in stride(from: 0, to: loose.count, by: perRow) {
+            let row = loose[start..<min(start + perRow, loose.count)]
+            for (i, id) in row.enumerated() { origin[id] = CGPoint(x: left + CGFloat(i) * (nodeWidth + looseGap), y: y) }
+            y += (row.map { heights[$0] ?? headerHeight }.max() ?? headerHeight) + rowGap
         }
         return origin
     }

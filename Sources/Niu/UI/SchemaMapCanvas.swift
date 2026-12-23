@@ -184,7 +184,7 @@ final class SchemaMapCanvas: NSView {
         let body = NSBezierPath(roundedRect: f, xRadius: 7, yRadius: 7)
         NSColor.controlBackgroundColor.setFill()
         body.fill()
-        let isFocus = id == m.focus
+        let isFocus = !m.whole && id == m.focus
         let header = detail && !n.rows.isEmpty ? CGRect(x: f.minX, y: f.minY, width: f.width, height: SchemaLayout.headerHeight) : f
         NSGraphicsContext.saveGraphicsState()
         body.addClip()
@@ -333,9 +333,9 @@ final class SchemaMapCanvas: NSView {
             menu.addItem(i)
         }
         item(L("Open Table"), #selector(openTable(_:)))
-        item(L("Focus on This Table"), #selector(focusTable(_:)), enabled: id != m.focus)
+        item(L("Focus on This Table"), #selector(focusTable(_:)), enabled: m.whole || id != m.focus)
         item(L("Show Related Tables"), #selector(expandTable(_:)), enabled: !m.graph.hidden(of: id, visible: Set(m.visible)).isEmpty)
-        item(L("Hide from the Map"), #selector(hideTable(_:)), enabled: id != m.focus)
+        item(L("Hide from the Map"), #selector(hideTable(_:)), enabled: m.whole || id != m.focus)
         menu.addItem(.separator())
         item(L("Find Path from Here"), #selector(pathFrom(_:)))
         item(L("Find Path to Here"), #selector(pathTo(_:)))

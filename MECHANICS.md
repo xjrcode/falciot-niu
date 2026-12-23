@@ -3237,7 +3237,12 @@ SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog
   tables per level (`SchemaLayout.place`; a tall level folds into several columns). A table with more than
   `SchemaGraph.hubDegree` relations is shown but not opened by itself; a table with relations off the map shows "+N",
   which brings them. At most `SchemaMapModel.tableCap` tables at once. A table moved by hand stays where it was put
-  until the focus or the reach changes.
+  until the focus, the reach or the view changes.
+- Whole Schema (the switch beside Focus) puts every table on the map instead (`SchemaGraph.layers`,
+  `SchemaLayout.placeAll`): a table that references no other at the left and every other one a column past the
+  furthest table it references, so every key points left (a key that closes a cycle aside); the tables with no
+  relation in rows underneath. The same cap of tables. A database of at most `SchemaMapModel.wholeUpTo` tables opens
+  whole when the map is opened without a table; focusing a table goes back to the focus view.
 - A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
   comes on the map. Below `SchemaMapModel.detailScale` every table draws its name alone. A relation leaves the key's
   column with a crow's foot and arrives at the referenced column with a bar.
@@ -3246,7 +3251,8 @@ SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog
   column such as `created_by`, plus a quarter per hub). The one picked is drawn on the map and `SchemaJoin.sql`
   writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
   LEFT JOIN and so is every join after it.
-- Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`.
+- Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`,
+  `schema-map-whole`.
 
 ## Local MCP server
 

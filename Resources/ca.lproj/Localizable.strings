@@ -2730,3 +2730,6 @@
 "Find Path to Here" = "Troba el camí fins aquí";
 "The tables of this database and the relations between them, and the path from one table to another" = "Les taules d'aquesta base de dades i les relacions entre elles, i el camí d'una taula a una altra";
 "Show in Schema Map" = "Mostra al mapa de l'esquema";
+"Whole Schema" = "Tot l'esquema";
+"One table with the tables around it, or every table of the database" = "Una taula amb les taules que l'envolten, o totes les taules de la base de dades";
+"only the first %d" = "només les primeres %d";

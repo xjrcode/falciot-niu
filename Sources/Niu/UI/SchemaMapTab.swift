@@ -40,6 +40,8 @@ final class SchemaMapModel {
 
     /// The table in the middle.
     private(set) var focus: String?
+    /// Every table of the database is on the map, in layers, instead of one table and what is around it.
+    var whole = false { didSet { if whole != oldValue { expanded = []; hidden = []; pinned = []; rebuild(); fit() } } }
     /// How many relations away from the focus the map reaches by itself.
     var hops = 1 { didSet { if hops != oldValue { pinned = []; rebuild(); fit() } } }
     var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { rebuild() } } }
@@ -66,7 +68,7 @@ final class SchemaMapModel {
     @ObservationIgnored var viewSize = CGSize.zero
     @ObservationIgnored private var fitPending = true
 
-    /// Tables moved by hand: they stay where they were put until the focus or the reach changes.
+    /// Tables moved by hand: they stay where they were put until the focus, the reach or the view changes.
     @ObservationIgnored private var pinned = Set<String>()
     /// Tables whose relations were opened by hand ("+N"), in the order they were.
     @ObservationIgnored private var expanded: [String] = []
@@ -77,6 +79,8 @@ final class SchemaMapModel {
 
     /// The map takes at most this many tables at once.
     static let tableCap = 300
+    /// A database with at most this many tables opens whole when no table was asked for.
+    static let wholeUpTo = 40
     /// A table draws at most this many columns.
     static let rowCap = 40
     static let scaleRange: ClosedRange<CGFloat> = 0.1...2.5
@@ -107,14 +111,16 @@ final class SchemaMapModel {
                 guard g == generation else { return }
                 graph = SchemaGraph(tables: listed, foreignKeys: keys)
                 columns = [:]; columnsAsked = []
+                let first = !loaded
                 loaded = true
                 error = nil
+                if first, wanted == nil, graph.tables.count <= Self.wholeUpTo { whole = true }
                 let next = [wanted, focus].compactMap { $0 }.first { graph.index($0) != nil } ?? graph.mostConnected
                 wanted = nil
                 if pathFrom.map({ graph.index($0) == nil }) ?? false { pathFrom = nil }
                 if pathTo.map({ graph.index($0) == nil }) ?? false { pathTo = nil }
                 paths = []; pathIndex = nil
-                setFocus(next)
+                centre(next)
             } catch {
                 guard g == generation else { return }
                 self.error = error.localizedDescription
@@ -129,8 +135,19 @@ final class SchemaMapModel {
     /// Puts `id` in the middle, with its relations around it.
     func setFocus(_ id: String?) {
         guard loaded else { wanted = id; return }
+        if whole {
+            focus = id
+            selection = id
+            whole = false
+        } else {
+            centre(id)
+        }
+    }
+
+    /// Draws the map anew around `id`, in the view it is in.
+    private func centre(_ id: String?) {
         focus = id
-        selection = id
+        selection = whole ? nil : id
         expanded = []; hidden = []; pinned = []
         rebuild()
         fit()
@@ -144,7 +161,7 @@ final class SchemaMapModel {
     }
 
     func hide(_ id: String) {
-        guard id != focus else { return }
+        guard whole || id != focus else { return }
         hidden.insert(id)
         expanded.removeAll { $0 == id }
         if selection == id { selection = nil }
@@ -170,9 +187,27 @@ final class SchemaMapModel {
     }
 
     /// The levels, the places and the columns to read, from the focus, the reach, what was opened or hidden by hand
-    /// and the path on show.
+    /// and the path on show; or from the whole database (`whole`).
     private func rebuild() {
         defer { revision += 1 }
+        let onPath = Set(shownPath.map { graph.tables(on: $0).map { graph.tables[$0].id } } ?? [])
+        if whole {
+            let all = graph.layers(cap: Self.tableCap)
+            func shown(_ id: String) -> Bool { !hidden.contains(id) || onPath.contains(id) }
+            let layered = all.levels.filter { shown($0.id) }
+            let loose = all.loose.filter(shown)
+            levels = layered + loose.map { SchemaLevel(id: $0, level: 0) }
+            truncated = all.truncated
+            let order = levels.map(\.id)
+            var heights: [String: CGFloat] = [:]
+            for id in order { heights[id] = SchemaLayout.nodeHeight(rows: rows(of: id).count) }
+            let placed = SchemaLayout.placeAll(layered, loose: loose, heights: heights) { [graph] in graph.neighbours(of: $0) }
+            var next: [String: CGPoint] = [:]
+            for id in order { next[id] = pinned.contains(id) ? (positions[id] ?? placed[id] ?? .zero) : (placed[id] ?? .zero) }
+            positions = next
+            loadColumns(order)
+            return
+        }
         guard let focus, graph.index(focus) != nil else { levels = []; positions = [:]; truncated = false; return }
         let near = graph.neighbourhood(of: focus, hops: max(hops, 1), cap: Self.tableCap)
         var order = near.levels.map(\.id)
@@ -197,7 +232,6 @@ final class SchemaMapModel {
                 for i in ids.indices.dropFirst(first + 1) { add(ids[i], (level[ids[i - 1]] ?? 0) + 1) }
             }
         }
-        let onPath = Set(shownPath.map { graph.tables(on: $0).map { graph.tables[$0].id } } ?? [])
         order.removeAll { hidden.contains($0) && $0 != focus && !onPath.contains($0) }
         levels = order.map { SchemaLevel(id: $0, level: level[$0] ?? 0) }
         truncated = cut
@@ -360,11 +394,14 @@ struct SchemaMapTabView: View {
 
     @ViewBuilder private var controls: some View {
         HStack(spacing: 10) {
-            Text(verbatim: L("Focus")).foregroundStyle(.secondary)
-            SchemaTablePicker(prompt: L("Table"), tables: tables, selection: model.focus, title: model.title) { model.setFocus($0) }
-            Text(verbatim: L("Reach")).foregroundStyle(.secondary)
-            SegmentedPicker(selection: $model.hops, options: [(1, "1"), (2, "2"), (3, "3")])
-                .help(L("How many relations away from the focused table the map reaches"))
+            SegmentedPicker(selection: $model.whole, options: [(false, L("Focus")), (true, L("Whole Schema"))])
+                .help(L("One table with the tables around it, or every table of the database"))
+            if !model.whole {
+                SchemaTablePicker(prompt: L("Table"), tables: tables, selection: model.focus, title: model.title) { model.setFocus($0) }
+                Text(verbatim: L("Reach")).foregroundStyle(.secondary)
+                SegmentedPicker(selection: $model.hops, options: [(1, "1"), (2, "2"), (3, "3")])
+                    .help(L("How many relations away from the focused table the map reaches"))
+            }
             Text(verbatim: L("Columns")).foregroundStyle(.secondary)
             SegmentedPicker(selection: $model.columnMode,
                             options: [(SchemaColumnMode.keys, L("Keys")), (SchemaColumnMode.all, L("All")), (SchemaColumnMode.none, L("None"))])
@@ -402,7 +439,7 @@ struct SchemaMapTabView: View {
     private var status: String {
         guard model.loaded else { return model.loading ? L("Reading the relations…") : "" }
         var s = String(format: L("Showing %d of %d tables"), model.visible.count, model.graph.tables.count)
-        if model.truncated { s += " · " + String(format: L("only the first %d in reach"), SchemaMapModel.tableCap) }
+        if model.truncated { s += " · " + String(format: model.whole ? L("only the first %d") : L("only the first %d in reach"), SchemaMapModel.tableCap) }
         return s
     }
 }
