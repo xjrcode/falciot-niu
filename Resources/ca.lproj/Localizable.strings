@@ -2718,3 +2718,4 @@
 "Summarise the statement on the server: a pivot or a chart of all its rows, without reading them" = "Resumeix la sentència al servidor: un pivot o un gràfic de totes les seves files, sense llegir-les";
 "First %d rows" = "Primeres %d files";
 "The page holds part of the rows: Summarise asks the server for the summary of every row, with the filter in use." = "La pàgina té només una part de les files: Resumeix demana al servidor el resum de totes, amb el filtre en ús.";
+"Percentage" = "Percentatge";

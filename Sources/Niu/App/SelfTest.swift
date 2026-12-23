@@ -49,6 +49,7 @@ enum SelfTest {
             SelfTestSummary.pivotOrder(check)
             SelfTestSummary.tableFilter(check)
             SelfTestSummary.chartOrder(check)
+            SelfTestSummary.pieSlice(check)
             SelfTestSummary.server(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures

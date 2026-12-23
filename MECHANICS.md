@@ -3228,6 +3228,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
 - The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),
   lines, areas or a pie; it keeps the largest groups (`SummaryPlot.limit`) and says how many it left out.
+  Resting the pointer on a group shows its values in a card; on a pie's slice (`SummaryChart.sector`), its value
+  and its percentage of what is drawn.
 - A drag over the chart (not the pie) marks a stretch of its groups (`SummaryModel.marked`); a click marks one, a
   click on it again clears it. `SummaryFilter.condition` turns the marked groups into a condition on the columns
   down: grouped dates as `col >= first day AND col < first day after` (so times on the last day are kept), numbers

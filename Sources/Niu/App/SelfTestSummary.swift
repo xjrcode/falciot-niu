@@ -174,6 +174,15 @@ enum SelfTestSummary {
               "summary: the chart keeps the order of the pivot's clicked title (\(byValue.joined(separator: " ")))")
     }
 
+    /// The pie's slice under the pointer.
+    @MainActor
+    static func pieSlice(_ check: (Bool, String) -> Void) {
+        let f = CGRect(x: 100, y: 50, width: 300, height: 200), v = [1.0, 1, 2]
+        func at(_ x: CGFloat, _ y: CGFloat) -> Int? { SummaryChart.sector(at: CGPoint(x: x, y: y), in: f, values: v, inner: 0.55) }
+        check(at(310, 90) == 0 && at(310, 210) == 1 && at(170, 150) == 2 && at(250, 150) == nil && at(120, 60) == nil && at(249, 60) == 2,
+              "summary: the pie knows the slice under the pointer, and nothing in its hole or outside it")
+    }
+
     /// A click on a pivot's column title puts its rows in that column's order.
     @MainActor
     static func pivotOrder(_ check: (Bool, String) -> Void) {

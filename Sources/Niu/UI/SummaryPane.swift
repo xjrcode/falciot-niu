@@ -605,6 +605,8 @@ struct SummaryChart: View {
     }
 
     @State private var hover: String?
+    /// Where the pointer rests on the pie.
+    @State private var pieAt: CGPoint?
     /// Where the drag that marks a stretch began.
     @State private var anchor: Int?
     /// What was marked before the drag under way.
@@ -667,6 +669,43 @@ struct SummaryChart: View {
                 }
         }
         .chartLegend(position: .trailing, alignment: .center)
+        .chartOverlay { proxy in
+            GeometryReader { g in
+                let frame = proxy.plotFrame.map { g[$0] }
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        guard case .active(let at) = phase, let frame,
+                              let i = Self.sector(at: at, in: frame, values: plot.points.map(\.value), inner: 0.55) else { hover = nil; pieAt = nil; return }
+                        hover = plot.points[i].category; pieAt = at
+                    }
+                if let hover, let at = pieAt {
+                    // Beside the pointer, on the side with room.
+                    let left = at.x > g.size.width / 2
+                    card(hover, share: true).fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 280, alignment: left ? .trailing : .leading)
+                        .offset(x: left ? at.x - 292 : at.x + 12, y: max(0, min(at.y + 12, g.size.height - 90)))
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    /// The slice of a ring drawn in `frame` that holds `p`: the slices start at twelve o'clock and go clockwise, each
+    /// as wide as its value; `inner`: the hole's radius as a part of the ring's. Nil: outside the ring, or in its hole.
+    static func sector(at p: CGPoint, in frame: CGRect, values: [Double], inner: Double) -> Int? {
+        let total = values.reduce(0, +)
+        guard total > 0 else { return nil }
+        let dx = p.x - frame.midX, dy = p.y - frame.midY, radius = min(frame.width, frame.height) / 2
+        let d = (dx * dx + dy * dy).squareRoot()
+        guard radius > 0, d <= radius, d >= radius * inner else { return nil }
+        var turn = atan2(dx, -dy) / (2 * .pi)
+        if turn < 0 { turn += 1 }
+        var upTo = 0.0
+        for (i, v) in values.enumerated() {
+            upTo += v / total
+            if turn < upTo { return i }
+        }
+        return values.indices.last
     }
 
     private var chart: some View {
@@ -774,8 +813,10 @@ struct SummaryChart: View {
         }
     }
 
-    private func card(_ category: String) -> some View {
+    /// `share`: with what the group is of everything drawn (a pie's slice).
+    private func card(_ category: String, share: Bool = false) -> some View {
         let rows = plot.points.filter { $0.category == category }
+        let all = plot.points.reduce(0) { $0 + $1.value }
         return VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: category).font(.callout.weight(.semibold))
             ForEach(rows) { p in
@@ -783,6 +824,12 @@ struct SummaryChart: View {
                     if !p.series.isEmpty { Text(verbatim: p.series).foregroundStyle(.secondary) }
                     Spacer(minLength: 8)
                     Text(verbatim: short(p.value)).monospacedDigit()
+                }
+            }
+            if share, all > 0 {
+                HStack {
+                    Text(verbatim: L("Percentage")).foregroundStyle(.secondary); Spacer(minLength: 8)
+                    Text(verbatim: (rows.reduce(0) { $0 + $1.value } / all).formatted(.percent.precision(.fractionLength(0...1)).locale(Localization.locale))).monospacedDigit()
                 }
             }
             if rows.count > 1 {
