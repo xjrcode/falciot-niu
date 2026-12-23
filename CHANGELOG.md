@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.6.0
+
+- **Pivot and Chart.** Under a table's or a query's rows, beside the grid, two more views summarise them. Pivot groups by one or several fields down and across, with one or several values (count, count of distinct, sum, average, lowest, highest); dates group by year, quarter, month or day; a click on a title orders by it. Chart draws the same summary as bars, lines, areas or a pie, in the pivot's order. Resting the pointer on a group shows its card, a pie's slice with its percentage.
+- **Summaries worked out by the server.** A table whose page holds part of its rows is summarised over every row, with the filter in use, by a GROUP BY the server runs when Summarise is pressed. Run as Pivot does the same for a query that only reads: it reads the first rows to know the columns and leaves the summary to the server. Open as SQL opens the GROUP BY statement in a query tab.
+- **Mark a stretch of the chart.** Dragging over a chart's groups marks them: on a table, Filter adds the condition to the filter bar (between two dates, or the values marked); on a query, Open as SQL writes the statement with it.
+- **Schema Map.** The sidebar's Schema Map row, or a table's Show in Schema Map, opens a map of a database's tables and what joins them. Focus shows one table and its neighbours, to the depth chosen; Whole Schema shows everything; Find Path gives the ways from one table to another, ranked, each end limited to the tables the other can reach, with the JOINs written out for SQL databases. Tables show their columns, their keys or their name alone. Business Central, OData and GraphQL connections are mapped from their metadata.
+- **Queries show they are running.** A query tab covers its result with the time elapsed and a Cancel button while a statement runs, and many rows are summarised without holding the window.
+
 ## 0.5.2
 
 - **SQL in Change History.** A statement that changes data, run from a query tab or by an MCP client, is kept in Change History, marked SQL or MCP, with the statement that ran. A single-table INSERT, UPDATE or DELETE keeps its rows as they were and as they became, read in the same transaction, so it can be restored like a change saved from a grid; other writes (scripts, structure changes, joins) keep the statement and its row count. Reads are not recorded.
