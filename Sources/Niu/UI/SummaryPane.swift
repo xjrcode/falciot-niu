@@ -87,19 +87,28 @@ enum SummaryFormat {
             return n
         }
         let across = !s.columnKeys.isEmpty
-        let values = across ? s.columnKeys.map(unique) + [unique(L("Total"))] : [unique(s.valueTitle)]
+        let several = s.valueTitles.count > 1
+        var values: [String] = []
+        for key in s.columnKeys { for t in s.valueTitles { values.append(unique(several ? key + " · " + t : key)) } }
+        if across { for t in s.valueTitles { values.append(unique(several ? L("Total") + " · " + t : L("Total"))) } }
+        else { values = s.valueTitles.map(unique) }
         let lead = names.count
         names += values
         var rows: [[Cell]] = []
         rows.reserveCapacity(s.rows.count + 1)
-        var previous: String?
+        var previous: [String] = []
         for r in s.rows {
+            // A group's name on its first row only: blank while everything before it is as in the row above.
             var labels = r.labels
-            if labels.count > 1, labels[0] == previous { labels[0] = "" } else { previous = r.labels.first }
-            rows.append(labels + r.values.map(text) + (across ? [text(r.total)] : []))
+            for i in 0..<max(0, labels.count - 1) {
+                guard i < previous.count, previous[i] == r.labels[i] else { break }
+                labels[i] = ""
+            }
+            previous = r.labels
+            rows.append(labels + r.values.map(text) + (across ? r.totals.map(text) : []))
         }
         if !s.rows.isEmpty {
-            rows.append([L("Total")] + Array(repeating: "", count: lead - 1) + s.totals.map(text) + (across ? [text(s.grand)] : []))
+            rows.append([L("Total")] + Array(repeating: "", count: lead - 1) + s.totals.map(text) + (across ? s.grands.map(text) : []))
         }
         var g = GridData(columns: names.map { ColumnInfo(name: $0) }, rows: rows, version: version)
         g.metadata = true
@@ -148,25 +157,36 @@ struct SummaryPlot {
                 rows = rows.filter { keep.contains($0.offset) }
             }
         }
-        var columns = Array(s.columnKeys.indices)
-        if kind == .pie { columns = [] }
-        if columns.count > Self.maxSeries {
-            seriesLeftOut = columns.count - Self.maxSeries
-            let keep = Set(columns.sorted { abs(SummaryFormat.double(s.totals[$0]) ?? 0) > abs(SummaryFormat.double(s.totals[$1]) ?? 0) }.prefix(Self.maxSeries))
-            columns = columns.filter(keep.contains)
+        // A series per group across and value; a pie draws the first value alone.
+        let count = s.valueTitles.count
+        var named: [(index: Int, name: String)] = []
+        if kind != .pie {
+            if s.columnKeys.isEmpty {
+                if count > 1 { named = s.valueTitles.enumerated().map { ($0.offset, $0.element) } }
+            } else {
+                for (k, key) in s.columnKeys.enumerated() {
+                    for (v, t) in s.valueTitles.enumerated() { named.append((k * count + v, count > 1 ? key + " · " + t : key)) }
+                }
+            }
         }
-        series = columns.map { s.columnKeys[$0] }
+        func size(_ i: Int) -> Double { abs(SummaryFormat.double(i < s.totals.count ? s.totals[i] : nil) ?? 0) }
+        if named.count > Self.maxSeries {
+            seriesLeftOut = named.count - Self.maxSeries
+            let keep = Set(named.map(\.index).sorted { size($0) > size($1) }.prefix(Self.maxSeries))
+            named = named.filter { keep.contains($0.index) }
+        }
+        series = named.map(\.name)
         var n = 0
         for (_, r) in rows {
             let name = r.labels.joined(separator: " · ")
             categories.append(name)
-            if columns.isEmpty {
+            if named.isEmpty {
                 guard let v = SummaryFormat.double(r.total), kind != .pie || v > 0 else { continue }
                 points.append(Point(id: n, category: name, series: "", value: v)); n += 1
             } else {
-                for c in columns {
-                    guard let v = SummaryFormat.double(r.values[c]) else { continue }
-                    points.append(Point(id: n, category: name, series: s.columnKeys[c], value: v)); n += 1
+                for (i, title) in named {
+                    guard i < r.values.count, let v = SummaryFormat.double(r.values[i]) else { continue }
+                    points.append(Point(id: n, category: name, series: title, value: v)); n += 1
                 }
             }
         }
@@ -197,7 +217,7 @@ struct SummaryPane: View {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle").foregroundStyle(.secondary)
                     Text(verbatim: said.joined(separator: " ")).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2).help(said.joined(separator: " "))
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -212,14 +232,16 @@ struct SummaryPane: View {
                     .widths(widthKey, persist: false)
             }
         }
+        // Whatever the summary holds, the pane asks its window for nothing: it is drawn in the room the tab has.
+        .frame(minWidth: 0, idealWidth: 400, maxWidth: .infinity, minHeight: 0, idealHeight: 300, maxHeight: .infinity)
     }
 
     /// A grid version that changes with the rows and with the spec.
     private func stamp(_ spec: SummarySpec) -> Int {
         var h = Hasher()
         h.combine(data.version); h.combine(data.rowSet); h.combine(data.rows.count)
-        h.combine(spec.rows); h.combine(spec.column); h.combine(spec.value)
-        h.combine(spec.function); h.combine(spec.dates); h.combine(spec.sort)
+        h.combine(spec.rows); h.combine(spec.columns); h.combine(spec.values)
+        h.combine(spec.dates); h.combine(spec.sort)
         return h.finalize()
     }
 
@@ -258,8 +280,8 @@ struct SummaryPane: View {
         return any
     }
 
-    private func holdsDates(_ name: String?) -> Bool {
-        guard let name, let c = data.columns.firstIndex(where: { $0.name == name }) else { return false }
+    private func holdsDates(_ name: String) -> Bool {
+        guard let c = data.columns.firstIndex(where: { $0.name == name }) else { return false }
         var any = false
         for r in data.rows.prefix(500) where c < r.count {
             guard let v = r[c] else { continue }
@@ -272,32 +294,81 @@ struct SummaryPane: View {
     private func controls(_ spec: SummarySpec, kind: SummaryChartKind) -> some View {
         var seen = Set<String>()
         let names = data.columns.map(\.name).filter { seen.insert($0).inserted }
-        let columns = names.map { ($0, $0) }
-        let optional = [(Self.none, L("None"))] + columns
+        let fields = names.map { ($0, $0) }
+        let used = Set(spec.rows + spec.columns)
+        let free = names.filter { !used.contains($0) }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
-                menu(L("Rows"), Binding(get: { spec.rows.first ?? "" }, set: { v in set { $0.rows = [v] + $0.rows.dropFirst().filter { $0 != v } } }), columns)
-                menu(L("then"), Binding(get: { spec.rows.count > 1 ? spec.rows[1] : Self.none },
-                                        set: { v in set { $0.rows = Array($0.rows.prefix(1)) + (v == Self.none || v == $0.rows.first ? [] : [v]) } }), optional)
-                menu(L("Columns"), Binding(get: { spec.column ?? Self.none }, set: { v in set { $0.column = v == Self.none ? nil : v } }), optional)
                 HStack(spacing: 4) {
-                    menu(L("Values"), Binding(get: { spec.value ?? Self.none }, set: { v in
-                        set {
-                            if v == Self.none { $0.value = nil; $0.function = .count; return }
-                            $0.value = v
-                            if $0.function == .count || $0.function.needsNumbers { $0.function = holdsNumbers(v) ? ($0.function == .count ? .sum : $0.function) : .count }
+                    Text(verbatim: L("Rows")).foregroundStyle(.secondary)
+                    ForEach(Array(spec.rows.enumerated()), id: \.offset) { i, name in
+                        menu(L("Rows"), name, fields, removable: spec.rows.count > 1) { v in
+                            set { s in
+                                if v == Self.remove { s.rows.remove(at: i); return }
+                                // A field already down changes places with this one; one across moves down.
+                                if let j = s.rows.firstIndex(of: v) { s.rows.swapAt(i, j) } else { s.rows[i] = v; s.columns.removeAll { $0 == v } }
+                            }
                         }
-                    }), [(Self.none, L("Rows"))] + columns)
-                    menu(nil, Binding(get: { spec.function.rawValue }, set: { v in set { $0.function = SummaryFunction(rawValue: v) ?? .count } }),
-                         SummaryFunction.allCases.map { ($0.rawValue, L($0.rawValue)) })
-                        .disabled(spec.value == nil)
+                    }
+                    if spec.rows.count < SummarySpec.maxRows, !free.isEmpty {
+                        add(L("Add a column down"), free) { v in set { $0.rows.append(v) } }
+                    }
                 }
-                if holdsDates(spec.rows.first) || holdsDates(spec.rows.dropFirst().first) || holdsDates(spec.column) {
-                    menu(L("Dates"), Binding(get: { spec.dates.rawValue }, set: { v in set { $0.dates = SummaryDates(rawValue: v) ?? .month } }),
-                         SummaryDates.allCases.map { ($0.rawValue, L($0.rawValue)) })
+                HStack(spacing: 4) {
+                    Text(verbatim: L("Columns")).foregroundStyle(.secondary)
+                    ForEach(Array(spec.columns.enumerated()), id: \.offset) { i, name in
+                        menu(L("Columns"), name, fields, removable: true) { v in
+                            set { s in
+                                if v == Self.remove { s.columns.remove(at: i); return }
+                                if let j = s.columns.firstIndex(of: v) { s.columns.swapAt(i, j); return }
+                                // The only field down stays down.
+                                guard !s.rows.contains(v) || s.rows.count > 1 else { return }
+                                s.rows.removeAll { $0 == v }
+                                s.columns[i] = v
+                            }
+                        }
+                    }
+                    if spec.columns.count < SummarySpec.maxColumns, !free.isEmpty {
+                        add(L("Add a column across"), free) { v in set { $0.columns.append(v) } }
+                    }
                 }
-                menu(L("Order"), Binding(get: { spec.sort.rawValue }, set: { v in set { $0.sort = SummarySort(rawValue: v) ?? .label } }),
-                     SummarySort.allCases.map { ($0.rawValue, L($0.rawValue)) })
+                HStack(spacing: 4) {
+                    Text(verbatim: L("Values")).foregroundStyle(.secondary)
+                    ForEach(Array(spec.values.enumerated()), id: \.offset) { i, value in
+                        menu(L("Values"), value.column ?? Self.none, [(Self.none, L("Rows"))] + fields, removable: spec.values.count > 1) { v in
+                            set { s in
+                                if v == Self.remove { s.values.remove(at: i); return }
+                                if v == Self.none { s.values[i] = SummaryValue(); return }
+                                var f = s.values[i].function
+                                if f == .count || f.needsNumbers { f = holdsNumbers(v) ? (f == .count ? .sum : f) : .count }
+                                s.values[i] = SummaryValue(column: v, function: f)
+                            }
+                        }
+                        menu(L("Function"), value.function.rawValue, SummaryFunction.allCases.map { ($0.rawValue, L($0.rawValue)) }, removable: false) { v in
+                            set { $0.values[i].function = SummaryFunction(rawValue: v) ?? .count }
+                        }
+                        .disabled(value.column == nil)
+                    }
+                    if spec.values.count < SummarySpec.maxValues {
+                        add(L("Add a value"), [Self.none] + names) { v in
+                            set { $0.values.append(v == Self.none ? SummaryValue() : SummaryValue(column: v, function: holdsNumbers(v) ? .sum : .count)) }
+                        }
+                    }
+                }
+                if (spec.rows + spec.columns).contains(where: holdsDates) {
+                    HStack(spacing: 4) {
+                        Text(verbatim: L("Dates")).foregroundStyle(.secondary)
+                        menu(L("Dates"), spec.dates.rawValue, SummaryDates.allCases.map { ($0.rawValue, L($0.rawValue)) }, removable: false) { v in
+                            set { $0.dates = SummaryDates(rawValue: v) ?? .month }
+                        }
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text(verbatim: L("Order")).foregroundStyle(.secondary)
+                    menu(L("Order"), spec.sort.rawValue, SummarySort.allCases.map { ($0.rawValue, L($0.rawValue)) }, removable: false) { v in
+                        set { $0.sort = SummarySort(rawValue: v) ?? .label }
+                    }
+                }
                 if model.view == .chart {
                     SegmentedPicker(selection: Binding(get: { kind }, set: { model.chart = $0 }),
                                     options: SummaryChartKind.allCases.map { ($0, L($0.rawValue)) })
@@ -309,15 +380,30 @@ struct SummaryPane: View {
         .chromeSurface()
     }
 
-    private func menu(_ title: String?, _ selection: Binding<String>, _ options: [(String, String)]) -> some View {
-        HStack(spacing: 4) {
-            if let title { Text(verbatim: title).foregroundStyle(.secondary) }
-            Picker("", selection: selection) {
-                ForEach(options, id: \.0) { Text(verbatim: $0.1).tag($0.0) }
+    private static let remove = "\u{1}remove"
+
+    /// One chosen field as a pop-up of the fields it can be; `removable`: with Remove at its end.
+    private func menu(_ title: String, _ current: String, _ options: [(String, String)], removable: Bool, choose: @escaping (String) -> Void) -> some View {
+        Picker("", selection: Binding(get: { current }, set: { if $0 != current { choose($0) } })) {
+            ForEach(options, id: \.0) { Text(verbatim: $0.1).tag($0.0) }
+            if removable {
+                Divider()
+                Text(verbatim: L("Remove")).tag(Self.remove)
             }
-            .valuePopUp().pickerStyle(.menu).labelsHidden().fixedSize()
-            .accessibilityLabel(Text(verbatim: title ?? L("Function")))
         }
+        .valuePopUp().pickerStyle(.menu).labelsHidden().fixedSize()
+        .accessibilityLabel(Text(verbatim: title))
+    }
+
+    /// The + after a group's fields: the fields that can be added to it.
+    private func add(_ title: String, _ options: [String], choose: @escaping (String) -> Void) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { o in
+                Button { choose(o) } label: { Text(verbatim: o == Self.none ? L("Rows") : o) }
+            }
+        } label: { Image(systemName: "plus") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(title).accessibilityLabel(Text(verbatim: title))
     }
 }
 

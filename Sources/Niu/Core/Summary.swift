@@ -29,22 +29,42 @@ enum SummaryDates: String, CaseIterable, Sendable {
 
 enum SummarySort: String, CaseIterable, Sendable { case label = "By name", value = "By value" }
 
-/// What a pivot or a chart shows of a grid's rows: the columns whose values make the groups down (one or two) and
-/// across (none or one), and the value worked out for each group.
+/// One value of a summary: a function over a column, or the row count.
+struct SummaryValue: Equatable, Hashable, Sendable {
+    /// The column the function reads; nil: the rows themselves are counted.
+    var column: String?
+    var function = SummaryFunction.count
+}
+
+/// What a pivot or a chart shows of a grid's rows: the columns whose values make the groups down (one to
+/// `maxRows`) and across (none to `maxColumns`), and the values worked out for each group (one to `maxValues`).
 struct SummarySpec: Equatable, Sendable {
     var rows: [String] = []
-    var column: String?
-    /// The column the function reads; nil: the rows themselves are counted.
-    var value: String?
-    var function = SummaryFunction.count
+    var columns: [String] = []
+    var values: [SummaryValue] = [SummaryValue()]
     var dates = SummaryDates.month
     var sort = SummarySort.label
 
-    /// Whether every column it names is among `columns` and the function has what it needs.
+    static let maxRows = 4, maxColumns = 2, maxValues = 4
+
+    init() {}
+
+    init(rows: [String], columns: [String] = [], values: [SummaryValue], dates: SummaryDates = .month, sort: SummarySort = .label) {
+        self.rows = rows; self.columns = columns; self.values = values; self.dates = dates; self.sort = sort
+    }
+
+    /// One column across at most and one value.
+    init(rows: [String], column: String? = nil, value: String? = nil, function: SummaryFunction = .count,
+         dates: SummaryDates = .month, sort: SummarySort = .label) {
+        self.init(rows: rows, columns: column.map { [$0] } ?? [], values: [SummaryValue(column: value, function: function)], dates: dates, sort: sort)
+    }
+
+    /// Whether every column it names is among `columns` and each function has what it needs.
     func fits(_ columns: [String]) -> Bool {
-        guard let first = rows.first, !first.isEmpty, rows.count <= 2 else { return false }
-        let named = rows + [column, value].compactMap { $0 }
-        return named.allSatisfy(columns.contains) && (value != nil || function == .count)
+        guard !rows.isEmpty, rows.count <= Self.maxRows, self.columns.count <= Self.maxColumns,
+              !values.isEmpty, values.count <= Self.maxValues else { return false }
+        let named = rows + self.columns + values.compactMap(\.column)
+        return named.allSatisfy(columns.contains) && values.allSatisfy { $0.column != nil || $0.function == .count }
     }
 
     /// A first summary of these rows: down, the first column of dates, else the text column with the fewest different
@@ -72,7 +92,7 @@ struct SummarySpec: Equatable, Sendable {
             let n = columns[c].lowercased()
             return c != down && n != "id" && !n.hasSuffix("_id") && !n.hasSuffix(" id") && !n.hasSuffix("no.")
         }
-        if let measure { spec.value = columns[measure]; spec.function = .sum }
+        if let measure { spec.values = [SummaryValue(column: columns[measure], function: .sum)] }
         return spec
     }
 }
@@ -81,21 +101,27 @@ struct SummarySpec: Equatable, Sendable {
 struct Summary: Sendable {
     struct Row: Sendable, Equatable {
         var labels: [String]
-        /// One per `columnKeys` (one alone when nothing goes across); nil: no row of the grid falls there.
+        /// One per group across and value (`columnKeys.count × valueTitles.count`, a group's values together; with
+        /// nothing across, one per value); nil: no row of the grid falls there.
         var values: [Decimal?]
-        var total: Decimal?
+        /// The row's own total, one per value.
+        var totals: [Decimal?]
+        var total: Decimal? { totals.first ?? nil }
     }
 
     /// The names of the columns down.
     var rowTitles: [String] = []
-    /// The groups across; empty when nothing goes across.
+    /// The groups across (two columns across: both names joined); empty when nothing goes across.
     var columnKeys: [String] = []
+    /// "Sum · amount", "Rows": one per value.
+    var valueTitles: [String] = []
     var rows: [Row] = []
-    /// One per `columnKeys` (one alone when nothing goes across).
+    /// As a row's `values`: each group across's total, per value.
     var totals: [Decimal?] = []
-    var grand: Decimal?
-    /// "Sum of amount", "Rows".
-    var valueTitle = ""
+    /// One per value.
+    var grands: [Decimal?] = []
+    var grand: Decimal? { grands.first ?? nil }
+    var valueTitle: String { valueTitles.first ?? "" }
     /// Values that are not numbers, left out of a function that needs them.
     var skipped = 0
     /// Groups across left out: only the `maxColumns` with the most are kept.
@@ -153,14 +179,13 @@ struct Summary: Sendable {
     /// empty summary.
     static func make(columns: [String], rows: [[Cell]], spec: SummarySpec) -> Summary {
         var out = Summary()
+        guard spec.fits(columns) else { return out }
         let down = spec.rows.compactMap { columns.firstIndex(of: $0) }
-        guard !down.isEmpty, down.count == spec.rows.count else { return out }
-        let across = spec.column.flatMap { columns.firstIndex(of: $0) }
-        let measure = spec.value.flatMap { columns.firstIndex(of: $0) }
-        if spec.value != nil && measure == nil { return out }
-        if measure == nil && spec.function != .count { return out }
+        let across = spec.columns.compactMap { columns.firstIndex(of: $0) }
+        let measures = spec.values.map { v in (column: v.column.flatMap { columns.firstIndex(of: $0) }, f: v.function) }
+        let count = measures.count
         out.rowTitles = spec.rows
-        out.valueTitle = spec.value.map { L(spec.function.rawValue) + " · " + $0 } ?? L("Rows")
+        out.valueTitles = spec.values.map { v in v.column.map { L(v.function.rawValue) + " · " + $0 } ?? L("Rows") }
 
         // Dates are grouped only in a column that holds nothing but dates.
         func holdsDates(_ c: Int) -> Bool {
@@ -172,61 +197,70 @@ struct Summary: Sendable {
             }
             return any
         }
-        let dated = Set((down + [across].compactMap { $0 }).filter(holdsDates))
+        let dated = Set((down + across).filter(holdsDates))
         out.datesDown = dated.contains(down[0])
         func label(_ r: [Cell], _ c: Int) -> String {
             guard c < r.count, let v = r[c] else { return nullLabel }
             return dated.contains(c) ? spec.dates.label(v) : v
         }
 
+        let empty = [Tally](repeating: Tally(), count: count)
         var rowIndex: [[String]: Int] = [:], rowLabels: [[String]] = []
-        var colIndex: [String: Int] = [:], colLabels: [String] = []
-        var cells: [[Int: Tally]] = [], rowTally: [Tally] = [], colTally: [Tally] = [], grand = Tally()
-        if across == nil { colLabels = [""]; colTally = [Tally()] }
-        let f = spec.function
+        var colIndex: [String: Int] = [:], colLabels: [String] = [], colParts: [[String]] = []
+        var cells: [[Int: [Tally]]] = [], rowTally: [[Tally]] = [], colTally: [[Tally]] = [], grand = empty
+        if across.isEmpty { colLabels = [""]; colParts = [[]]; colTally = [empty] }
         for r in rows {
             let key = down.map { label(r, $0) }
             let ri: Int
             if let i = rowIndex[key] { ri = i } else {
-                ri = rowLabels.count; rowIndex[key] = ri; rowLabels.append(key); cells.append([:]); rowTally.append(Tally())
+                ri = rowLabels.count; rowIndex[key] = ri; rowLabels.append(key); cells.append([:]); rowTally.append(empty)
             }
             var ci = 0
-            if let across {
-                let k = label(r, across)
-                if let i = colIndex[k] { ci = i } else { ci = colLabels.count; colIndex[k] = ci; colLabels.append(k); colTally.append(Tally()) }
-            }
-            var text: String?, number: Decimal?
-            if let measure {
-                guard measure < r.count, let v = r[measure] else { continue }
-                if f.needsNumbers {
-                    guard let d = Self.number(v) else { out.skipped += 1; continue }
-                    number = d
-                } else if f == .distinct { text = v }
-            }
-            func add(_ t: inout Tally) {
-                t.n += 1
-                if let number {
-                    t.sum += number
-                    if t.lo.map({ number < $0 }) ?? true { t.lo = number }
-                    if t.hi.map({ number > $0 }) ?? true { t.hi = number }
+            if !across.isEmpty {
+                let parts = across.map { label(r, $0) }, k = parts.joined(separator: " · ")
+                if let i = colIndex[k] { ci = i } else {
+                    ci = colLabels.count; colIndex[k] = ci; colLabels.append(k); colParts.append(parts); colTally.append(empty)
                 }
-                if let text { t.seen.insert(text) }
             }
-            add(&cells[ri][ci, default: Tally()]); add(&rowTally[ri]); add(&colTally[ci]); add(&grand)
+            for (v, m) in measures.enumerated() {
+                var text: String?, number: Decimal?
+                if let c = m.column {
+                    guard c < r.count, let s = r[c] else { continue }
+                    if m.f.needsNumbers {
+                        guard let d = Self.number(s) else { out.skipped += 1; continue }
+                        number = d
+                    } else if m.f == .distinct { text = s }
+                }
+                func add(_ t: inout Tally) {
+                    t.n += 1
+                    if let number {
+                        t.sum += number
+                        if t.lo.map({ number < $0 }) ?? true { t.lo = number }
+                        if t.hi.map({ number > $0 }) ?? true { t.hi = number }
+                    }
+                    if let text { t.seen.insert(text) }
+                }
+                add(&cells[ri][ci, default: empty][v]); add(&rowTally[ri][v]); add(&colTally[ci][v]); add(&grand[v])
+            }
         }
+        func values(_ t: [Tally]?) -> [Decimal?] { measures.indices.map { t?[$0].value(measures[$0].f) } }
+        let first = measures[0].f
 
-        // Across: by name; only the `maxColumns` with the most when there are more.
+        // Across: by name; only the `maxColumns` with the most (of the first value) when there are more.
         var kept = Array(colLabels.indices)
-        if across != nil {
+        if !across.isEmpty {
             if kept.count > maxColumns {
                 out.columnsLeftOut = kept.count - maxColumns
-                kept = Array(kept.sorted { magnitude(colTally[$0].value(f)) > magnitude(colTally[$1].value(f)) }.prefix(maxColumns))
+                kept = Array(kept.sorted { magnitude(colTally[$0][0].value(first)) > magnitude(colTally[$1][0].value(first)) }.prefix(maxColumns))
             }
-            kept.sort { before(colLabels[$0], colLabels[$1]) }
+            kept.sort { a, b in
+                for (x, y) in zip(colParts[a], colParts[b]) where x != y { return before(x, y) }
+                return false
+            }
             out.columnKeys = kept.map { colLabels[$0] }
         }
-        out.totals = kept.map { colTally[$0].value(f) }
-        out.grand = grand.value(f)
+        out.totals = kept.flatMap { values(colTally[$0]) }
+        out.grands = values(grand)
 
         var order = Array(rowLabels.indices)
         switch spec.sort {
@@ -236,24 +270,29 @@ struct Summary: Sendable {
                 return false
             }
         case .value:
-            // Two columns down: the first one's groups by their own total, then each group's rows by theirs.
-            var outer: [String: Decimal] = [:]
-            if down.count > 1 {
-                var tallies: [String: [Decimal]] = [:]
-                for i in order { tallies[rowLabels[i][0], default: []].append(magnitude(rowTally[i].value(f))) }
-                outer = tallies.mapValues { $0.reduce(0, +) }
+            // By the first value. Several columns down: each level's groups by their own total, largest first, so a
+            // group's rows stay together.
+            var groups: [[String]: Decimal] = [:]
+            for i in order {
+                let m = magnitude(rowTally[i][0].value(first))
+                for depth in 1..<max(1, down.count) { groups[Array(rowLabels[i].prefix(depth)), default: 0] += m }
             }
             order.sort { a, b in
-                if down.count > 1, rowLabels[a][0] != rowLabels[b][0] {
-                    let x = outer[rowLabels[a][0]] ?? 0, y = outer[rowLabels[b][0]] ?? 0
-                    return x != y ? x > y : before(rowLabels[a][0], rowLabels[b][0])
+                let la = rowLabels[a], lb = rowLabels[b]
+                for depth in 0..<la.count where la[depth] != lb[depth] {
+                    let x: Decimal, y: Decimal
+                    if depth == la.count - 1 {
+                        x = rowTally[a][0].value(first) ?? 0; y = rowTally[b][0].value(first) ?? 0
+                    } else {
+                        x = groups[Array(la.prefix(depth + 1))] ?? 0; y = groups[Array(lb.prefix(depth + 1))] ?? 0
+                    }
+                    return x != y ? x > y : before(la[depth], lb[depth])
                 }
-                let x = rowTally[a].value(f) ?? 0, y = rowTally[b].value(f) ?? 0
-                return x != y ? x > y : before(rowLabels[a].last ?? "", rowLabels[b].last ?? "")
+                return false
             }
         }
         out.rows = order.map { i in
-            Row(labels: rowLabels[i], values: kept.map { cells[i][$0]?.value(f) }, total: rowTally[i].value(f))
+            Row(labels: rowLabels[i], values: kept.flatMap { values(cells[i][$0]) }, totals: values(rowTally[i]))
         }
         return out
     }

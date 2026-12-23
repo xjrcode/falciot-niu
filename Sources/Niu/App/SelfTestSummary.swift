@@ -1,7 +1,25 @@
-import Foundation
+import SwiftUI
 
 /// The summaries behind the Pivot and Chart views (`Summary`): groups, functions, dates, order and totals.
 enum SelfTestSummary {
+    /// The pane takes the room it is given: it never asks its window for more (a window grows to its content's
+    /// smallest size, and then cannot be made smaller).
+    @MainActor
+    static func sizes(_ check: (Bool, String) -> Void) {
+        var rows: [[Cell]] = []
+        for i in 0..<400 { rows.append(["\(i)", "2026-01-\(String(format: "%02d", i % 28 + 1))", "store \(i % 90)", "item \(i % 7)", "\(i)", "1.5"]) }
+        let data = GridData(columns: ["id", "day", "store", "item", "qty", "price"].map { ColumnInfo(name: $0) }, rows: rows, version: 1)
+        for (view, spec) in [(ResultView.pivot, SummarySpec(rows: ["store"], column: "item", value: "qty", function: .sum)),
+                             (.chart, SummarySpec(rows: ["store"], value: "qty", function: .sum)),
+                             (.chart, SummarySpec(rows: ["day"], column: "item", value: "qty", function: .sum))] {
+            let m = SummaryModel()
+            m.view = view; m.chosen = spec
+            let host = NSHostingController(rootView: SummaryPane(model: m, data: data, scope: String(repeating: "A long note. ", count: 20), widthKey: "t"))
+            let least = host.sizeThatFits(in: CGSize(width: 10, height: 10))
+            check(least.width <= 320 && least.height <= 260, "summary: the \(view.rawValue) pane fits a small room (asks for \(Int(least.width)) × \(Int(least.height)) at least)")
+        }
+    }
+
     static func run(_ check: (Bool, String) -> Void) {
         let columns = ["id", "day", "store", "item", "qty", "price"]
         let rows: [[Cell]] = [
@@ -78,10 +96,24 @@ enum SelfTestSummary {
               && !SummarySpec().fits(columns) && !SummarySpec(rows: ["store"], function: .sum).fits(columns), "summary: a spec fits only columns that are there")
 
         let guess = SummarySpec.suggested(columns: columns, rows: rows)
-        check(guess.rows == ["day"] && guess.value == "qty" && guess.function == .sum && guess.fits(columns),
-              "summary: the first summary is by the date column, summing the first number that is not a key (\(guess.rows) \(guess.value ?? "-"))")
+        check(guess.rows == ["day"] && guess.values == [SummaryValue(column: "qty", function: .sum)] && guess.fits(columns),
+              "summary: the first summary is by the date column, summing the first number that is not a key (\(guess.rows))")
         let plain = SummarySpec.suggested(columns: ["id", "name", "kind"], rows: [["1", "a", "x"], ["2", "b", "x"], ["3", "c", "y"]])
-        check(plain.rows == ["kind"] && plain.value == nil && plain.function == .count, "summary: without dates or measures, it counts by the column with the fewest values")
+        check(plain.rows == ["kind"] && plain.values == [SummaryValue()], "summary: without dates or measures, it counts by the column with the fewest values")
+
+        let many = make(SummarySpec(rows: ["store"], columns: ["item"], values: [SummaryValue(column: "qty", function: .sum), SummaryValue()]))
+        check(many.valueTitles.count == 2 && many.columnKeys == ["Desk", "Lamp"] && many.rows[0].values == [d("1"), d("1"), d("7"), d("2")]
+              && many.rows[1].values == [nil, nil, d("5"), d("2")] && many.rows[0].totals == [d("8"), d("3")] && many.totals == [d("4"), d("2"), d("12"), d("4")]
+              && many.grands == [d("16"), d("6")], "summary: several values, each group across with all of them, and a total per value")
+        let deep = make(SummarySpec(rows: ["store", "item", "day"], values: [SummaryValue(column: "qty", function: .sum)], dates: .month, sort: .value))
+        check(deep.rows.map(\.labels) == [["North", "Lamp", "2026-04"], ["North", "Lamp", "2026-01"], ["North", "Desk", "2026-01"],
+                                          ["South", "Lamp", "2026-02"], ["NULL", "Desk", "2026-04"]],
+              "summary: three columns down by value, each level's groups together and the largest first")
+        let grid2 = make(SummarySpec(rows: ["item"], columns: ["store", "day"], values: [SummaryValue()], dates: .year))
+        check(grid2.columnKeys == ["North · 2026", "South · 2026", "NULL · 2026"] && grid2.rows.map(\.values) == [[d("1"), nil, d("1")], [d("2"), d("2"), nil]],
+              "summary: two columns across make one group per pair (\(grid2.columnKeys))")
+        check(!SummarySpec(rows: ["a", "b", "c", "d", "e"]).fits(["a", "b", "c", "d", "e"]) && !SummarySpec(rows: ["store"], values: []).fits(columns),
+              "summary: at most \(SummarySpec.maxRows) columns down, and one value at least")
 
         var wide: [[Cell]] = []
         for i in 0..<(Summary.maxColumns + 5) { wide.append(["a", "k\(i)", "\(i + 1)"]) }

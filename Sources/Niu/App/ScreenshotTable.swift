@@ -46,13 +46,15 @@ extension ScreenshotRunner {
         return r
     }
 
-    /// table-pivot (the orders' total by month and status), table-pivot-two (by status then month, largest first),
+    /// table-pivot (the orders' total by month and status), table-pivot-two (by status then customer, the days across, two values),
     /// table-chart (the total by status, bars), table-chart-lines (by month, one line per status), table-chart-pie.
     private static func summary(_ m: TableTabModel, _ view: String) {
         m.showDetail = false
         switch view {
         case "table-pivot": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
-        case "table-pivot-two": m.summary.chosen = SummarySpec(rows: ["status", "ordered_at"], value: "total", function: .sum, sort: .value)
+        case "table-pivot-two":
+            m.summary.chosen = SummarySpec(rows: ["status", "customer_id"], columns: ["ordered_at"],
+                                           values: [SummaryValue(column: "total", function: .sum), SummaryValue()], dates: .day, sort: .value)
         case "table-chart-lines": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
         case "table-chart-pie": m.summary.chosen = SummarySpec(rows: ["status"]); m.summary.chart = .pie
         default: m.summary.chosen = SummarySpec(rows: ["status"], value: "total", function: .sum, sort: .value)
