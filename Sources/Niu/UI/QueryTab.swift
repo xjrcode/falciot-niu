@@ -205,6 +205,11 @@ final class QueryTabModel: PendingSource {
         switch QueryRewrite.orderBy(st, column: c, names: names, ascending: ascending, ordinal: statementOrders[i] == nil, dialect: driver.dialect) {
         case .refused(let why): note = why
         case .rewritten(let new):
+            // SQL Server takes no ORDER BY inside the statement the first rows are read from.
+            if sampled != nil, driver.dialect == .sqlserver {
+                note = L("On SQL Server a Run as Pivot result is not sorted from its titles: sort the Pivot, or Run the statement.")
+                return
+            }
             let run = Self.replacingOnce(st, with: new, in: lastRun)
             guard SQLSplitter.split(run).allSatisfy({ SQLReadOnly.check($0, dialect: driver.dialect).readOnly }) else {
                 note = L("The query was not changed: sorting runs it again, and not every statement of the run only reads."); return
@@ -336,11 +341,18 @@ final class QueryTabModel: PendingSource {
                     return (rs, now, kept)
                 }
                 if let kept { ChangeHistoryStore.shared.record(kept.entry(config, source: ChangeEntry.sqlSource)) }
+                // What ran, ran: it is in the history and the sidebar follows it even when its rows are no longer wanted.
+                let took = Date().timeIntervalSince(start)
+                QueryHistoryStore.shared.record(sql: trimmed, connection: config.name, connectionID: config.id.uuidString, database: database,
+                                                millis: Int(took * 1000), rows: Self.rowCount(rs), error: nil)
+                if Self.changesObjects(trimmed) { objectsChanged() }
                 guard token == runToken else { return }
                 note = left.map { String(format: L("The statements ran in %@ (USE); this tab stays on %@. To work in %@, choose it in the tab's database menu."), $0, bound, $0) }
                 lastRun = trimmed
                 results = rs
                 sampled = source
+                // Run again, the statement's summary is asked for again.
+                summary.remote = nil
                 summary.remote = source.map(remote)
                 if source != nil {
                     summary.view = summary.view == .chart ? .chart : .pivot
@@ -357,10 +369,7 @@ final class QueryTabModel: PendingSource {
                 selectedResult = select.flatMap { rs.indices.contains($0) && !rs[$0].columns.isEmpty ? $0 : nil }
                     ?? rs.lastIndex(where: { !$0.columns.isEmpty }) ?? max(0, rs.count - 1)
                 gridVersion += 1
-                elapsed = Date().timeIntervalSince(start)
-                QueryHistoryStore.shared.record(sql: trimmed, connection: config.name, connectionID: config.id.uuidString, database: database,
-                                                millis: Int(elapsed * 1000), rows: Self.rowCount(rs), error: nil)
-                if Self.changesObjects(trimmed) { objectsChanged() }
+                elapsed = took
             } catch {
                 guard token == runToken else { return }
                 self.error = error.localizedDescription

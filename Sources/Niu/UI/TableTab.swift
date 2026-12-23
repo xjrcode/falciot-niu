@@ -1449,11 +1449,19 @@ final class TableTabModel: PendingSource {
 
     /// A stretch marked on the chart becomes the filter: `rules` added to the bar (one that says the same is reused),
     /// the ticked rows on the same columns unticked (none removed), the others left as they are; then it runs. When
-    /// the bar joins its rows with OR, or the stretch has no rows of its own, it goes in as one SQL row (`condition`).
+    /// the bar joins its rows with OR, or the stretch has no rows of its own, it goes in as one SQL row (`condition`), with the
+    /// filter in use when OR would otherwise widen it.
     func filterByMarked(_ rules: [FilterRule]?, condition: String) {
         var next = filters
         let wanted: [FilterRule]
-        if let rules, combine == .and || next.allSatisfy({ !$0.enabled }) {
+        let inUse = next.filter(\.enabled)
+        if combine != .and, !inUse.isEmpty, api == nil,
+           let had = try? buildFilter(inUse, combine: combine, columns: filterColumns, dialect: dialect), !had.isEmpty {
+            // Joined with OR the stretch would add rows instead of narrowing them: the filter in use and the stretch
+            // go in as one row, the others unticked.
+            wanted = [FilterRule(enabled: true, target: .raw, value: "(\(had)) AND (\(condition))")]
+            for i in next.indices { next[i].enabled = false }
+        } else if let rules, combine == .and || next.allSatisfy({ !$0.enabled }) {
             if combine != .and, rules.count > 1 { wanted = [FilterRule(enabled: true, target: .raw, value: condition)] } else { wanted = rules }
         } else {
             wanted = [FilterRule(enabled: true, target: .raw, value: condition)]

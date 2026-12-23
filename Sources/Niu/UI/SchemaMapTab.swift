@@ -78,6 +78,17 @@ final class SchemaMapModel {
     @ObservationIgnored private var wanted: String?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var columnsAsked = Set<String>()
+    @ObservationIgnored private var columnsTries: [String: Int] = [:]
+    private static let columnsBatch = 20
+    @ObservationIgnored private var reachKnown: [String: Set<String>] = [:]
+
+    /// The tables a path can reach from `id`, worked out once for each graph.
+    func reach(from id: String) -> Set<String> {
+        if let r = reachKnown[id] { return r }
+        let r = graph.reachable(from: id)
+        reachKnown[id] = r
+        return r
+    }
 
     /// The map takes at most this many tables at once.
     static let tableCap = 300
@@ -116,7 +127,7 @@ final class SchemaMapModel {
                 let keys = try await session.perform(origin: .app) { try source.keys(schema) }
                 guard g == generation else { return }
                 graph = SchemaGraph(tables: listed, foreignKeys: keys.keys, owned: keys.owned, bare: keys.bare)
-                columns = [:]; columnsAsked = []
+                columns = [:]; columnsAsked = []; columnsTries = [:]; reachKnown = [:]
                 let first = !loaded
                 loaded = true
                 error = nil
@@ -304,10 +315,21 @@ final class SchemaMapModel {
         for t in missing { columnsAsked.insert(t.id) }
         let source = source, g = generation
         Task {
-            let read = (try? await session.perform(origin: .app) { missing.map { ($0.id, (try? source.columns($0)) ?? []) } }) ?? []
-            guard g == generation, !read.isEmpty else { return }
-            for (id, cols) in read { columns[id] = cols }
-            rebuild()
+            // A few tables at a visit, so that whatever else waits for the connection gets its turn between them.
+            for from in stride(from: 0, to: missing.count, by: Self.columnsBatch) {
+                guard g == generation else { return }
+                let part = Array(missing[from..<min(from + Self.columnsBatch, missing.count)])
+                let read = (try? await session.perform(origin: .app) { part.map { ($0.id, try? source.columns($0)) } }) ?? part.map { ($0.id, nil) }
+                guard g == generation else { return }
+                var any = false
+                for (id, cols) in read {
+                    if let cols { columns[id] = cols; any = true; continue }
+                    // Not read: asked again when the map is next made, a couple of times at most.
+                    columnsTries[id, default: 0] += 1
+                    if columnsTries[id, default: 0] < 3 { columnsAsked.remove(id) }
+                }
+                if any { rebuild() }
+            }
         }
     }
 
@@ -362,7 +384,8 @@ final class SchemaMapModel {
     func sql(_ p: SchemaPath) -> String? {
         guard let dialect = source.dialect else { return nil }
         return SchemaJoin.sql(p, in: graph, dialect: dialect) { [columns] t, c in
-            columns[t.id]?.first { $0.name == c }?.nullable ?? false
+            // A column not read yet may hold no value: the join that keeps the rows.
+            columns[t.id]?.first { $0.name == c }?.nullable ?? true
         }
     }
 
@@ -492,11 +515,11 @@ struct SchemaMapTabView: View {
                             options: [(SchemaColumnMode.keys, L("Keys")), (SchemaColumnMode.all, L("All")), (SchemaColumnMode.none, L("None"))])
             BarDivider()
             if labels { label(L("Find Path")) }
-            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: [model.current].compactMap { $0 }, reach: model.pathTo.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(from: $0) }
+            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: [model.current].compactMap { $0 }, reach: model.pathTo.map { model.reach(from: $0) }, title: model.title) { model.setPath(from: $0) }
             Button { model.swapPath() } label: { Image(systemName: "arrow.left.arrow.right") }
                 .iconControl(L("Swap the two tables"))
                 .disabled(model.pathFrom == nil && model.pathTo == nil)
-            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: [model.current].compactMap { $0 }, reach: model.pathFrom.map { model.graph.reachable(from: $0) }, title: model.title) { model.setPath(to: $0) }
+            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: [model.current].compactMap { $0 }, reach: model.pathFrom.map { model.reach(from: $0) }, title: model.title) { model.setPath(to: $0) }
             Spacer(minLength: 8)
             Button { model.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                 .iconControl(L("Zoom Out"))
@@ -552,7 +575,7 @@ struct SchemaTablePicker: View {
         var top: TableRef? { first.first ?? others.first ?? apart.first }
     }
 
-    static func offer(_ tables: [TableRef], query: String, first: [String], reach: Set<String>?, limit: Int = 300) -> Offer {
+    nonisolated static func offer(_ tables: [TableRef], query: String, first: [String], reach: Set<String>?, limit: Int = 300) -> Offer {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let all = Array((q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }).prefix(limit))
         var o = Offer()

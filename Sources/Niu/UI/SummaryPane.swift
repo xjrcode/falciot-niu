@@ -60,8 +60,31 @@ final class SummaryModel {
     }
 
     private func key(_ data: GridData) -> Key {
-        Key(version: data.version, rowSet: data.rowSet, count: data.rows.count, columns: data.columns.map(\.name), spec: spec(for: data),
-            remote: remote?.id)
+        // A server's summary is of every row: the rows held here (a page, a sample) say nothing about it.
+        let whole = remote != nil
+        return Key(version: whole ? 0 : data.version, rowSet: whole ? 0 : data.rowSet, count: whole ? 0 : data.rows.count,
+                   columns: data.columns.map(\.name), spec: spec(for: data), remote: remote?.id)
+    }
+
+    /// Counts the summaries made: what is drawn from one is kept until another is made.
+    @ObservationIgnored private(set) var serial = 0
+    @ObservationIgnored private var drawnGrid: (stamp: Int, grid: GridData)?
+    @ObservationIgnored private var drawnPlot: (stamp: Int, kind: SummaryChartKind, plot: SummaryPlot)?
+
+    /// The summary's grid, ordered and formatted once for each `stamp` (not at every pass of the pane's body).
+    func grid(_ stamp: Int, _ make: () -> GridData) -> GridData {
+        if let drawnGrid, drawnGrid.stamp == stamp { return drawnGrid.grid }
+        let g = make()
+        drawnGrid = (stamp, g)
+        return g
+    }
+
+    /// The summary's plot, likewise.
+    func plot(_ stamp: Int, _ kind: SummaryChartKind, _ make: () -> SummaryPlot) -> SummaryPlot {
+        if let drawnPlot, drawnPlot.stamp == stamp, drawnPlot.kind == kind { return drawnPlot.plot }
+        let p = make()
+        drawnPlot = (stamp, kind, p)
+        return p
     }
 
     /// Whether the summary shown is the one the spec now asks for (a server's is made when asked: `run`).
@@ -85,6 +108,7 @@ final class SummaryModel {
         guard data.rows.count > Self.inline else {
             let s = Summary.make(columns: names, rows: data.rows, spec: key.spec)
             made = (key, s)
+            serial += 1
             return s
         }
         // Meanwhile: the summary there was of these columns (the pane says it is working), else nothing.
@@ -104,10 +128,12 @@ final class SummaryModel {
             if let elsewhere {
                 do { s = try await elsewhere() } catch { why = error.localizedDescription }
             } else {
-                s = await Task.detached(priority: .userInitiated) { Summary.make(columns: key.columns, rows: rows, spec: key.spec) }.value
+                // Detached work does not hear this task's cancellation by itself: it is passed on.
+                let work = Task.detached(priority: .userInitiated) { Summary.make(columns: key.columns, rows: rows, spec: key.spec) }
+                s = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             }
             guard !Task.isCancelled, self.pending == key else { return }
-            if let why { self.failed = why } else { self.made = (key, s) }
+            if let why { self.failed = why } else { self.made = (key, s); self.serial += 1 }
             self.pending = nil
             self.working = nil
         }
@@ -337,7 +363,8 @@ struct SummaryPane: View {
         let spec = model.spec(for: data)
         let summary = model.summary(of: data)
         let kind = model.chart ?? (summary.datesDown ? .lines : .bars)
-        let plot = model.view == .chart ? SummaryPlot(summary, kind: kind, sort: model.pivotSort) : nil
+        let stamp = stamp(spec)
+        let plot = model.view == .chart ? model.plot(stamp, kind) { SummaryPlot(summary, kind: kind, sort: model.pivotSort) } : nil
         let stale = !model.current(data)
         VStack(spacing: 0) {
             controls(spec, kind: kind)
@@ -371,7 +398,7 @@ struct SummaryPane: View {
                 SummaryChart(plot: plot, kind: kind, valueTitle: summary.valueTitle, dates: summary.datesDown,
                              marked: $model.marked, chosen: drill.map { d in { chosen(plot, $0, summary: summary, spec: spec, drill: d) } }, open: drill?.open)
             } else {
-                DataGrid(data: SummaryFormat.grid(summary, version: stamp(spec), sort: model.pivotSort, byValue: spec.sort == .value),
+                DataGrid(data: model.grid(stamp) { SummaryFormat.grid(summary, version: stamp, sort: model.pivotSort, byValue: spec.sort == .value) },
                          selectableCells: true, showRowNumbers: false,
                          callbacks: GridCallbacks(onSort: { c, asc in model.pivotSort = GridSort(column: c, ascending: asc) }), actions: actions)
                     .widths(widthKey, persist: false)
@@ -391,6 +418,7 @@ struct SummaryPane: View {
         h.combine(spec.rows); h.combine(spec.columns); h.combine(spec.values)
         h.combine(spec.dates); h.combine(spec.sort)
         h.combine(model.pivotSort?.column); h.combine(model.pivotSort?.ascending)
+        h.combine(model.serial)
         return h.finalize()
     }
 
@@ -540,7 +568,7 @@ struct SummaryPane: View {
                 }
                 if model.remote != nil {
                     Button { model.run(data) } label: { Text(verbatim: L("Summarise")) }.primaryButton()
-                        .disabled(model.current(data) || model.working != nil)
+                        .disabled(model.working != nil)
                         .help(L("Ask the server for the summary of what is chosen"))
                 }
                 if let grouped = drill?.grouped, let open = drill?.open {
@@ -767,20 +795,20 @@ struct SummaryChart: View {
                     .gesture(chosen == nil ? nil : DragGesture(minimumDistance: 0)
                         .onChanged { d in
                             guard let frame else { return }
+                            let lying = lying
                             func index(_ p: CGPoint) -> Int? {
                                 // Past an end of the plot: its first or last group.
                                 let at = lying ? min(max(p.y - frame.minY, 1), frame.height - 1) : min(max(p.x - frame.minX, 1), frame.width - 1)
                                 let name = lying ? proxy.value(atY: at, as: String.self) : proxy.value(atX: at, as: String.self)
                                 return name.flatMap(plot.categories.firstIndex(of:))
                             }
-                            if anchor == nil { anchor = index(d.startLocation); hover = nil }
+                            if anchor == nil { wasMarked = marked; anchor = index(d.startLocation); hover = nil }
                             guard let a = anchor, let b = index(d.location) else { return }
                             // A click on the one group already marked takes the mark away (decided when it ends).
                             if a != b || marked != a...a || abs(d.translation.width) + abs(d.translation.height) > 3 { marked = min(a, b)...max(a, b) }
                         }
                         .onEnded { d in
                             if let a = anchor, marked == a...a, wasMarked == a...a, abs(d.translation.width) + abs(d.translation.height) <= 3 { marked = nil }
-                            wasMarked = marked
                             anchor = nil
                         })
             }

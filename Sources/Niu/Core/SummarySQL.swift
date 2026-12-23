@@ -50,6 +50,12 @@ enum SummarySQL {
         }
     }
 
+    /// A column to add up: on SQL Server as a decimal, where an integer's sum overflows as an integer and its average
+    /// is cut to one.
+    private static func number(_ col: String, _ d: SQLDialect) -> String {
+        d == .sqlserver ? "CAST(\(col) AS DECIMAL(38, 6))" : col
+    }
+
     /// What one value asks of the server: the aggregates its tally is read from (`tally`).
     private static func aggregates(_ v: SummaryValue, _ d: SQLDialect) -> [String] {
         guard let name = v.column else { return ["COUNT(*)"] }
@@ -57,7 +63,7 @@ enum SummarySQL {
         switch v.function {
         case .count: return ["COUNT(\(col))"]
         case .distinct: return ["COUNT(DISTINCT \(col))"]
-        case .sum, .average: return ["SUM(\(col))", "COUNT(\(col))"]
+        case .sum, .average: return ["SUM(\(number(col, d)))", "COUNT(\(col))"]
         case .min: return ["MIN(\(col))"]
         case .max: return ["MAX(\(col))"]
         }
@@ -92,15 +98,16 @@ enum SummarySQL {
             switch v.function {
             case .count: list.append("COUNT(\(col)) AS \(alias("count_" + name))")
             case .distinct: list.append("COUNT(DISTINCT \(col)) AS \(alias("distinct_" + name))")
-            case .sum: list.append("SUM(\(col)) AS \(alias("sum_" + name))")
-            case .average: list.append("AVG(\(col)) AS \(alias("avg_" + name))")
+            case .sum: list.append("SUM(\(number(col, d))) AS \(alias("sum_" + name))")
+            case .average: list.append("AVG(\(number(col, d))) AS \(alias("avg_" + name))")
             case .min: list.append("MIN(\(col)) AS \(alias("min_" + name))")
             case .max: list.append("MAX(\(col)) AS \(alias("max_" + name))")
             }
         }
         let body = s.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }.joined(separator: "\n")
         return "SELECT\n  " + list.joined(separator: ",\n  ") + "\nFROM (\n\(body)\n) AS src\nGROUP BY\n  " + groups.joined(separator: ",\n  ")
-            + "\nORDER BY\n  " + groups.joined(separator: ",\n  ") + ";"
+            // By position: a grouped date is named as its column, and MySQL would order by that name's expression again.
+            + "\nORDER BY\n  " + groups.indices.map { String($0 + 1) }.joined(separator: ", ") + ";"
     }
 
     /// One value's tally from a level's row, its aggregates starting at `at`; moves `at` past them.
@@ -163,7 +170,13 @@ enum SummarySQL {
                     ci = g.colLabels.count; colIndex[k] = ci; g.colLabels.append(k); g.colParts.append(parts); g.colTally.append(empty)
                 }
             }
-            g.cells[ri][ci] = cell.tallies
+            // Two groups the server tells apart and their labels do not (NULL and the text that reads the same): together.
+            if var had = g.cells[ri][ci], had.count == cell.tallies.count {
+                for v in had.indices { had[v].add(cell.tallies[v]) }
+                g.cells[ri][ci] = had
+            } else {
+                g.cells[ri][ci] = cell.tallies
+            }
             guard added else { continue }
             for v in cell.tallies.indices { g.rowTally[ri][v].add(cell.tallies[v]); g.colTally[ci][v].add(cell.tallies[v]); g.grand[v].add(cell.tallies[v]) }
         }

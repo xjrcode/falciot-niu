@@ -3239,7 +3239,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   Nothing runs until the person runs it. In a table tab, Filter makes the stretch the table's filter and reloads
   (`TableTabModel.filterByMarked`): `SummaryFilter.rules` gives rows for the bar when one column's single stretch
   says it (`>=` and `<` for dates, BETWEEN, `=`, IS NULL); ticked rows on the same column are unticked, not removed;
-  anything else, or a bar joined with OR, goes in as one SQL row.
+  anything else goes in as one SQL row. A bar joined with OR that has rows ticked gets one SQL row instead, the filter
+  in use AND the stretch, and its other rows unticked: joined with OR the stretch would add rows, not narrow them.
 - Run as Pivot (a query tab's header; one statement that only reads) never loads the statement's rows: it reads
   its first `SummarySQL.sample` rows (`SELECT * FROM (statement) AS src LIMIT n`, TOP on SQL Server), which give the
   columns and what each holds, and shows the Pivot. The summary is then the server's (`SummaryModel.remote`,

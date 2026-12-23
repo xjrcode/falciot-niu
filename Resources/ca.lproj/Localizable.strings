@@ -2755,3 +2755,4 @@
 "One table with the tables around it, or every table of the database" = "Una taula amb les taules que l'envolten, o totes les taules de la base de dades";
 "only the first %d" = "només les primeres %d";
 "No path joins these to the other table" = "Cap camí les uneix amb l'altra taula";
+"On SQL Server a Run as Pivot result is not sorted from its titles: sort the Pivot, or Run the statement." = "A SQL Server el resultat d'Executa com a pivot no s'ordena des dels títols: ordena el pivot, o executa la sentència.";

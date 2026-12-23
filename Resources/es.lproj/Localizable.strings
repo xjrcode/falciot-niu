@@ -2755,3 +2755,4 @@
 "One table with the tables around it, or every table of the database" = "Una tabla con las tablas que la rodean, o todas las tablas de la base de datos";
 "only the first %d" = "solo las primeras %d";
 "No path joins these to the other table" = "Ningún camino las une con la otra tabla";
+"On SQL Server a Run as Pivot result is not sorted from its titles: sort the Pivot, or Run the statement." = "En SQL Server el resultado de Ejecutar como pivot no se ordena desde los títulos: ordena el pivot, o ejecuta la sentencia.";

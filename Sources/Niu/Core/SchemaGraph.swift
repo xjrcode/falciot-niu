@@ -442,8 +442,9 @@ enum SchemaLayout {
         _ = stack((byLevel[0] ?? []).sorted { $0.localizedStandardCompare($1) == .orderedAscending }, x: -nodeWidth / 2, direction: 1)
         for direction in [-1, 1] {
             var x = CGFloat(direction) * (nodeWidth / 2 + columnGap)
-            var level = direction
-            while let ids = byLevel[level] {
+            // The levels there are, nearest first: one left empty (its tables hidden) does not end the side.
+            for level in byLevel.keys.filter({ $0 * direction > 0 }).sorted(by: { abs($0) < abs($1) }) {
+                let ids = byLevel[level] ?? []
                 let keyed = ids.map { id -> (id: String, at: CGFloat) in
                     let ys = neighbours(id).compactMap { centre[$0] }
                     return (id, ys.isEmpty ? 0 : ys.reduce(0, +) / CGFloat(ys.count))
@@ -452,7 +453,6 @@ enum SchemaLayout {
                     a.at != b.at ? a.at < b.at : a.id.localizedStandardCompare(b.id) == .orderedAscending
                 }.map(\.id)
                 x = stack(sorted, x: x, direction: CGFloat(direction))
-                level += direction
             }
         }
         return origin

@@ -97,7 +97,8 @@ final class SchemaMapCanvas: NSView {
             guard let p = m.positions[id] else { continue }
             // Too small for columns: the name alone, in a box as tall as a name.
             let rows = m.compact ? [] : m.rows(of: id)
-            nodes[id] = Node(frame: CGRect(x: p.x, y: p.y, width: SchemaLayout.nodeWidth, height: m.height(of: id)),
+            let height = m.compact ? SchemaLayout.headerHeight : SchemaLayout.nodeHeight(rows: rows.count)
+            nodes[id] = Node(frame: CGRect(x: p.x, y: p.y, width: SchemaLayout.nodeWidth, height: height),
                              rows: rows, hidden: m.graph.hidden(of: id, visible: shown).count)
         }
         let path = m.shownPath

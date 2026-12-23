@@ -168,6 +168,11 @@ enum SelfTestSchemaGraph {
         for (i, a) in ids.enumerated() { for b in ids.dropFirst(i + 1) where frame(a).intersects(frame(b)) { overlap = true } }
         check(!overlap, "schema map: no table is drawn over another")
 
+        // A level left empty (its tables hidden) does not leave the ones past it unplaced.
+        let gap = SchemaLayout.place([SchemaLevel(id: "f", level: 0), SchemaLevel(id: "far", level: 2), SchemaLevel(id: "back", level: -2)], heights: [:]) { _ in [] }
+        check(gap.count == 3 && (gap["far"]?.x ?? 0) > SchemaLayout.nodeWidth / 2 && (gap["back"]?.x ?? 0) < -SchemaLayout.nodeWidth,
+              "schema map: the tables past an empty level are placed (\(gap.count) of 3)")
+
         // A level too tall is folded into several columns.
         let many = [SchemaLevel(id: "f", level: 0)] + (0..<120).map { SchemaLevel(id: "n\($0)", level: 1) }
         let folded = SchemaLayout.place(many, heights: [:]) { _ in [] }

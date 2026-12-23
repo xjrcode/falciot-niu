@@ -59,6 +59,20 @@ enum SelfTestSummary {
         check(m.grid.rows.map { $0[0] ?? "" } == ["1"] && m.filters.last?.target == .raw && m.filters.filter(\.enabled).count == 3,
               "marked filter: what the rows cannot say goes in as one SQL row, with the other columns' rows kept (\(m.applied?.sql ?? "-"))")
 
+        // Rows joined with OR: the stretch narrows what the filter gives, as one row with the filter in use.
+        m.filters = []; m.applied = nil
+        m.reload(keepPage: false)
+        _ = SelfTestBackup.wait(10) { try? await Task.sleep(nanoseconds: 50_000_000); await settle(m) }
+        mark([store], [["North"]])
+        let north = m.grid.rows.map { $0[0] ?? "" }
+        m.combine = .or
+        mark([day], [["2026-01"]])
+        let both = m.grid.rows.map { $0[0] ?? "" }
+        check(!north.isEmpty && Set(both).isSubset(of: Set(north)) && m.filters.filter(\.enabled).count == 1
+              && m.filters.last?.target == .raw && (m.filters.last?.value.contains(") AND (") ?? false),
+              "marked filter: with OR the stretch narrows the rows the filter gives (\(north) then \(both), \(m.applied?.sql ?? "-"))")
+        m.combine = .and
+
         // A page that is not every row: the summary is the server's, of the whole table with its filter.
         m.filters = []; m.applied = nil
         m.limit = 2
