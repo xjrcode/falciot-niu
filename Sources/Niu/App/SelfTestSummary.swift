@@ -60,6 +60,101 @@ enum SelfTestSummary {
               "marked filter: what the rows cannot say goes in as one SQL row, with the other columns' rows kept (\(m.applied?.sql ?? "-"))")
     }
 
+    /// A statement's summary worked out by the server (GROUP BY) is the one its rows give here, and Run as Pivot
+    /// reads only the statement's first rows.
+    @MainActor
+    static func server(_ check: (Bool, String) -> Void) {
+        let path = NSTemporaryDirectory() + "niu-serverpivot-\(UUID().uuidString).sqlite"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var values: [String] = []
+        let stores = ["'North'", "'South'", "'East'", "NULL"], items = ["'Lamp'", "'Desk'", "'Chair'"]
+        for i in 0..<520 {
+            let day = String(format: "2025-%02d-%02d", i % 12 + 1, i % 27 + 1) + (i % 5 == 0 ? " 23:10:00" : "")
+            values.append("(\(i + 1), '\(day)', \(stores[i % 4]), \(items[i % 3]), \(i % 9 == 0 ? "NULL" : "\(i % 7)"), \(Double(i % 6) * 0.25 + 1))")
+        }
+        _ = SelfTestBackup.sqliteExec(path, "CREATE TABLE sales (id INTEGER PRIMARY KEY, day TEXT, store TEXT, item TEXT, qty INTEGER, price REAL);"
+                                          + "INSERT INTO sales VALUES " + values.joined(separator: ", ") + ";")
+        var c = ConnectionConfig()
+        c.name = "Selftest server pivot"; c.kind = .sqlite; c.filePath = path
+        let s = DBSession(config: c)
+        defer { s.close() }
+        let statement = "SELECT * FROM sales WHERE id > 20"
+        let all: ResultSet? = SelfTestBackup.wait(15) { () -> ResultSet? in
+            do { try await s.connect() } catch { return nil }
+            guard let d = s.sql else { return nil }
+            return try? await s.perform { try d.query(statement) }
+        } ?? nil
+        guard let all, let d = s.sql, all.rows.count == 500 else { check(false, "server pivot: the rows load"); return }
+        let columns = all.columns.map(\.name)
+        let specs: [(String, SummarySpec)] = [
+            ("months", SummarySpec(rows: ["day"], value: "qty", function: .sum)),
+            ("quarters across stores", SummarySpec(rows: ["day"], columns: ["store"], values: [SummaryValue(column: "qty", function: .sum), SummaryValue(column: "price", function: .average)], dates: .quarter)),
+            ("two columns down, by value", SummarySpec(rows: ["store", "item"], values: [SummaryValue(), SummaryValue(column: "qty", function: .count), SummaryValue(column: "qty", function: .min), SummaryValue(column: "qty", function: .max)], sort: .value)),
+            ("different values, with totals", SummarySpec(rows: ["day"], columns: ["item"], values: [SummaryValue(column: "store", function: .distinct), SummaryValue(column: "qty", function: .sum)], dates: .year)),
+            ("different values, nothing across", SummarySpec(rows: ["store"], value: "item", function: .distinct)),
+            ("days", SummarySpec(rows: ["day"], value: "price", function: .sum, dates: .day)),
+            ("each date", SummarySpec(rows: ["item"], column: "day", value: "qty", function: .sum, dates: .exact)),
+        ]
+        for (name, spec) in specs {
+            let here = Summary.make(columns: columns, rows: all.rows, spec: spec)
+            let dated = Summary.dated(columns: columns, rows: all.rows, spec: spec)
+            var asked = 0
+            let there: Summary? = SelfTestBackup.wait(15) { () -> Summary? in
+                try? await s.perform { try SummarySQL.make(statement: statement, spec: spec, dated: dated, dialect: d.dialect) { try d.query($0).rows } }
+            } ?? nil
+            _ = try? SummarySQL.make(statement: statement, spec: spec, dated: dated, dialect: .sqlite) { _ in asked += 1; return [] }
+            let same = there.map { $0.rows == here.rows && $0.columnKeys == here.columnKeys && $0.totals == here.totals && $0.grands == here.grands
+                && $0.rowDated == here.rowDated && $0.datesDown == here.datesDown && $0.valueTitles == here.valueTitles } ?? false
+            check(same && !here.rows.isEmpty, "server pivot: \(name) is the summary the rows give (\(here.rows.count) rows, \(asked) statements)")
+        }
+        // The statement to read: one row per group down and across.
+        let spec = specs[1].1
+        let here = Summary.make(columns: columns, rows: all.rows, spec: spec)
+        let sql = SummarySQL.readable(statement: statement + ";", spec: spec, dated: ["day"], dialect: .sqlite) ?? ""
+        let groups: ResultSet? = SelfTestBackup.wait(15) { try? await s.perform { try d.query(sql) } } ?? nil
+        let cells = here.rows.reduce(0) { $0 + $1.values.enumerated().filter { $0.offset % 2 == 0 && $0.element != nil }.count }
+        check(groups?.rows.count == cells && groups?.columns.map(\.name) == ["day", "store", "sum_qty", "avg_price"] && sql.contains("GROUP BY"),
+              "server pivot: Open as SQL gives the GROUP BY statement, one row per group (\(groups?.rows.count ?? -1) of \(cells))")
+
+        // Run as Pivot: the first rows only, the summary asked of the server when Summarise is pressed.
+        let q = QueryTabModel(session: s, driver: d, text: statement + ";")
+        q.runAsPivot()
+        _ = SelfTestBackup.wait(15) { for _ in 0..<1000 where q.running || q.results.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        let data = q.editor(0)?.grid ?? GridData(columns: [], rows: [], version: 0)
+        check(q.results.first?.rows.count == SummarySQL.sample && q.sampled != nil && q.summary.remote != nil && q.summary.view == .pivot && q.lastRun == statement + ";",
+              "server pivot: Run as Pivot reads the first \(SummarySQL.sample) rows and shows the pivot (\(q.results.first?.rows.count ?? -1) rows)")
+        q.summary.chosen = spec
+        let before = q.summary.summary(of: data)
+        check(before.rows.isEmpty && !q.summary.current(data), "server pivot: nothing is asked of the server until Summarise")
+        q.summary.run(data)
+        _ = SelfTestBackup.wait(15) { for _ in 0..<1000 where !q.summary.current(data) && q.summary.failed == nil { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        check(q.summary.summary(of: data).rows == here.rows && q.summary.failed == nil && q.summary.working == nil,
+              "server pivot: the tab's pivot is of every row of the statement, not of the rows read")
+        q.summary.chosen = SummarySpec(rows: ["store"], value: "qty", function: .sum)
+        check(q.summary.summary(of: data).rows == here.rows && !q.summary.current(data), "server pivot: another choice keeps the summary there was until Summarise")
+        q.text = "UPDATE sales SET qty = 0 WHERE id < 0"
+        q.note = nil
+        q.runAsPivot()
+        check(q.note != nil && !q.running && q.sampled != nil, "server pivot: a statement that writes is not run as a pivot")
+        q.text = statement
+        q.run(all: true)
+        _ = SelfTestBackup.wait(15) { for _ in 0..<1000 where q.running || q.results.first?.rows.count != 500 { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        check(q.results.first?.rows.count == 500 && q.sampled == nil && q.summary.remote == nil, "server pivot: Run reads every row again and the summaries are made here")
+    }
+
+    /// The chart draws its groups in the order a clicked title put the pivot in.
+    @MainActor
+    static func chartOrder(_ check: (Bool, String) -> Void) {
+        let rows: [[Cell]] = [["b", "5"], ["a", "9"], ["c", "1"], ["a", "1"]]
+        let s = Summary.make(columns: ["name", "qty"], rows: rows, spec: SummarySpec(rows: ["name"], value: "qty", function: .sum))
+        let plain = SummaryPlot(s, kind: .bars).categories
+        let byValue = SummaryPlot(s, kind: .bars, sort: GridSort(column: 1, ascending: true)).categories
+        let byName = SummaryPlot(s, kind: .lines, sort: GridSort(column: 0, ascending: false)).categories
+        check(plain == ["a", "b", "c"] && byValue == ["c", "b", "a"] && byName == ["c", "b", "a"]
+              && SummaryPlot(s, kind: .bars, sort: GridSort(column: 9, ascending: true)).categories == plain,
+              "summary: the chart keeps the order of the pivot's clicked title (\(byValue.joined(separator: " ")))")
+    }
+
     /// A click on a pivot's column title puts its rows in that column's order.
     @MainActor
     static func pivotOrder(_ check: (Bool, String) -> Void) {

@@ -2707,3 +2707,13 @@
 "Clear the selection" = "Treu la selecció";
 "Summarising the rows…" = "Resumint les files…";
 "Filter the table by what is marked" = "Filtra la taula pel tram marcat";
+"Choose what to summarise, then ask the server for it." = "Tria què vols resumir i demana-ho al servidor.";
+"Summarise" = "Resumeix";
+"This is the summary of what was chosen before: Summarise asks the server for the new one." = "Aquest és el resum del que hi havia triat abans: Resumeix demana el nou al servidor.";
+"Ask the server for the summary of what is chosen" = "Demana al servidor el resum del que hi ha triat";
+"Open the GROUP BY statement that gives this summary in a new query tab" = "Obre en una pestanya de consulta nova la sentència GROUP BY que dona aquest resum";
+"Run as Pivot takes one statement that only reads: select it, or put the cursor in it." = "Executa com a pivot vol una sola sentència que només llegeixi: selecciona-la o posa-hi el cursor.";
+"Only the first %d rows were read. The Pivot and the Chart are worked out by the server over every row; Run reads them all." = "Només s'han llegit les primeres %d files. El pivot i el gràfic els calcula el servidor sobre totes les files; Executa les llegeix totes.";
+"Run as Pivot" = "Executa com a pivot";
+"Summarise the statement on the server: a pivot or a chart of all its rows, without reading them" = "Resumeix la sentència al servidor: un pivot o un gràfic de totes les seves files, sense llegir-les";
+"First %d rows" = "Primeres %d files";

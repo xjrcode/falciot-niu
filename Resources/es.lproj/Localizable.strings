@@ -2707,3 +2707,13 @@
 "Clear the selection" = "Quitar la selección";
 "Summarising the rows…" = "Resumiendo las filas…";
 "Filter the table by what is marked" = "Filtra la tabla por el tramo marcado";
+"Choose what to summarise, then ask the server for it." = "Elige qué quieres resumir y pídelo al servidor.";
+"Summarise" = "Resumir";
+"This is the summary of what was chosen before: Summarise asks the server for the new one." = "Este es el resumen de lo que había elegido antes: Resumir pide el nuevo al servidor.";
+"Ask the server for the summary of what is chosen" = "Pide al servidor el resumen de lo elegido";
+"Open the GROUP BY statement that gives this summary in a new query tab" = "Abre en una pestaña de consulta nueva la sentencia GROUP BY que da este resumen";
+"Run as Pivot takes one statement that only reads: select it, or put the cursor in it." = "Ejecutar como pivot necesita una sola sentencia que solo lea: selecciónala o pon el cursor en ella.";
+"Only the first %d rows were read. The Pivot and the Chart are worked out by the server over every row; Run reads them all." = "Solo se han leído las primeras %d filas. El pivot y el gráfico los calcula el servidor sobre todas las filas; Ejecutar las lee todas.";
+"Run as Pivot" = "Ejecutar como pivot";
+"Summarise the statement on the server: a pivot or a chart of all its rows, without reading them" = "Resume la sentencia en el servidor: un pivot o un gráfico de todas sus filas, sin leerlas";
+"First %d rows" = "Primeras %d filas";

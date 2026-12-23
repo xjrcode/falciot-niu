@@ -159,16 +159,25 @@ struct Summary: Sendable {
         return Decimal(string: s, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    private struct Tally {
+    struct Tally: Sendable {
         var n = 0
         var sum = Decimal(0)
         var lo: Decimal?, hi: Decimal?
         var seen: Set<String> = []
+        /// The different values, counted somewhere else (a server's COUNT(DISTINCT …)): it stands for `seen`.
+        var distinct: Decimal?
+
+        /// Another group's rows added to this one's (the different values of both can't be had this way).
+        mutating func add(_ o: Tally) {
+            n += o.n; sum += o.sum
+            if let l = o.lo, lo.map({ l < $0 }) ?? true { lo = l }
+            if let h = o.hi, hi.map({ h > $0 }) ?? true { hi = h }
+        }
 
         func value(_ f: SummaryFunction) -> Decimal? {
             switch f {
             case .count: return Decimal(n)
-            case .distinct: return Decimal(seen.count)
+            case .distinct: return distinct ?? Decimal(seen.count)
             case .sum: return n == 0 ? nil : sum
             case .average: return n == 0 ? nil : sum / Decimal(n)
             case .min: return lo
@@ -189,17 +198,7 @@ struct Summary: Sendable {
         out.rowTitles = spec.rows
         out.valueTitles = spec.values.map { v in v.column.map { L(v.function.rawValue) + " · " + $0 } ?? L("Rows") }
 
-        // Dates are grouped only in a column that holds nothing but dates.
-        func holdsDates(_ c: Int) -> Bool {
-            var any = false
-            for r in rows.prefix(2000) where c < r.count {
-                guard let v = r[c] else { continue }
-                guard looksLikeDate(v) else { return false }
-                any = true
-            }
-            return any
-        }
-        let dated = Set((down + across).filter(holdsDates))
+        let dated = Set((down + across).filter { holdsDates($0, rows) })
         out.datesDown = dated.contains(down[0])
         out.rowDated = down.map { dated.contains($0) && spec.dates != .exact }
         func label(_ r: [Cell], _ c: Int) -> String {
@@ -248,15 +247,57 @@ struct Summary: Sendable {
                 add(&cells[ri][ci, default: empty][v]); add(&rowTally[ri][v]); add(&colTally[ci][v]); add(&grand[v])
             }
         }
-        func values(_ t: [Tally]?) -> [Decimal?] { measures.indices.map { t?[$0].value(measures[$0].f) } }
-        let first = measures[0].f
+        assemble(&out, spec: spec, down: down.count, hasAcross: !across.isEmpty,
+                 groups: Groups(rowLabels: rowLabels, colLabels: colLabels, colParts: colParts, cells: cells,
+                                rowTally: rowTally, colTally: colTally, grand: grand))
+        return out
+    }
+
+    /// The groups of a summary as they are counted, before they are put in order.
+    struct Groups: Sendable {
+        var rowLabels: [[String]] = []
+        /// One per group across (its names joined, and apart); with nothing across, one: "".
+        var colLabels: [String] = [], colParts: [[String]] = []
+        /// Per row, its tallies by group across (one tally per value).
+        var cells: [[Int: [Tally]]] = []
+        var rowTally: [[Tally]] = [], colTally: [[Tally]] = [], grand: [Tally] = []
+    }
+
+    /// Whether column `c` of `rows` holds nothing but dates (its first rows are looked at).
+    static func holdsDates(_ c: Int, _ rows: [[Cell]]) -> Bool {
+        var any = false
+        for r in rows.prefix(2000) where c < r.count {
+            guard let v = r[c] else { continue }
+            guard looksLikeDate(v) else { return false }
+            any = true
+        }
+        return any
+    }
+
+    /// The columns down and across of `spec` whose dates are grouped: those that hold nothing but dates.
+    static func dated(columns: [String], rows: [[Cell]], spec: SummarySpec) -> Set<String> {
+        Set((spec.rows + spec.columns).filter { name in columns.firstIndex(of: name).map { holdsDates($0, rows) } ?? false })
+    }
+
+    /// Puts counted groups in the summary's order: the groups across by name (the `maxColumns` with the most), the
+    /// rows as `spec.sort` says.
+    static func assemble(_ out: inout Summary, spec: SummarySpec, down: Int, hasAcross: Bool, groups g: Groups) {
+        let functions = spec.values.map(\.function)
+        let rowLabels = g.rowLabels, colLabels = g.colLabels, colParts = g.colParts, cells = g.cells
+        let rowTally = g.rowTally, colTally = g.colTally, grand = g.grand
+        func values(_ t: [Tally]?) -> [Decimal?] { functions.indices.map { t?[$0].value(functions[$0]) } }
+        let first = functions[0]
 
         // Across: by name; only the `maxColumns` with the most (of the first value) when there are more.
         var kept = Array(colLabels.indices)
-        if !across.isEmpty {
+        if hasAcross {
             if kept.count > maxColumns {
                 out.columnsLeftOut = kept.count - maxColumns
-                kept = Array(kept.sorted { magnitude(colTally[$0][0].value(first)) > magnitude(colTally[$1][0].value(first)) }.prefix(maxColumns))
+                // Groups with as much: by name, so the same ones are kept however the rows came.
+                kept = Array(kept.sorted {
+                    let x = magnitude(colTally[$0][0].value(first)), y = magnitude(colTally[$1][0].value(first))
+                    return x != y ? x > y : colLabels[$0] < colLabels[$1]
+                }.prefix(maxColumns))
             }
             kept.sort { a, b in
                 for (x, y) in zip(colParts[a], colParts[b]) where x != y { return before(x, y) }
@@ -280,7 +321,7 @@ struct Summary: Sendable {
             var groups: [[String]: Decimal] = [:]
             for i in order {
                 let m = magnitude(rowTally[i][0].value(first))
-                for depth in 1..<max(1, down.count) { groups[Array(rowLabels[i].prefix(depth)), default: 0] += m }
+                for depth in 1..<max(1, down) { groups[Array(rowLabels[i].prefix(depth)), default: 0] += m }
             }
             order.sort { a, b in
                 let la = rowLabels[a], lb = rowLabels[b]
@@ -299,7 +340,6 @@ struct Summary: Sendable {
         out.rows = order.map { i in
             Row(labels: rowLabels[i], values: kept.flatMap { values(cells[i][$0]) }, totals: values(rowTally[i]))
         }
-        return out
     }
 
     private static func magnitude(_ d: Decimal?) -> Decimal { d.map { $0 < 0 ? -$0 : $0 } ?? 0 }

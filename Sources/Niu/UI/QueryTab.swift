@@ -214,7 +214,7 @@ final class QueryTabModel: PendingSource {
                 guard let self else { return }
                 guard self.rewriteInEditor(st, with: new) else { return }
                 self.note = nil
-                self.execute(run, select: i, sort: (i, name, ascending))
+                self.execute(run, select: i, sort: (i, name, ascending), sample: self.sampled != nil)
             }
         }
     }
@@ -292,8 +292,11 @@ final class QueryTabModel: PendingSource {
 
     /// `select`: the result to show (else the last with rows); `sort`: the result and column (by name) its ORDER BY
     /// now names, shown on that result's header.
-    private func execute(_ trimmed: String, select: Int? = nil, sort: (result: Int, column: String, ascending: Bool)? = nil) {
+    /// `sample`: only the first rows of `trimmed` (one statement that reads) are read, and its summaries are the server's.
+    private func execute(_ trimmed: String, select: Int? = nil, sort: (result: Int, column: String, ascending: Bool)? = nil, sample: Bool = false) {
         let d = driver
+        let source = sample ? SummarySQL.bare(trimmed) : nil
+        let sent = source.map { SummarySQL.first(SummarySQL.sample, of: $0, dialect: d.dialect) } ?? trimmed
         running = true
         error = nil
         let start = Date()
@@ -313,12 +316,12 @@ final class QueryTabModel: PendingSource {
             do {
                 let (rs, left, kept) = try await session.perform(origin: .user) { () throws -> ([ResultSet], String?, SQLChangeCapture.Kept?) in
                     let rs: [ResultSet], kept: SQLChangeCapture.Kept?
-                    if let mode = history {
+                    if let mode = history, source == nil {
                         let o = try SQLChangeCapture.run(d, kind: config.kind, session: sessionKey, sql: trimmed, mode: mode)
                         rs = o.results
                         kept = o.captured.map { SQLChangeCapture.Kept(captured: $0, database: d.currentDatabase) }
                     } else {
-                        rs = try d.execute(trimmed)
+                        rs = try d.execute(sent)
                         kept = nil
                     }
                     // A `USE` in the text moved the connection: back to the tab's database, said below the header. The
@@ -337,6 +340,12 @@ final class QueryTabModel: PendingSource {
                 note = left.map { String(format: L("The statements ran in %@ (USE); this tab stays on %@. To work in %@, choose it in the tab's database menu."), $0, bound, $0) }
                 lastRun = trimmed
                 results = rs
+                sampled = source
+                summary.remote = source.map(remote)
+                if source != nil {
+                    summary.view = summary.view == .chart ? .chart : .pivot
+                    note = String(format: L("Only the first %d rows were read. The Pivot and the Chart are worked out by the server over every row; Run reads them all."), SummarySQL.sample)
+                }
                 columnOrders = [:]
                 statementOrders = [:]
                 resultSorts = [:]
@@ -364,6 +373,8 @@ final class QueryTabModel: PendingSource {
                     }
                 }
                 results = []
+                sampled = nil
+                summary.remote = nil
                 resolveToken &+= 1
                 editors = []
                 elapsed = Date().timeIntervalSince(start)
@@ -380,6 +391,32 @@ final class QueryTabModel: PendingSource {
         running = false
         runStarted = nil
         note = L("Stopped waiting. The server may still be working on that request; the next one starts after it.")
+    }
+
+    /// The statement whose first rows the results hold (Run as Pivot): its Pivot and Chart are the server's. Nil: the
+    /// results hold every row.
+    private(set) var sampled: String?
+
+    /// Runs the selection, else the statement under the cursor, as a pivot: its first rows are read (they say what
+    /// its columns are) and the Pivot and the Chart are worked out by the server, so its rows are never all loaded.
+    func runAsPivot() {
+        let sql = (editor.selectedText ?? editor.currentStatement ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sql.isEmpty else { return }
+        guard SQLSplitter.split(sql).count == 1, SQLReadOnly.check(sql, dialect: driver.dialect).readOnly, SummarySQL.bare(sql) != nil else {
+            note = L("Run as Pivot takes one statement that only reads: select it, or put the cursor in it.")
+            return
+        }
+        guarded { [weak self] in self?.execute(sql, sample: true) }
+    }
+
+    /// The server's summaries of `statement`, on this tab's connection.
+    private func remote(_ statement: String) -> SummaryRemote {
+        let d = driver, session = self.session
+        return SummaryRemote(id: statement) { spec, dated in
+            try await session.perform(origin: .user) {
+                try SummarySQL.make(statement: statement, spec: spec, dated: dated, dialect: d.dialect) { try d.query($0).rows }
+            }
+        }
     }
 
     /// The statement result `i` came from, when it is known.
@@ -487,6 +524,8 @@ struct QueryTabView: View {
                     .help("Format the selection or the statement under the cursor (⌘I; ⇧⌘I: on one line)")
                 Button { model.beginSave() } label: { Label("Save Query…", systemImage: "bookmark.circle") }
                     .help("Save the editor's text (or the selection) under a name (⌥⌘S)")
+                Button { model.runAsPivot() } label: { Label("Run as Pivot", systemImage: "tablecells") }
+                    .help("Summarise the statement on the server: a pivot or a chart of all its rows, without reading them")
                 Button { model.run(all: true) } label: { Label("Run All", systemImage: "forward.fill") }
                     .help("Run every statement in the editor")
                 Button { model.run(all: false) } label: { Label("Run", systemImage: "play.fill") }
@@ -571,7 +610,11 @@ struct QueryTabView: View {
                                     widthKey: "summary|query|\(ObjectIdentifier(model).hashValue)|\(model.selectedResult)", actions: model.gridActions,
                                     drill: SummaryDrill(dialect: model.driver.dialect,
                                                         select: { SummaryFilter.select(statement: model.statement(of: min(model.selectedResult, model.results.count - 1)), condition: $0) },
-                                                        open: { model.openInNewTab($0) }))
+                                                        open: { model.openInNewTab($0) },
+                                                        grouped: { spec, dated in
+                                                            SummarySQL.readable(statement: model.statement(of: min(model.selectedResult, model.results.count - 1)),
+                                                                                spec: spec, dated: dated, dialect: model.driver.dialect)
+                                                        }))
                     } else {
                     SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                                   showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
@@ -613,7 +656,8 @@ struct QueryTabView: View {
             BottomBar {
                 if let r = current {
                     if !r.columns.isEmpty, model.error == nil { ResultViewPicker(model: model.summary) }
-                    Text(verbatim: r.columns.isEmpty ? (r.message ?? "") : String(format: L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
+                    Text(verbatim: r.columns.isEmpty ? (r.message ?? "")
+                         : String(format: model.sampled != nil ? L("First %d rows") : L("%d rows"), r.rows.count)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 ElapsedText(seconds: model.elapsed)

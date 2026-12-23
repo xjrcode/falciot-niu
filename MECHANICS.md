@@ -3222,7 +3222,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 - A click on a pivot's column title orders its rows by that column (`SummaryModel.pivotSort`, applied in
   `SummaryFormat.grid`): names or values, rows with no value last, the totals row always last, and every row then
   carries its group's names. Without a click the arrow sits on the title the Order pop-up follows. Changing the
-  summary or the Order pop-up clears the click. The chart keeps the Order pop-up's order.
+  summary or the Order pop-up clears the click. The chart draws its groups in the same order (`SummaryPlot(sort:)`);
+  a stretch marked on it is then a list of groups, not a range.
 - The pane asks its window for no room of its own (a fixed ideal size, no minimum, its note two lines at most): a
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
 - The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),
@@ -3237,6 +3238,18 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   (`TableTabModel.filterByMarked`): `SummaryFilter.rules` gives rows for the bar when one column's single stretch
   says it (`>=` and `<` for dates, BETWEEN, `=`, IS NULL); ticked rows on the same column are unticked, not removed;
   anything else, or a bar joined with OR, goes in as one SQL row.
+- Run as Pivot (a query tab's header; one statement that only reads) never loads the statement's rows: it reads
+  its first `SummarySQL.sample` rows (`SELECT * FROM (statement) AS src LIMIT n`, TOP on SQL Server), which give the
+  columns and what each holds, and shows the Pivot. The summary is then the server's (`SummaryModel.remote`,
+  `SummarySQL.make`): the statement as a derived table with one GROUP BY (three more, by row, by column and of
+  everything, when a Count distinct is asked, since those totals can't be added up), put in order by
+  `Summary.assemble` as a local one. Dates are grouped by the start of the column's text (`SummarySQL.group`), the
+  way `SummaryDates.label` names them. Nothing is asked of the server until Summarise is pressed: a change of
+  what is chosen keeps the last summary and says so. A failure shows the server's message. Run reads every row
+  again and the summaries are local. Verified on SQLite only; the text casts for PostgreSQL, MySQL, SQL Server and
+  BigQuery are untested, and a statement ending in ORDER BY can't be a derived table on SQL Server.
+- Open as SQL in a query tab's Pivot bar opens the summary as a GROUP BY statement to read and change
+  (`SummarySQL.readable`: one row per group down and across), for a server's summary and for a local one.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
   `table-chart-pie`, `table-chart-marked`.
 - A query tab shows `RunningOverlay` over its results while a run is under way; Cancel stops waiting (the run's

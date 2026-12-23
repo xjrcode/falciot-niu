@@ -31,8 +31,15 @@ final class SummaryModel {
     /// The pivot's column whose title was clicked: its rows are in that column's order (nil: the spec's own order).
     var pivotSort: GridSort?
 
+    /// Where the summary is worked out when not here: the server the rows come from. The rows the tab holds are
+    /// then a sample (they give the columns and what each holds), and a summary is made when asked for (`run`).
+    var remote: SummaryRemote? { didSet { if remote?.id != oldValue?.id { task?.cancel(); task = nil; pending = nil; working = nil; made = nil; failed = nil } } }
+    /// Why the server's summary could not be had.
+    var failed: String?
+
     private struct Key: Equatable {
         var version: Int, rowSet: Int, count: Int, columns: [String], spec: SummarySpec
+        var remote: String? = nil
     }
     @ObservationIgnored private var made: (key: Key, summary: Summary)?
     /// More rows than this are summarised off the main thread (a couple of million take seconds).
@@ -52,11 +59,29 @@ final class SummaryModel {
         return s
     }
 
+    private func key(_ data: GridData) -> Key {
+        Key(version: data.version, rowSet: data.rowSet, count: data.rows.count, columns: data.columns.map(\.name), spec: spec(for: data),
+            remote: remote?.id)
+    }
+
+    /// Whether the summary shown is the one the spec now asks for (a server's is made when asked: `run`).
+    func current(_ data: GridData) -> Bool { remote == nil || made?.key == key(data) }
+
+    /// Asks the server for the summary of what is chosen.
+    func run(_ data: GridData) {
+        guard let remote else { return }
+        let key = key(data)
+        failed = nil
+        start(key, rows: []) { try await remote.make(key.spec, Summary.dated(columns: key.columns, rows: data.rows, spec: key.spec)) }
+    }
+
     /// The summary of `data`, worked out again only when its rows or the spec change.
     func summary(of data: GridData) -> Summary {
         let names = data.columns.map(\.name)
-        let key = Key(version: data.version, rowSet: data.rowSet, count: data.rows.count, columns: names, spec: spec(for: data))
+        let key = key(data)
         if let made, made.key == key { return made.summary }
+        // The server's: the one there is of these columns until another is asked for.
+        if remote != nil { return made.flatMap { $0.key.columns == names ? $0.summary : nil } ?? Summary() }
         guard data.rows.count > Self.inline else {
             let s = Summary.make(columns: names, rows: data.rows, spec: key.spec)
             made = (key, s)
@@ -67,7 +92,7 @@ final class SummaryModel {
         return made.flatMap { $0.key.columns == names ? $0.summary : nil } ?? Summary()
     }
 
-    private func start(_ key: Key, rows: [[Cell]]) {
+    private func start(_ key: Key, rows: [[Cell]], elsewhere: (@Sendable () async throws -> Summary)? = nil) {
         pending = key
         task?.cancel()
         task = Task { [weak self] in
@@ -75,21 +100,34 @@ final class SummaryModel {
             await Task.yield()
             guard let self, self.pending == key else { return }
             if self.working == nil { self.working = Date() }
-            let s = await Task.detached(priority: .userInitiated) { Summary.make(columns: key.columns, rows: rows, spec: key.spec) }.value
+            var s = Summary(), why: String?
+            if let elsewhere {
+                do { s = try await elsewhere() } catch { why = error.localizedDescription }
+            } else {
+                s = await Task.detached(priority: .userInitiated) { Summary.make(columns: key.columns, rows: rows, spec: key.spec) }.value
+            }
             guard !Task.isCancelled, self.pending == key else { return }
-            self.made = (key, s)
+            if let why { self.failed = why } else { self.made = (key, s) }
             self.pending = nil
             self.working = nil
         }
     }
 
-    /// Stops the summary being worked out and goes back to the grid.
+    /// Stops the summary being worked out and goes back to the grid (a server's: stops waiting for it).
     func cancel() {
         task?.cancel(); task = nil
         pending = nil
         working = nil
-        view = .grid
+        if remote == nil { view = .grid }
     }
+}
+
+/// A summary worked out away from the rows the tab holds.
+struct SummaryRemote {
+    /// What it summarises: another one's summaries are not this one's.
+    var id: String
+    /// The summary of a spec; the set: the columns whose dates are grouped.
+    var make: @Sendable (SummarySpec, Set<String>) async throws -> Summary
 }
 
 /// Grid / Pivot / Chart, for a tab's bottom bar.
@@ -113,6 +151,32 @@ enum SummaryFormat {
     }
 
     static func double(_ d: Decimal?) -> Double? { d.map { NSDecimalNumber(decimal: $0).doubleValue } }
+
+    /// A summary's rows in the order of the pivot's column `sort` (the columns down first, then the values and the
+    /// totals, as `grid` lays them out); nil: as they are.
+    static func rows(_ s: Summary, sort: GridSort?) -> [Summary.Row] {
+        guard let sort else { return s.rows }
+        let c = sort.column, lead = s.rowTitles.count
+        func value(_ r: Summary.Row) -> Decimal? {
+            let i = c - lead
+            return i < r.values.count ? r.values[i] : (i - r.values.count < r.totals.count ? r.totals[i - r.values.count] : nil)
+        }
+        // Stable, so rows that are equal there keep the order they had; rows with no value last either way.
+        return s.rows.enumerated().sorted { a, b in
+            if c < lead {
+                let x = a.element.labels[c], y = b.element.labels[c]
+                if x != y { return sort.ascending ? Summary.before(x, y) : Summary.before(y, x) }
+            } else {
+                let x = value(a.element), y = value(b.element)
+                if x != y {
+                    guard let x else { return false }
+                    guard let y else { return true }
+                    return sort.ascending ? x < y : x > y
+                }
+            }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
 
     /// The pivot as a grid: the groups down first (a group's name is written on its first row only), one column per
     /// group across and their total, and the totals in the last row.
@@ -138,30 +202,8 @@ enum SummaryFormat {
         var rows: [[Cell]] = []
         rows.reserveCapacity(s.rows.count + 1)
         var previous: [String] = []
-        var ordered = s.rows
         let sort = sort.flatMap { $0.column < names.count ? $0 : nil }
-        if let sort {
-            let c = sort.column
-            func value(_ r: Summary.Row) -> Decimal? {
-                let i = c - lead
-                return i < r.values.count ? r.values[i] : (i - r.values.count < r.totals.count ? r.totals[i - r.values.count] : nil)
-            }
-            // Stable, so rows that are equal there keep the order they had; rows with no value last either way.
-            ordered = s.rows.enumerated().sorted { a, b in
-                if c < lead {
-                    let x = a.element.labels[c], y = b.element.labels[c]
-                    if x != y { return sort.ascending ? Summary.before(x, y) : Summary.before(y, x) }
-                } else {
-                    let x = value(a.element), y = value(b.element)
-                    if x != y {
-                        guard let x else { return false }
-                        guard let y else { return true }
-                        return sort.ascending ? x < y : x > y
-                    }
-                }
-                return a.offset < b.offset
-            }.map(\.element)
-        }
+        let ordered = Self.rows(s, sort: sort)
         for r in ordered {
             // A group's name on its first row only: blank while everything before it is as in the row above.
             var labels = r.labels
@@ -214,12 +256,14 @@ struct SummaryPlot {
     }
 
     @MainActor
-    init(_ s: Summary, kind: SummaryChartKind) {
-        var rows = Array(s.rows.enumerated())
+    init(_ s: Summary, kind: SummaryChartKind, sort: GridSort? = nil) {
+        // In the order the pivot was put in by a clicked title, when it was.
+        let sort = sort.flatMap { $0.column < s.rowTitles.count + (s.rows.first.map { $0.values.count + $0.totals.count } ?? 0) ? $0 : nil }
+        var rows = Array(SummaryFormat.rows(s, sort: sort).enumerated())
         let cap = Self.limit(kind)
         if rows.count > cap {
             categoriesLeftOut = rows.count - cap
-            if s.datesDown && kind != .pie {
+            if s.datesDown && kind != .pie && sort == nil {
                 rows = Array(rows.suffix(cap))
             } else {
                 let keep = Set(rows.sorted { abs(SummaryFormat.double($0.element.total) ?? 0) > abs(SummaryFormat.double($1.element.total) ?? 0) }
@@ -272,6 +316,8 @@ struct SummaryDrill {
     var open: ((String) -> Void)? = nil
     /// Makes what is marked the tab's own filter: as rows of its filter bar when it can be said so, else the condition.
     var filter: (([FilterRule]?, String) -> Void)? = nil
+    /// The statement that gives a summary (its spec, and the columns whose dates are grouped) with a GROUP BY.
+    var grouped: ((SummarySpec, Set<String>) -> String?)? = nil
 }
 
 /// The Pivot or the Chart of a grid's rows, with what it summarises chosen above it.
@@ -291,7 +337,8 @@ struct SummaryPane: View {
         let spec = model.spec(for: data)
         let summary = model.summary(of: data)
         let kind = model.chart ?? (summary.datesDown ? .lines : .bars)
-        let plot = model.view == .chart ? SummaryPlot(summary, kind: kind) : nil
+        let plot = model.view == .chart ? SummaryPlot(summary, kind: kind, sort: model.pivotSort) : nil
+        let stale = !model.current(data)
         VStack(spacing: 0) {
             controls(spec, kind: kind)
             Divider()
@@ -306,8 +353,18 @@ struct SummaryPane: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 Divider()
             }
+            if let why = model.failed {
+                ErrorBanner(text: why) { model.failed = nil }
+                Divider()
+            }
             if summary.rows.isEmpty, model.working != nil {
                 Color.clear
+            } else if stale, summary.rows.isEmpty {
+                VStack(spacing: 10) {
+                    Text(verbatim: L("Choose what to summarise, then ask the server for it.")).foregroundStyle(.secondary)
+                    Button { model.run(data) } label: { Text(verbatim: L("Summarise")) }.primaryButton()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if summary.rows.isEmpty {
                 Text(verbatim: L("Nothing to summarise")).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let plot {
@@ -340,6 +397,7 @@ struct SummaryPane: View {
     private func notes(_ s: Summary, plot: SummaryPlot?) -> [String] {
         var out: [String] = []
         if let scope { out.append(scope) }
+        if model.remote != nil, !model.current(data), !s.rows.isEmpty { out.append(L("This is the summary of what was chosen before: Summarise asks the server for the new one.")) }
         if s.skipped > 0 { out.append(String(format: L("%d values that are not numbers were left out."), s.skipped)) }
         if s.columnsLeftOut > 0 {
             out.append(String(format: L("Across, only the %d groups with the most are shown (%d left out)."), Summary.maxColumns, s.columnsLeftOut))
@@ -362,7 +420,7 @@ struct SummaryPane: View {
             SummaryFilter.Field(name: name, dated: i < summary.rowDated.count && summary.rowDated[i], numbers: holdsNumbers(name))
         }
         // In the summary's own order and with every group drawn, what lies between two groups is in the stretch.
-        let ordered = spec.sort == .label && plot.categoriesLeftOut == 0
+        let ordered = spec.sort == .label && plot.categoriesLeftOut == 0 && model.pivotSort == nil
         guard let condition = SummaryFilter.condition(fields: fields, groups: Array(plot.labels[range]), ordered: ordered, dialect: drill.dialect) else { return nil }
         let rules = SummaryFilter.rules(fields: fields, groups: Array(plot.labels[range]), ordered: ordered)
         return SummaryChart.Chosen(condition: condition, sql: drill.select?(condition), filter: drill.filter.map { f in { f(rules, condition) } })
@@ -480,6 +538,17 @@ struct SummaryPane: View {
                     SegmentedPicker(selection: Binding(get: { kind }, set: { model.chart = $0 }),
                                     options: SummaryChartKind.allCases.map { ($0, L($0.rawValue)) })
                 }
+                if model.remote != nil {
+                    Button { model.run(data) } label: { Text(verbatim: L("Summarise")) }.primaryButton()
+                        .disabled(model.current(data) || model.working != nil)
+                        .help(L("Ask the server for the summary of what is chosen"))
+                }
+                if let grouped = drill?.grouped, let open = drill?.open {
+                    Button {
+                        if let sql = grouped(spec, Summary.dated(columns: data.columns.map(\.name), rows: data.rows, spec: spec)) { open(sql) }
+                    } label: { Text(verbatim: L("Open as SQL")) }
+                    .help(L("Open the GROUP BY statement that gives this summary in a new query tab"))
+                }
             }
             .controlSize(.small)
             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -508,8 +577,9 @@ struct SummaryPane: View {
             ForEach(options, id: \.self) { o in
                 Button { choose(o) } label: { Text(verbatim: o == Self.none ? L("Rows") : o) }
             }
-        } label: { Image(systemName: "plus") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        } label: { Image(systemName: "plus").font(.body.weight(.medium)).foregroundStyle(Color.primary) }
+        // As the pop-ups beside it: in the label colour (the neutral tint reads as a control that is off).
+        .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().valuePopUp()
         .help(title).accessibilityLabel(Text(verbatim: title))
     }
 }
