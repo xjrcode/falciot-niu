@@ -58,6 +58,25 @@ enum SelfTestSummary {
         mark([store], [["North"], ["NULL"]])
         check(m.grid.rows.map { $0[0] ?? "" } == ["1"] && m.filters.last?.target == .raw && m.filters.filter(\.enabled).count == 3,
               "marked filter: what the rows cannot say goes in as one SQL row, with the other columns' rows kept (\(m.applied?.sql ?? "-"))")
+
+        // A page that is not every row: the summary is the server's, of the whole table with its filter.
+        m.filters = []; m.applied = nil
+        m.limit = 2
+        m.reload(keepPage: false)
+        _ = SelfTestBackup.wait(10) { try? await Task.sleep(nanoseconds: 50_000_000); await settle(m) }
+        let source = m.summarySource
+        m.summary.remote = source.map(m.summaryRemote)
+        m.summary.chosen = SummarySpec(rows: ["store"], value: "qty", function: .sum)
+        m.summary.run(m.grid)
+        _ = SelfTestBackup.wait(10) { for _ in 0..<500 where !m.summary.current(m.grid) && m.summary.failed == nil { try? await Task.sleep(nanoseconds: 10_000_000) } }
+        let whole = m.summary.summary(of: m.grid)
+        check(m.grid.rows.count == 2 && source == "SELECT * FROM \"sales\"" && whole.rows.map(\.labels) == [["East"], ["North"], ["South"], ["NULL"]]
+              && whole.grand == 17 && m.summary.failed == nil,
+              "server pivot: a table's page of \(m.grid.rows.count) rows is summarised over the whole table (\(whole.rows.count) groups, \(m.summary.failed ?? "no error"))")
+        m.limit = 300
+        m.reload(keepPage: false)
+        _ = SelfTestBackup.wait(10) { try? await Task.sleep(nanoseconds: 50_000_000); await settle(m) }
+        check(m.grid.rows.count == 5 && m.summarySource == nil, "server pivot: a table whose page holds every row is summarised from the page")
     }
 
     /// A statement's summary worked out by the server (GROUP BY) is the one its rows give here, and Run as Pivot

@@ -2717,3 +2717,4 @@
 "Run as Pivot" = "Ejecutar como pivot";
 "Summarise the statement on the server: a pivot or a chart of all its rows, without reading them" = "Resume la sentencia en el servidor: un pivot o un gráfico de todas sus filas, sin leerlas";
 "First %d rows" = "Primeras %d filas";
+"The page holds part of the rows: Summarise asks the server for the summary of every row, with the filter in use." = "La página solo tiene una parte de las filas: Resumir pide al servidor el resumen de todas, con el filtro en uso.";

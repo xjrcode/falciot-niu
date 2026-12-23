@@ -2173,6 +2173,8 @@ struct TableTabView: View {
                 if model.summary.view != .grid {
                     SummaryPane(model: model.summary, data: model.grid, scope: summaryScope, widthKey: "summary|" + model.widthKey,
                                 actions: model.gridActions, drill: summaryDrill)
+                        // A page that is not everything: the summary is the server's, of every row (see `summarySource`).
+                        .onChange(of: summarySource, initial: true) { _, source in model.summary.remote = source.map(summaryRemote) }
                         .overlay {
                             if model.pageStarted != nil {
                                 RunningOverlay(started: model.pageStarted, what: model.pagePhase) { model.cancelLoad() }
@@ -2374,15 +2376,24 @@ struct TableTabView: View {
     private var summaryDrill: SummaryDrill? {
         guard model.api == nil, !model.isOpenAPI, model.session.sql != nil else { return nil }
         let d = model.dialect, table = d.qualified(model.table), filter = model.applied?.sql
+        let source = "SELECT * FROM " + table + (filter.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : " WHERE " + $0 } ?? "")
         return SummaryDrill(dialect: d, select: { SummaryFilter.select(table: table, filter: filter, condition: $0) },
                             open: { model.workspace?.openQueryTab($0) },
-                            filter: { model.filterByMarked($0, condition: $1) })
+                            filter: { model.filterByMarked($0, condition: $1) },
+                            grouped: { SummarySQL.readable(statement: source, spec: $0, dated: $1, dialect: d) })
     }
+
+    private var pageIsPart: Bool { model.pageIsPart }
+    private var summarySource: String? { model.summarySource }
+    private func summaryRemote(_ statement: String) -> SummaryRemote { model.summaryRemote(statement) }
 
     /// Said above a Pivot or Chart when the page is not the whole table (or the whole filter's result).
     private var summaryScope: String? {
         let n = model.grid.rows.count
-        guard model.offset > 0 || model.hasNextPage || (model.total.map { $0 > n } ?? false) else { return nil }
+        guard pageIsPart else { return nil }
+        if summarySource != nil {
+            return L("The page holds part of the rows: Summarise asks the server for the summary of every row, with the filter in use.")
+        }
         return String(format: L("This summarises the %d rows of this page, not every row. A larger page or a filter changes what it covers."), n)
     }
 
@@ -3279,5 +3290,29 @@ private struct OpenAPIParameters: View {
             Button { model.userReload(keepPage: false) } label: { Text(verbatim: "GET") }.disabled(model.loading)
         }
         .padding(8)
+    }
+}
+
+extension TableTabModel {
+    /// Whether the page is not the whole table (or the whole filter's result).
+    var pageIsPart: Bool {
+        offset > 0 || hasNextPage || (total.map { $0 > grid.rows.count } ?? false)
+    }
+
+    /// The statement that reads every row the table shows page by page (its filter kept), when the page is not all
+    /// of them and the table is read with SQL: its Pivot and Chart are then worked out by the server. Nil: by the page's rows.
+    var summarySource: String? {
+        guard pageIsPart, api == nil, !isOpenAPI, session.sql != nil else { return nil }
+        let filter = applied?.sql.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "SELECT * FROM " + dialect.qualified(table) + (filter.isEmpty ? "" : " WHERE " + filter)
+    }
+
+    func summaryRemote(_ statement: String) -> SummaryRemote {
+        let d = driver, session = session
+        return SummaryRemote(id: statement) { spec, dated in
+            try await session.perform(origin: .user) {
+                try SummarySQL.make(statement: statement, spec: spec, dated: dated, dialect: d.dialect) { try d.query($0).rows }
+            }
+        }
     }
 }

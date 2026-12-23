@@ -3248,6 +3248,9 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   what is chosen keeps the last summary and says so. A failure shows the server's message. Run reads every row
   again and the summaries are local. Verified on SQLite only; the text casts for PostgreSQL, MySQL, SQL Server and
   BigQuery are untested, and a statement ending in ORDER BY can't be a derived table on SQL Server.
+- A table tab whose page is not every row (and that is read with SQL) has the server's summary too: of
+  `SELECT * FROM table WHERE its filter` (`TableTabView.summarySource`), asked with Summarise; a table whose page
+  holds everything is summarised from the page at once, as before. Its Pivot bar has Open as SQL as well.
 - Open as SQL in a query tab's Pivot bar opens the summary as a GROUP BY statement to read and change
   (`SummarySQL.readable`: one row per group down and across), for a server's summary and for a local one.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
