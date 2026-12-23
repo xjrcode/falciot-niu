@@ -44,6 +44,40 @@ enum SelfTestSummary {
               && SummaryDates.day.label("2026-04-09T10:00") == "2026-04-09" && SummaryDates.month.label("North") == "North",
               "summary: dates are grouped by year, quarter, month and day")
 
+        // A stretch marked on a chart, as a condition.
+        func span(_ s: String) -> String? { SummaryFilter.span(s).map { $0.from + ".." + $0.to } }
+        check(span("2026") == "2026-01-01..2027-01-01" && span("2026-Q4") == "2026-10-01..2027-01-01" && span("2026-12") == "2026-12-01..2027-01-01"
+              && span("2026-02") == "2026-02-01..2026-03-01" && span("2024-02-29") == "2024-02-29..2024-03-01" && span("2026-12-31") == "2026-12-31..2027-01-01"
+              && span("2026-02-30") == nil && span("2026-Q5") == nil && span("2026-13") == nil && span("North") == nil && span("2026-01-05 10:00") == nil,
+              "summary filter: a date group runs from its first day to the first day after it")
+        typealias F = SummaryFilter.Field
+        func cond(_ f: [F], _ g: [[String]], ordered: Bool = true, _ d: SQLDialect = .postgres) -> String? {
+            SummaryFilter.condition(fields: f, groups: g, ordered: ordered, dialect: d)
+        }
+        let day = F(name: "day", dated: true), store = F(name: "store"), qty = F(name: "qty", numbers: true)
+        check(cond([day], [["2026-01"], ["2026-02"], ["2026-04"]]) == #""day" >= '2026-01-01' AND "day" < '2026-05-01'"#,
+              "summary filter: months in order are one range, to before the first day after the last")
+        check(cond([day], [["2026-04"], ["2026-01"], ["2026-02"]], ordered: false)
+              == #"("day" >= '2026-01-01' AND "day" < '2026-03-01' OR "day" >= '2026-04-01' AND "day" < '2026-05-01')"#,
+              "summary filter: months not in order join only where they touch")
+        check(cond([store], [["North"], ["O'Hara"], ["NULL"]]) == #"("store" IN ('North', 'O''Hara') OR "store" IS NULL)"#
+              && cond([store], [["North"]], .sqlserver) == "[store] = N'North'" && cond([store], [["NULL"]]) == #""store" IS NULL"#,
+              "summary filter: names are listed, quoted for the dialect, NULL apart")
+        check(cond([qty], [["2"], ["3"], ["5"]]) == #""qty" BETWEEN 2 AND 5"# && cond([qty], [["2"], ["5"]], ordered: false) == #""qty" IN (2, 5)"#
+              && cond([F(name: "day")], [["2026-01-05"], ["2026-01-20 10:00:00"]]) == #""day" BETWEEN '2026-01-05' AND '2026-01-20 10:00:00'"#,
+              "summary filter: numbers and single dates in order are BETWEEN the first and the last")
+        check(cond([store, day], [["North", "2026-01"], ["South", "2026-02"]], .mysql)
+              == "(`store` = 'North' AND `day` >= '2026-01-01' AND `day` < '2026-02-01')\n   OR (`store` = 'South' AND `day` >= '2026-02-01' AND `day` < '2026-03-01')"
+              && cond([store], []) == nil,
+              "summary filter: several columns down give one condition per group")
+        check(SummaryFilter.select(table: "\"t\"", filter: "a = 1", condition: "b = 2") == "SELECT *\nFROM \"t\"\nWHERE (a = 1)\n  AND (b = 2);"
+              && SummaryFilter.select(table: "t", filter: " ", condition: "b = 2") == "SELECT *\nFROM t\nWHERE b = 2;"
+              && SummaryFilter.select(statement: "SELECT 1 AS b;\n", condition: "b = 2") == "SELECT *\nFROM (\nSELECT 1 AS b\n) AS chosen\nWHERE b = 2;"
+              && SummaryFilter.select(statement: nil, condition: "b = 2") == nil,
+              "summary filter: the statement keeps a table's filter, or wraps the query that gave the result")
+        check(make(SummarySpec(rows: ["day", "store"])).rowDated == [true, false] && make(SummarySpec(rows: ["day"], dates: .exact)).rowDated == [false],
+              "summary: it says which columns down had their dates grouped")
+
         let byStore = make(SummarySpec(rows: ["store"], value: "qty", function: .sum))
         check(byStore.rows.map(\.labels) == [["North"], ["South"], ["NULL"]] && byStore.rows.map(\.total) == [d("8"), d("5"), d("3")]
               && byStore.grand == d("16") && byStore.columnKeys.isEmpty && byStore.totals == [d("16")] && byStore.rows[0].values == [d("8")],

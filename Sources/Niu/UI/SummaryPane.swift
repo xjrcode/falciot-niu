@@ -26,6 +26,8 @@ final class SummaryModel {
     var chosen = SummarySpec()
     /// nil: lines for dates, bars for anything else.
     var chart: SummaryChartKind?
+    /// The stretch marked on the chart: its categories, by index.
+    var marked: ClosedRange<Int>?
 
     private struct Key: Equatable {
         var version: Int, rowSet: Int, count: Int, columns: [String], spec: SummarySpec
@@ -127,6 +129,8 @@ struct SummaryPlot {
     }
 
     var categories: [String] = []
+    /// Each category's labels, one per column down.
+    var labels: [[String]] = []
     var series: [String] = []
     var points: [Point] = []
     /// Groups not drawn (the chart keeps the largest).
@@ -179,7 +183,7 @@ struct SummaryPlot {
         var n = 0
         for (_, r) in rows {
             let name = r.labels.joined(separator: " · ")
-            categories.append(name)
+            categories.append(name); labels.append(r.labels)
             if named.isEmpty {
                 guard let v = SummaryFormat.double(r.total), kind != .pie || v > 0 else { continue }
                 points.append(Point(id: n, category: name, series: "", value: v)); n += 1
@@ -193,6 +197,15 @@ struct SummaryPlot {
     }
 }
 
+/// What a tab lets a stretch marked on its chart become.
+struct SummaryDrill {
+    var dialect: SQLDialect
+    /// The statement that reads the rows a condition keeps; nil: only the condition can be had.
+    var select: ((String) -> String?)? = nil
+    /// Opens a statement in a new query tab.
+    var open: ((String) -> Void)? = nil
+}
+
 /// The Pivot or the Chart of a grid's rows, with what it summarises chosen above it.
 struct SummaryPane: View {
     @Bindable var model: SummaryModel
@@ -201,6 +214,8 @@ struct SummaryPane: View {
     var scope: String? = nil
     var widthKey: String
     var actions: GridActions? = nil
+    /// What a stretch marked on the chart can become: nil, nothing can be marked.
+    var drill: SummaryDrill? = nil
 
     private static let none = "\u{1}none"
 
@@ -226,7 +241,8 @@ struct SummaryPane: View {
             if summary.rows.isEmpty {
                 Text(verbatim: L("Nothing to summarise")).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let plot {
-                SummaryChart(plot: plot, kind: kind, valueTitle: summary.valueTitle, dates: summary.datesDown)
+                SummaryChart(plot: plot, kind: kind, valueTitle: summary.valueTitle, dates: summary.datesDown,
+                             marked: $model.marked, chosen: drill.map { d in { chosen(plot, $0, summary: summary, spec: spec, drill: d) } }, open: drill?.open)
             } else {
                 DataGrid(data: SummaryFormat.grid(summary, version: stamp(spec)), selectableCells: true, showRowNumbers: false, actions: actions)
                     .widths(widthKey, persist: false)
@@ -261,6 +277,18 @@ struct SummaryPane: View {
             }
         }
         return out
+    }
+
+    /// The condition and the statement for the categories `range` of the chart.
+    private func chosen(_ plot: SummaryPlot, _ range: ClosedRange<Int>, summary: Summary, spec: SummarySpec, drill: SummaryDrill) -> SummaryChart.Chosen? {
+        guard range.upperBound < plot.labels.count else { return nil }
+        let fields = spec.rows.enumerated().map { i, name in
+            SummaryFilter.Field(name: name, dated: i < summary.rowDated.count && summary.rowDated[i], numbers: holdsNumbers(name))
+        }
+        // In the summary's own order and with every group drawn, what lies between two groups is in the stretch.
+        let ordered = spec.sort == .label && plot.categoriesLeftOut == 0
+        guard let condition = SummaryFilter.condition(fields: fields, groups: Array(plot.labels[range]), ordered: ordered, dialect: drill.dialect) else { return nil }
+        return SummaryChart.Chosen(condition: condition, sql: drill.select?(condition))
     }
 
     private func set(_ change: (inout SummarySpec) -> Void) {
@@ -414,8 +442,22 @@ struct SummaryChart: View {
     let kind: SummaryChartKind
     let valueTitle: String
     let dates: Bool
+    /// The stretch marked (categories, by index).
+    @Binding var marked: ClosedRange<Int>?
+    /// The condition (and statement) for a stretch of categories; nil: nothing can be marked.
+    var chosen: ((ClosedRange<Int>) -> Chosen?)? = nil
+    var open: ((String) -> Void)? = nil
+
+    struct Chosen {
+        var condition: String
+        var sql: String?
+    }
 
     @State private var hover: String?
+    /// Where the drag that marks a stretch began.
+    @State private var anchor: Int?
+    /// What was marked before the drag under way.
+    @State private var wasMarked: ClosedRange<Int>?
 
     private var lying: Bool { kind == .bars && !dates }
     private var seriesName: String { L("Series") }
@@ -434,6 +476,29 @@ struct SummaryChart: View {
             } else {
                 chart.padding(12).frame(width: geo.size.width, height: geo.size.height)
             }
+        }
+        .overlay(alignment: .top) { if let marked, kind != .pie { markedBar(marked) } }
+        .onChange(of: plot.categories) { marked = nil; anchor = nil }
+    }
+
+    /// What is marked and what to do with it, over the top of the chart.
+    @ViewBuilder private func markedBar(_ r: ClosedRange<Int>) -> some View {
+        if r.upperBound < plot.categories.count, let c = chosen?(r) {
+            let a = plot.categories[r.lowerBound], b = plot.categories[r.upperBound]
+            HStack(spacing: 8) {
+                Text(verbatim: a == b ? a : a + " – " + b).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                if let sql = c.sql, let open {
+                    Button { open(sql) } label: { Text(verbatim: L("Open as SQL")) }
+                        .help(L("Open a query with the rows of what is marked in a new query tab"))
+                }
+                Button { copyToPasteboard(c.condition) } label: { Text(verbatim: L("Copy Condition")) }.help(c.condition)
+                Button { marked = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).iconControl(L("Clear the selection"))
+            }
+            .controlSize(.small).font(.callout)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.separator))
+            .padding(.top, 6).padding(.horizontal, 12)
         }
     }
 
@@ -490,14 +555,52 @@ struct SummaryChart: View {
         .modifier(Domain(categories: plot.categories, lying: lying))
         .chartOverlay { proxy in
             GeometryReader { g in
+                let frame = proxy.plotFrame.map { g[$0] }
+                if let marked, let frame, let band = band(marked, proxy) {
+                    // The stretch marked, over the marks.
+                    RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.accentColor.opacity(0.6)))
+                        .frame(width: lying ? frame.width : band.upperBound - band.lowerBound,
+                               height: lying ? band.upperBound - band.lowerBound : frame.height)
+                        .offset(x: frame.minX + (lying ? 0 : band.lowerBound), y: frame.minY + (lying ? band.lowerBound : 0))
+                        .allowsHitTesting(false)
+                }
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onContinuousHover { phase in
-                        guard case .active(let at) = phase, let frame = proxy.plotFrame else { hover = nil; return }
-                        let origin = g[frame].origin
-                        hover = lying ? proxy.value(atY: at.y - origin.y, as: String.self) : proxy.value(atX: at.x - origin.x, as: String.self)
+                        guard case .active(let at) = phase, let frame, anchor == nil else { hover = nil; return }
+                        hover = lying ? proxy.value(atY: at.y - frame.minY, as: String.self) : proxy.value(atX: at.x - frame.minX, as: String.self)
                     }
+                    .gesture(chosen == nil ? nil : DragGesture(minimumDistance: 0)
+                        .onChanged { d in
+                            guard let frame else { return }
+                            func index(_ p: CGPoint) -> Int? {
+                                // Past an end of the plot: its first or last group.
+                                let at = lying ? min(max(p.y - frame.minY, 1), frame.height - 1) : min(max(p.x - frame.minX, 1), frame.width - 1)
+                                let name = lying ? proxy.value(atY: at, as: String.self) : proxy.value(atX: at, as: String.self)
+                                return name.flatMap(plot.categories.firstIndex(of:))
+                            }
+                            if anchor == nil { anchor = index(d.startLocation); hover = nil }
+                            guard let a = anchor, let b = index(d.location) else { return }
+                            // A click on the one group already marked takes the mark away (decided when it ends).
+                            if a != b || marked != a...a || abs(d.translation.width) + abs(d.translation.height) > 3 { marked = min(a, b)...max(a, b) }
+                        }
+                        .onEnded { d in
+                            if let a = anchor, marked == a...a, wasMarked == a...a, abs(d.translation.width) + abs(d.translation.height) <= 3 { marked = nil }
+                            wasMarked = marked
+                            anchor = nil
+                        })
             }
         }
+    }
+
+    /// Where the categories `r` lie along the chart's axis of groups, in the plot's own coordinates.
+    private func band(_ r: ClosedRange<Int>, _ proxy: ChartProxy) -> ClosedRange<CGFloat>? {
+        guard r.upperBound < plot.categories.count else { return nil }
+        func range(_ i: Int) -> ClosedRange<CGFloat>? {
+            lying ? proxy.positionRange(forY: plot.categories[i]) : proxy.positionRange(forX: plot.categories[i])
+        }
+        guard let a = range(r.lowerBound), let b = range(r.upperBound) else { return nil }
+        return min(a.lowerBound, b.lowerBound)...max(a.upperBound, b.upperBound)
     }
 
     /// The groups in the summary's order (Charts would otherwise sort nothing but also drop the order between series).

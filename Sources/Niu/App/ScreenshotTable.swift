@@ -13,7 +13,7 @@ import AppKit
 extension ScreenshotRunner {
     static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
                                           "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-chart",
-                                          "table-chart-lines", "table-chart-pie"]
+                                          "table-chart-lines", "table-chart-pie", "table-chart-marked"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
         let name = ["table-filters", "table-export", "table-keys", "surface-filters", "surface-plain"].contains(view)
@@ -30,7 +30,7 @@ extension ScreenshotRunner {
                 case "table-export": export(m)
                 case "table-keys": keys(m, ws)
                 case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
-                case "table-pivot", "table-pivot-two", "table-chart", "table-chart-lines", "table-chart-pie": summary(m, view)
+                case "table-pivot", "table-pivot-two", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked": summary(m, view)
                 default: importCSV(m)
                 }
             }
@@ -56,6 +56,10 @@ extension ScreenshotRunner {
             m.summary.chosen = SummarySpec(rows: ["status", "customer_id"], columns: ["ordered_at"],
                                            values: [SummaryValue(column: "total", function: .sum), SummaryValue()], dates: .day, sort: .value)
         case "table-chart-lines": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
+        case "table-chart-marked":
+            m.summary.chosen = SummarySpec(rows: ["ordered_at"], value: "total", function: .sum, dates: .day)
+            m.summary.chart = .bars
+            m.summary.marked = 1...3
         case "table-chart-pie": m.summary.chosen = SummarySpec(rows: ["status"]); m.summary.chart = .pie
         default: m.summary.chosen = SummarySpec(rows: ["status"], value: "total", function: .sum, sort: .value)
         }

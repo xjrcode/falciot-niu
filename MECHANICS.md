@@ -3221,8 +3221,18 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
 - The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),
   lines, areas or a pie; it keeps the largest groups (`SummaryPlot.limit`) and says how many it left out.
+- A drag over the chart (not the pie) marks a stretch of its groups (`SummaryModel.marked`); a click marks one, a
+  click on it again clears it. `SummaryFilter.condition` turns the marked groups into a condition on the columns
+  down: grouped dates as `col >= first day AND col < first day after` (so times on the last day are kept), numbers
+  and single dates in order as `BETWEEN`, names as `IN (…)`, NULL as `IS NULL`; several columns down, one `AND`
+  group per marked group. Open as SQL puts `SELECT * FROM table WHERE (its filter) AND (…)` in a new query tab for a
+  table, and the result's statement wrapped as a derived table for a query tab; Global SQL only copies the condition.
+  Nothing runs until the person runs it.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
-  `table-chart-pie`.
+  `table-chart-pie`, `table-chart-marked`.
+- A query tab shows `RunningOverlay` over its results while a run is under way; Cancel stops waiting (the run's
+  results are dropped when they arrive). `NIU_SELFTEST_ONLY=bigresult` runs a two-million-row query on a temporary
+  SQLite file and measures how long the main thread is held.
 
 ## Local MCP server
 

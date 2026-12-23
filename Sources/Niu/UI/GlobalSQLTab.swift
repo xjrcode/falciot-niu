@@ -912,7 +912,8 @@ struct GlobalSQLTabView: View {
                 let ed = model.rows
                 if model.summary.view != .grid {
                     SummaryPane(model: model.summary, data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion),
-                                widthKey: "summary|globalsql|\(ObjectIdentifier(model).hashValue)", actions: model.gridActions)
+                                widthKey: "summary|globalsql|\(ObjectIdentifier(model).hashValue)", actions: model.gridActions,
+                                drill: SummaryDrill(dialect: .sqlite))
                 } else {
                 SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                               showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {

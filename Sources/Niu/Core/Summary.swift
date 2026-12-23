@@ -128,6 +128,8 @@ struct Summary: Sendable {
     var columnsLeftOut = 0
     /// Whether the first column down holds dates (a chart draws it as a line by default and keeps its order).
     var datesDown = false
+    /// One per column down: whether its dates were grouped (it holds nothing but dates).
+    var rowDated: [Bool] = []
 
     static let nullLabel = "NULL"
     static let maxColumns = 60
@@ -199,6 +201,7 @@ struct Summary: Sendable {
         }
         let dated = Set((down + across).filter(holdsDates))
         out.datesDown = dated.contains(down[0])
+        out.rowDated = down.map { dated.contains($0) && spec.dates != .exact }
         func label(_ r: [Cell], _ c: Int) -> String {
             guard c < r.count, let v = r[c] else { return nullLabel }
             return dated.contains(c) ? spec.dates.label(v) : v

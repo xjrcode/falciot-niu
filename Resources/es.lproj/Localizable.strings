@@ -2701,3 +2701,7 @@
 "Add a column down" = "Añadir una columna a las filas";
 "Add a column across" = "Añadir una columna a las columnas";
 "Add a value" = "Añadir un valor";
+"Open as SQL" = "Abrir como SQL";
+"Open a query with the rows of what is marked in a new query tab" = "Abre en una pestaña de consulta nueva la consulta con las filas del tramo marcado";
+"Copy Condition" = "Copiar la condición";
+"Clear the selection" = "Quitar la selección";

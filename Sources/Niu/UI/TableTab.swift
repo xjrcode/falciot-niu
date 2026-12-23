@@ -2134,7 +2134,7 @@ struct TableTabView: View {
                 if let n = model.notice { NoticeBanner(text: n) { model.notice = nil }; Divider() }
                 if model.summary.view != .grid {
                     SummaryPane(model: model.summary, data: model.grid, scope: summaryScope, widthKey: "summary|" + model.widthKey,
-                                actions: model.gridActions)
+                                actions: model.gridActions, drill: summaryDrill)
                         .overlay {
                             if model.pageStarted != nil {
                                 RunningOverlay(started: model.pageStarted, what: model.pagePhase) { model.cancelLoad() }
@@ -2329,6 +2329,15 @@ struct TableTabView: View {
         }
         .fixedSize()
         .help(model.applied.map { L("Filter (⌘F)") + (model.api != nil ? "\n$filter=" : "\nWHERE ") + $0.sql } ?? L("Show or hide the filters (⌘F)"))
+    }
+
+    /// A stretch marked on the chart: the table's rows it keeps (with the filter in use), as a query in a new tab.
+    /// Not for the tables read over an API, which have no SQL.
+    private var summaryDrill: SummaryDrill? {
+        guard model.api == nil, !model.isOpenAPI, model.session.sql != nil else { return nil }
+        let d = model.dialect, table = d.qualified(model.table), filter = model.applied?.sql
+        return SummaryDrill(dialect: d, select: { SummaryFilter.select(table: table, filter: filter, condition: $0) },
+                            open: { model.workspace?.openQueryTab($0) })
     }
 
     /// Said above a Pivot or Chart when the page is not the whole table (or the whole filter's result).
