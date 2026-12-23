@@ -224,6 +224,29 @@ enum SelfTestSummary {
               "pivot order: ordered by a clicked title, every row carries its group's name")
     }
 
+    /// What SQL Server needs of a statement read inside another, and the columns no statement can be read by.
+    static func nested(_ check: (Bool, String) -> Void) {
+        let cte = "WITH t AS (SELECT 1 AS a) -- note\nSELECT a FROM t ORDER BY a;"
+        let n = QueryRewrite.nested(SummarySQL.bare(cte) ?? "", dialect: .sqlserver)
+        check(n.definitions == "WITH t AS (SELECT 1 AS a)" && n.body == "SELECT a FROM t ORDER BY a OFFSET 0 ROWS",
+              "server pivot: SQL Server gets a WITH's definitions apart and its ORDER BY with OFFSET 0 ROWS (\(n))")
+        let first = SummarySQL.first(5, of: SummarySQL.bare(cte) ?? "", dialect: .sqlserver)
+        check(first == "WITH t AS (SELECT 1 AS a),\nniu_src AS (\nSELECT a FROM t ORDER BY a OFFSET 0 ROWS\n)\nSELECT TOP 5 * FROM niu_src AS src",
+              "server pivot: on SQL Server the statement goes after its own definitions, as one more (\(first))")
+        let top = QueryRewrite.nested("SELECT TOP 5 a FROM t ORDER BY a", dialect: .sqlserver)
+        let paged = QueryRewrite.nested("SELECT a FROM t ORDER BY a OFFSET 2 ROWS", dialect: .sqlserver)
+        let union = QueryRewrite.nested("SELECT TOP 5 a FROM t UNION SELECT a FROM u ORDER BY a", dialect: .sqlserver)
+        let inner = QueryRewrite.nested("SELECT a FROM (SELECT TOP 3 a FROM t ORDER BY a) x", dialect: .sqlserver)
+        check(top.body.hasSuffix("ORDER BY a") && paged.body.hasSuffix("OFFSET 2 ROWS") && union.body.hasSuffix("ORDER BY a OFFSET 0 ROWS")
+              && inner.body.hasSuffix(") x") && top.definitions == nil,
+              "server pivot: an ORDER BY that TOP or OFFSET already allows is left alone, and so is one further in")
+        let other = SummarySQL.first(5, of: "WITH t AS (SELECT 1 AS a) SELECT a FROM t ORDER BY a", dialect: .postgres)
+        check(other == "SELECT * FROM (\nWITH t AS (SELECT 1 AS a) SELECT a FROM t ORDER BY a\n) AS src LIMIT 5",
+              "server pivot: the other engines take the statement as it is")
+        check(SummarySQL.unusable(["id", "name", "ID", "", "name", "qty"]) == ["ID", "", "name"] && SummarySQL.unusable(["a", "b"]).isEmpty,
+              "server pivot: columns there twice or without a name are told (\(SummarySQL.unusable(["id", "name", "ID", "", "name", "qty"])))")
+    }
+
     /// Many rows are summarised off the main thread: the pane is given what there was, then the summary.
     @MainActor
     static func background(_ check: (Bool, String) -> Void) {
@@ -241,10 +264,28 @@ enum SelfTestSummary {
         let want = Summary.make(columns: ["store", "qty"], rows: rows, spec: m.chosen)
         check(first.rows.isEmpty && done == true && m.summary(of: data).rows == want.rows && want.rows.count == 7,
               "summary: many rows are summarised off the main thread, and the pane gets the same summary")
+        // The same rows in a grid of another version (a query's result once its model is replaced): not made again.
+        let serial = m.serial
+        var again = data
+        again.version = 99
+        let same = m.summary(of: again)
+        let quiet: Bool? = SelfTestBackup.wait(5) { try? await Task.sleep(nanoseconds: 300_000_000); return m.working == nil && m.serial == serial }
+        check(same.rows == want.rows && quiet == true, "summary: many rows shown again under another grid version are not summarised again")
+        // Rows changed: they are no longer the rows held, whatever the version says.
+        var edited = again
+        edited.rows[0][1] = "1000"
+        let changed: Bool? = SelfTestBackup.wait(20) {
+            _ = m.summary(of: edited)
+            for _ in 0..<1500 where m.serial == serial { try? await Task.sleep(nanoseconds: 10_000_000) }
+            return m.serial != serial
+        }
+        let wantEdited = Summary.make(columns: ["store", "qty"], rows: edited.rows, spec: m.chosen)
+        check(changed == true && m.summary(of: edited).rows == wantEdited.rows && wantEdited.rows != want.rows,
+              "summary: many rows with one changed are summarised again, with the version left as it was")
         m.chosen = SummarySpec(rows: ["qty"])
-        let stale = m.summary(of: data)
+        let stale = m.summary(of: edited)
         m.cancel()
-        check(stale.rows == want.rows && m.view == .grid && m.working == nil, "summary: while another is worked out the last one stays, and Cancel goes back to the grid")
+        check(stale.rows == wantEdited.rows && m.view == .grid && m.working == nil, "summary: while another is worked out the last one stays, and Cancel goes back to the grid")
     }
 
     static func run(_ check: (Bool, String) -> Void) {

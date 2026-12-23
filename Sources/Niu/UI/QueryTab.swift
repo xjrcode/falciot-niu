@@ -350,6 +350,7 @@ final class QueryTabModel: PendingSource {
                 note = left.map { String(format: L("The statements ran in %@ (USE); this tab stays on %@. To work in %@, choose it in the tab's database menu."), $0, bound, $0) }
                 lastRun = trimmed
                 results = rs
+                summary.rowsReplaced()
                 sampled = source
                 // Run again, the statement's summary is asked for again.
                 summary.remote = nil
@@ -357,6 +358,12 @@ final class QueryTabModel: PendingSource {
                 if source != nil {
                     summary.view = summary.view == .chart ? .chart : .pivot
                     note = String(format: L("Only the first %d rows were read. The Pivot and the Chart are worked out by the server over every row; Run reads them all."), SummarySQL.sample)
+                    // The server reads the statement inside another, where a column is known by its name alone.
+                    let unusable = SummarySQL.unusable(rs.last(where: { !$0.columns.isEmpty })?.columns.map(\.name) ?? [])
+                    if !unusable.isEmpty {
+                        note = String(format: L("The Pivot can't tell these columns apart: %@. Give each a name of its own (AS) and run it again."),
+                                      unusable.map { $0.isEmpty ? L("(no name)") : $0 }.joined(separator: ", "))
+                    }
                 }
                 columnOrders = [:]
                 statementOrders = [:]
@@ -373,6 +380,10 @@ final class QueryTabModel: PendingSource {
             } catch {
                 guard token == runToken else { return }
                 self.error = error.localizedDescription
+                // The server's own words stay; what Run as Pivot asks of a statement is said after them.
+                if source != nil {
+                    self.error = error.localizedDescription + "\n" + L("Run as Pivot reads the statement inside another one: each of its columns needs a name of its own (AS), and no two the same.")
+                }
                 // PostgreSQL, SQLSTATE 22P02 naming an enum type: its labels, read from the catalog, appended.
                 if config.kind == .postgres, (error as? DBError)?.sqlState == EnumErrorHint.sqlState {
                     if let sql = EnumErrorHint.labelsSQL(message: error.localizedDescription),
@@ -382,6 +393,7 @@ final class QueryTabModel: PendingSource {
                     }
                 }
                 results = []
+                summary.rowsReplaced()
                 sampled = nil
                 summary.remote = nil
                 resolveToken &+= 1

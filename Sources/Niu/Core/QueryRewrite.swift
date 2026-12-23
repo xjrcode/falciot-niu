@@ -64,6 +64,27 @@ enum QueryRewrite {
         String(decoding: Array(u[..<from]) + Array(text.utf16) + Array(u[to...]), as: UTF16.self)
     }
 
+    /// A statement as SQL Server takes it inside another: its WITH definitions apart (they go before the statement
+    /// that reads it, never inside one), and its own ORDER BY made legal there with OFFSET 0 ROWS (unless a TOP
+    /// already makes it so). Other engines, and what is not understood: the statement as it is.
+    static func nested(_ sql: String, dialect d: SQLDialect) -> (definitions: String?, body: String) {
+        guard d == .sqlserver else { return (nil, sql) }
+        let u = Array(sql.utf16)
+        let t = tokens(u, d)
+        guard let s = mainSelect(t), let last = t.last else { return (nil, sql) }
+        let definitions = s > 0 ? String(decoding: u[t[0].start..<t[s - 1].end], as: UTF16.self) : nil
+        var body = String(decoding: u[t[s].start..<last.end], as: UTF16.self)
+        var order: Int?
+        for k in t.indices where k > s && k + 1 < t.count && t[k].depth == 0 && t[k].isWord("ORDER") && t[k + 1].isWord("BY") { order = k }
+        if let o = order {
+            let paged = t.indices.contains { $0 > o && t[$0].depth == 0 && (t[$0].isWord("OFFSET") || t[$0].isWord("FOR") || t[$0].isWord("OPTION")) }
+            let sets = t.indices.contains { $0 > s && isSetOperator(t, $0) }
+            let top = !sets && t.indices.contains { $0 > s && $0 <= s + 2 && t[$0].isWord("TOP") }
+            if !paged && !top { body += " OFFSET 0 ROWS" }
+        }
+        return (definitions, body)
+    }
+
     private static let unsafeNames: Set<String> = [
         "ORDER", "BY", "ASC", "DESC", "KEY", "USER", "DEFAULT", "TABLE", "INDEX", "CHECK", "PRIMARY", "UNIQUE", "AND", "OR",
         "IN", "IS", "LIKE", "BETWEEN", "WHEN", "THEN", "ELSE", "END", "VALUES", "SET", "UPDATE", "DELETE", "INSERT", "GRANT",

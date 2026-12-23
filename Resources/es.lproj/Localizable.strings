@@ -2756,3 +2756,6 @@
 "only the first %d" = "solo las primeras %d";
 "No path joins these to the other table" = "Ningún camino las une con la otra tabla";
 "On SQL Server a Run as Pivot result is not sorted from its titles: sort the Pivot, or Run the statement." = "En SQL Server el resultado de Ejecutar como pivot no se ordena desde los títulos: ordena el pivot, o ejecuta la sentencia.";
+"The Pivot can't tell these columns apart: %@. Give each a name of its own (AS) and run it again." = "El pivot no puede distinguir estas columnas: %@. Pon a cada una un nombre propio (AS) y vuelve a ejecutarlo.";
+"(no name)" = "(sin nombre)";
+"Run as Pivot reads the statement inside another one: each of its columns needs a name of its own (AS), and no two the same." = "Ejecutar como pivot lee la sentencia dentro de otra: cada columna necesita un nombre propio (AS), y no puede haber dos iguales.";

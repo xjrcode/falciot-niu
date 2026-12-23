@@ -91,7 +91,6 @@ final class SchemaMapCanvas: NSView {
         guard let m = model, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let scale = m.scale
         let ids = m.visible
-        let shown = Set(ids)
         var nodes: [String: Node] = [:]
         for id in ids {
             guard let p = m.positions[id] else { continue }
@@ -99,7 +98,7 @@ final class SchemaMapCanvas: NSView {
             let rows = m.compact ? [] : m.rows(of: id)
             let height = m.compact ? SchemaLayout.headerHeight : SchemaLayout.nodeHeight(rows: rows.count)
             nodes[id] = Node(frame: CGRect(x: p.x, y: p.y, width: SchemaLayout.nodeWidth, height: height),
-                             rows: rows, hidden: m.graph.hidden(of: id, visible: shown).count)
+                             rows: rows, hidden: m.hiddenCount(of: id))
         }
         let path = m.shownPath
         let pathRelations = Set(path?.steps.map(\.relation) ?? [])
@@ -292,7 +291,7 @@ final class SchemaMapCanvas: NSView {
             drag = .pan(start: p, offset: m.offset)
             return
         }
-        let hidden = m.graph.hidden(of: id, visible: Set(m.visible)).count
+        let hidden = m.hiddenCount(of: id)
         if hidden > 0, m.scale >= SchemaMapModel.detailScale || m.compact || m.rows(of: id).isEmpty, badge(f, count: hidden).contains(w) {
             m.expand(id)
             return

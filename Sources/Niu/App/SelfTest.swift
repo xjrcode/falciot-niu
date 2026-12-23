@@ -44,6 +44,7 @@ enum SelfTest {
         // NIU_SELFTEST_ONLY=summary: the summaries behind the Pivot and Chart views alone.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "summary" {
             SelfTestSummary.run(check)
+            SelfTestSummary.nested(check)
             SelfTestSummary.sizes(check)
             SelfTestSummary.background(check)
             SelfTestSummary.pivotOrder(check)

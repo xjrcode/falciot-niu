@@ -43,7 +43,7 @@ final class SchemaMapModel {
     var whole = false { didSet { if whole != oldValue { expanded = []; hidden = []; pinned = []; rebuild(); fit() } } }
     /// How many relations away from the focus the map reaches by itself.
     var hops = 1 { didSet { if hops != oldValue { pinned = []; rebuild(); fit() } } }
-    var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { settleCompact(); rebuild() } } }
+    var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { rowsKnown = [:]; settleCompact(); rebuild() } } }
     /// The map is too small for columns to be read (`detailScale`): every table is its name alone, and as tall as
     /// that, so the map is laid out for names. The layout changes when the zoom crosses that scale.
     private(set) var compact = false
@@ -81,6 +81,10 @@ final class SchemaMapModel {
     @ObservationIgnored private var columnsTries: [String: Int] = [:]
     private static let columnsBatch = 20
     @ObservationIgnored private var reachKnown: [String: Set<String>] = [:]
+    /// What each table draws and how many of its relations are off the map: worked out once, not at every drawing.
+    @ObservationIgnored private var rowsKnown: [String: [SchemaNodeRow]] = [:]
+    @ObservationIgnored private var hiddenKnown: [String: Int] = [:]
+    @ObservationIgnored private var shownKnown: Set<String>?
 
     /// The tables a path can reach from `id`, worked out once for each graph.
     func reach(from id: String) -> Set<String> {
@@ -127,7 +131,7 @@ final class SchemaMapModel {
                 let keys = try await session.perform(origin: .app) { try source.keys(schema) }
                 guard g == generation else { return }
                 graph = SchemaGraph(tables: listed, foreignKeys: keys.keys, owned: keys.owned, bare: keys.bare)
-                columns = [:]; columnsAsked = []; columnsTries = [:]; reachKnown = [:]
+                columns = [:]; columnsAsked = []; columnsTries = [:]; reachKnown = [:]; rowsKnown = [:]; hiddenKnown = [:]; shownKnown = nil
                 let first = !loaded
                 loaded = true
                 error = nil
@@ -217,6 +221,7 @@ final class SchemaMapModel {
     /// and the path on show; or from the whole database (`whole`).
     private func rebuild() {
         defer { revision += 1 }
+        hiddenKnown = [:]; shownKnown = nil
         let onPath = Set(shownPath.map { graph.tables(on: $0).map { graph.tables[$0].id } } ?? [])
         if whole {
             let all = graph.layers(cap: Self.tableCap)
@@ -275,6 +280,23 @@ final class SchemaMapModel {
 
     /// The columns a table draws (`columnMode`). Until its columns are read, the columns its relations name.
     func rows(of id: String) -> [SchemaNodeRow] {
+        if let known = rowsKnown[id] { return known }
+        let out = makeRows(of: id)
+        rowsKnown[id] = out
+        return out
+    }
+
+    /// The tables related to `id` that are off the map, counted.
+    func hiddenCount(of id: String) -> Int {
+        if let n = hiddenKnown[id] { return n }
+        let shown = shownKnown ?? Set(visible)
+        shownKnown = shown
+        let n = graph.hidden(of: id, visible: shown).count
+        hiddenKnown[id] = n
+        return n
+    }
+
+    private func makeRows(of id: String) -> [SchemaNodeRow] {
         guard columnMode != .none, let i = graph.index(id) else { return [] }
         var foreign = Set<String>()
         for s in graph.steps(of: i) where s.forward { foreign.formUnion(graph.relations[s.relation].columns) }
@@ -323,7 +345,7 @@ final class SchemaMapModel {
                 guard g == generation else { return }
                 var any = false
                 for (id, cols) in read {
-                    if let cols { columns[id] = cols; any = true; continue }
+                    if let cols { columns[id] = cols; rowsKnown[id] = nil; any = true; continue }
                     // Not read: asked again when the map is next made, a couple of times at most.
                     columnsTries[id, default: 0] += 1
                     if columnsTries[id, default: 0] < 3 { columnsAsked.remove(id) }

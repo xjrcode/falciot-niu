@@ -2756,3 +2756,6 @@
 "only the first %d" = "només les primeres %d";
 "No path joins these to the other table" = "Cap camí les uneix amb l'altra taula";
 "On SQL Server a Run as Pivot result is not sorted from its titles: sort the Pivot, or Run the statement." = "A SQL Server el resultat d'Executa com a pivot no s'ordena des dels títols: ordena el pivot, o executa la sentència.";
+"The Pivot can't tell these columns apart: %@. Give each a name of its own (AS) and run it again." = "El pivot no pot distingir aquestes columnes: %@. Posa a cadascuna un nom propi (AS) i torna-ho a executar.";
+"(no name)" = "(sense nom)";
+"Run as Pivot reads the statement inside another one: each of its columns needs a name of its own (AS), and no two the same." = "Executa com a pivot llegeix la sentència dins d'una altra: cada columna necessita un nom propi (AS), i no n'hi pot haver dues d'iguals.";

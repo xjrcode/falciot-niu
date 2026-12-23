@@ -3213,6 +3213,9 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   Average / Minimum / Maximum of a column). A table tab's summary is of its page; the pane says so when the page is not everything.
 - More than `SummaryModel.inline` rows are summarised off the main thread: the pane keeps the last summary under a
   `RunningOverlay` (Cancel goes back to the grid), and a summary no longer wanted is cancelled.
+  Those rows are told apart by where they are kept, not by the grid's version (`SummaryModel.held` keeps them
+  there, so a change to the grid's rows goes to a copy): a query's result shown through another model, once it is
+  known whether it can be edited, is not summarised again.
 - A column is treated as dates only when every value in it starts `yyyy-mm-dd`; then it is grouped by year, quarter,
   month or day. Numbers are plain decimal texts, summed as `Decimal`. Nothing here depends on the driver's types.
 - Until the person chooses, `SummarySpec.suggested` picks the first date column (else the text column with the fewest
@@ -3249,8 +3252,13 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   `Summary.assemble` as a local one. Dates are grouped by the start of the column's text (`SummarySQL.group`), the
   way `SummaryDates.label` names them. Nothing is asked of the server until Summarise is pressed: a change of
   what is chosen keeps the last summary and says so. A failure shows the server's message. Run reads every row
-  again and the summaries are local. Verified on SQLite only; the text casts for PostgreSQL, MySQL, SQL Server and
-  BigQuery are untested, and a statement ending in ORDER BY can't be a derived table on SQL Server.
+  again and the summaries are local. On SQL Server a statement can't hold a WITH or a bare ORDER BY inside another:
+  `QueryRewrite.nested` puts the WITH's definitions first and the statement after them as one more (`niu_src`), and
+  ends an ORDER BY that no TOP or OFFSET allows with `OFFSET 0 ROWS`. Inside another statement a column is known by
+  its name alone: when the first rows show columns of the same name or without one, the tab names them and asks
+  for an AS (`SummarySQL.unusable`); when the engine refuses the statement for it (MySQL, SQL Server), the same is
+  said under the server's message. Verified on SQLite only; the text casts for PostgreSQL, MySQL, SQL Server and
+  BigQuery, and what `nested` writes for SQL Server, are untested against those engines.
 - A table tab whose page is not every row (and that is read with SQL) has the server's summary too: of
   `SELECT * FROM table WHERE its filter` (`TableTabView.summarySource`), asked with Summarise; a table whose page
   holds everything is summarised from the page at once, as before. Its Pivot bar has Open as SQL as well.

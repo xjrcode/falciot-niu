@@ -13,10 +13,28 @@ enum SummarySQL {
         return s.isEmpty ? nil : s
     }
 
+    /// A statement as the rows another reads: what goes before that one's SELECT, and what goes after its FROM.
+    struct Source: Equatable {
+        var with = ""
+        var from: String
+    }
+
+    /// `statement` as a derived table called `src`. On SQL Server a statement with WITH can't be one: its
+    /// definitions go first and the statement itself after them, as one more (`QueryRewrite.nested`).
+    static func source(_ statement: String, dialect d: SQLDialect, indent: String = "") -> Source {
+        let n = QueryRewrite.nested(statement, dialect: d)
+        func lines(_ s: String) -> String {
+            indent.isEmpty ? s : s.split(separator: "\n", omittingEmptySubsequences: false).map { indent + $0 }.joined(separator: "\n")
+        }
+        guard let definitions = n.definitions else { return Source(from: "(\n\(lines(n.body))\n) AS src") }
+        return Source(with: "\(definitions),\nniu_src AS (\n\(lines(n.body))\n)\n", from: "niu_src AS src")
+    }
+
     /// The first rows of `statement`.
     static func first(_ n: Int, of statement: String, dialect: SQLDialect) -> String {
-        dialect == .sqlserver ? "SELECT TOP \(n) * FROM (\n\(statement)\n) AS src"
-                              : "SELECT * FROM (\n\(statement)\n) AS src LIMIT \(n)"
+        let s = source(statement, dialect: dialect)
+        return dialect == .sqlserver ? "\(s.with)SELECT TOP \(n) * FROM \(s.from)"
+                                     : "\(s.with)SELECT * FROM \(s.from) LIMIT \(n)"
     }
 
     /// A column's values as the groups are named: itself, or, for dates grouped, the start of its text
@@ -74,7 +92,8 @@ enum SummarySQL {
         let groups = by.map { group($0, dated: dated.contains($0), dates: spec.dates, dialect: d) }
         let list = groups.enumerated().map { "\($0.element) AS g\($0.offset)" }
             + spec.values.enumerated().flatMap { i, v in aggregates(v, d).enumerated().map { "\($0.element) AS v\(i)_\($0.offset)" } }
-        return "SELECT \(list.joined(separator: ", ")) FROM (\n\(statement)\n) AS src"
+        let s = source(statement, dialect: d)
+        return "\(s.with)SELECT \(list.joined(separator: ", ")) FROM \(s.from)"
             + (groups.isEmpty ? "" : " GROUP BY " + groups.joined(separator: ", "))
     }
 
@@ -104,8 +123,8 @@ enum SummarySQL {
             case .max: list.append("MAX(\(col)) AS \(alias("max_" + name))")
             }
         }
-        let body = s.split(separator: "\n", omittingEmptySubsequences: false).map { "  " + $0 }.joined(separator: "\n")
-        return "SELECT\n  " + list.joined(separator: ",\n  ") + "\nFROM (\n\(body)\n) AS src\nGROUP BY\n  " + groups.joined(separator: ",\n  ")
+        let src = source(s, dialect: d, indent: "  ")
+        return src.with + "SELECT\n  " + list.joined(separator: ",\n  ") + "\nFROM \(src.from)\nGROUP BY\n  " + groups.joined(separator: ",\n  ")
             // By position: a grouped date is named as its column, and MySQL would order by that name's expression again.
             + "\nORDER BY\n  " + groups.indices.map { String($0 + 1) }.joined(separator: ", ") + ";"
     }
@@ -127,6 +146,18 @@ enum SummarySQL {
         case .max: t.hi = next()
         }
         return t
+    }
+
+    /// The names a statement's columns can't be told apart by inside another statement: the ones there more than
+    /// once, and "" for one without a name.
+    static func unusable(_ names: [String]) -> [String] {
+        var seen = Set<String>(), out: [String] = []
+        for n in names {
+            let k = n.lowercased()
+            if n.isEmpty || n == "?column?" { if !out.contains("") { out.append("") } }
+            else if !seen.insert(k).inserted, !out.contains(where: { $0.lowercased() == k }) { out.append(n) }
+        }
+        return out
     }
 
     /// Whether totals can't be had by adding the groups up: a count of different values is asked for each of them.

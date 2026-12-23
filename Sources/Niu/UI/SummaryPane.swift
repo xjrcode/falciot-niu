@@ -33,14 +33,20 @@ final class SummaryModel {
 
     /// Where the summary is worked out when not here: the server the rows come from. The rows the tab holds are
     /// then a sample (they give the columns and what each holds), and a summary is made when asked for (`run`).
-    var remote: SummaryRemote? { didSet { if remote?.id != oldValue?.id { task?.cancel(); task = nil; pending = nil; working = nil; made = nil; failed = nil } } }
+    var remote: SummaryRemote? { didSet { if remote?.id != oldValue?.id { task?.cancel(); task = nil; pending = nil; working = nil; made = nil; failed = nil; held = [] } } }
     /// Why the server's summary could not be had.
     var failed: String?
 
     private struct Key: Equatable {
         var version: Int, rowSet: Int, count: Int, columns: [String], spec: SummarySpec
         var remote: String? = nil
+        /// Many rows: where they are kept (`held` keeps them there), instead of the grid's version.
+        var rows = 0
     }
+    /// The rows of the summary made or being made off the main thread: while they are held, the same place is the
+    /// same rows (a change to the grid's goes to a copy).
+    @ObservationIgnored private var held: [[Cell]] = []
+    private static func place(_ rows: [[Cell]]) -> Int { rows.withUnsafeBufferPointer { Int(bitPattern: $0.baseAddress) } }
     @ObservationIgnored private var made: (key: Key, summary: Summary)?
     /// More rows than this are summarised off the main thread (a couple of million take seconds).
     static let inline = 50_000
@@ -62,8 +68,12 @@ final class SummaryModel {
     private func key(_ data: GridData) -> Key {
         // A server's summary is of every row: the rows held here (a page, a sample) say nothing about it.
         let whole = remote != nil
-        return Key(version: whole ? 0 : data.version, rowSet: whole ? 0 : data.rowSet, count: whole ? 0 : data.rows.count,
-                   columns: data.columns.map(\.name), spec: spec(for: data), remote: remote?.id)
+        // Many rows are told apart by themselves: a result shown through another model (a query's, once it is known
+        // whether it can be edited) is the same rows, and is not summarised again.
+        let many = !whole && data.rows.count > Self.inline
+        let fixed = whole || many
+        return Key(version: fixed ? 0 : data.version, rowSet: fixed ? 0 : data.rowSet, count: whole ? 0 : data.rows.count,
+                   columns: data.columns.map(\.name), spec: spec(for: data), remote: remote?.id, rows: many ? Self.place(data.rows) : 0)
     }
 
     /// Counts the summaries made: what is drawn from one is kept until another is made.
@@ -108,6 +118,7 @@ final class SummaryModel {
         guard data.rows.count > Self.inline else {
             let s = Summary.make(columns: names, rows: data.rows, spec: key.spec)
             made = (key, s)
+            held = []
             serial += 1
             return s
         }
@@ -119,6 +130,11 @@ final class SummaryModel {
     private func start(_ key: Key, rows: [[Cell]], elsewhere: (@Sendable () async throws -> Summary)? = nil) {
         pending = key
         task?.cancel()
+        if key.rows != 0 {
+            // The rows held until now are let go: their place may be another's next.
+            if made?.key.rows != key.rows { made?.key.rows = -1 }
+            held = rows
+        }
         task = Task { [weak self] in
             // Not from inside the body that asked: what the pane watches changes after it.
             await Task.yield()
@@ -137,6 +153,17 @@ final class SummaryModel {
             self.pending = nil
             self.working = nil
         }
+    }
+
+    /// The tab's rows were read again: the ones held for a summary are let go (the summary stays on show until the
+    /// new rows' is made).
+    func rowsReplaced() {
+        guard remote == nil, !held.isEmpty else { return }
+        task?.cancel(); task = nil
+        pending = nil
+        working = nil
+        held = []
+        made?.key.rows = -1
     }
 
     /// Stops the summary being worked out and goes back to the grid (a server's: stops waiting for it).
