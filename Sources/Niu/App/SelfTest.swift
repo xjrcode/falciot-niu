@@ -42,6 +42,12 @@ enum SelfTest {
             print(failures == 0 ? "all passed" : "\(failures) failed")
             return failures
         }
+        // NIU_SELFTEST_ONLY=schemamap: the Schema Map's graph, paths, JOINs and layout, and a map on a temporary SQLite file.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "schemamap" {
+            SelfTestSchemaGraph.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         // NIU_SELFTEST_ONLY=sqlhistory: Change History of hand-written SQL (query tabs, MCP), against a temporary SQLite file.
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "sqlhistory" {
             SelfTestSQLHistory.run(check)
@@ -520,6 +526,7 @@ enum SelfTest {
         SelfTestPaging.run(root, check)
         SelfTestTableLive.run(root, check)
         SelfTestForeignKeys.run(root, check)
+        SelfTestSchemaGraph.run(check)
         SelfTestHistory.run(root, check)
         SelfTestGlobalSQL.run(check)
         SelfTestBusinessCentral.run(check)

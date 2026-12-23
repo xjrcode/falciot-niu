@@ -795,7 +795,7 @@ private struct SpaceItems: View {
         let views = filtered(space.items.filter { $0.kind == .view })
         let system = filtered(space.items.filter { $0.kind == .system })
         let routines = query.isEmpty ? space.routines : space.routines.filter { $0.name.lowercased().contains(query) }
-        let seqTitle = L("Sequences"), enumTitle = L("Enum Types")
+        let seqTitle = L("Sequences"), enumTitle = L("Enum Types"), mapTitle = L("Schema Map")
         let showSeq = model.features.schemaObjects && (query.isEmpty || seqTitle.lowercased().contains(query))
         let showEnums = model.features.schemaObjects && (query.isEmpty || enumTitle.lowercased().contains(query))
         if space.schemas.count > 1 && space.kind != .bigquery { SchemaSwitcherRow(space: space).sidebarLeveled() }
@@ -807,6 +807,11 @@ private struct SpaceItems: View {
         if showEnums {
             Label { Text(verbatim: enumTitle) } icon: { Image.object(.enumTypes) }
                 .sidebarRow(tag("schema:enums"))
+        }
+        if ForeignKeyCatalog.supported(space.kind), query.isEmpty || mapTitle.lowercased().contains(query) {
+            Label { Text(verbatim: mapTitle) } icon: { SidebarSymbolIcon(.slots).foregroundStyle(Color.paletteIcon) }
+                .help(L("The tables of this database and the relations between them, and the path from one table to another"))
+                .sidebarRow(tag(WorkspaceModel.schemaMapKey))
         }
         if space.itemsError != nil || (space.items.isEmpty && space.routines.isEmpty) {
             listState(empty: L("No tables"))
@@ -1098,6 +1103,9 @@ private struct ItemMenu: View {
             Button("Open") { main.openItem(connectionID, key) }
             Button("Copy Name") { copyToPasteboard(t.name) }
             Button("Show Change History") { model.openChangeHistory(table: t.name, in: space) }
+            if t.kind == .table, space.session.sql != nil, ForeignKeyCatalog.supported(space.kind) {
+                Button(L("Show in Schema Map")) { model.openSchemaMap(focus: t, in: space) }
+            }
             if let d = space.session.sql {
                 Button("New Query: SELECT") {
                     model.openQueryTab("SELECT * FROM \(d.dialect.qualified(t))\(d.dialect == .sqlserver ? "" : " LIMIT 100");", in: space)

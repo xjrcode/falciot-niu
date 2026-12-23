@@ -3222,6 +3222,32 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
   `table-chart-pie`.
 
+## Schema Map
+
+A database's tables and the relations between them, drawn (`SchemaMapTab.swift`, `SchemaMapCanvas.swift`); one tab per
+database, from the sidebar's Schema Map row or a table's Show in Schema Map. PostgreSQL, MySQL, MariaDB, SQL Server,
+SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog.supported`).
+
+- `ForeignKeyCatalog.loadAll` reads every foreign key of the database in one catalog query (SQLite two; BigQuery the
+  dataset on screen); `SchemaGraph` (Core/SchemaGraph.swift) makes the graph: a relation per key, each followed in both
+  directions, a self-reference kept apart. Only declared keys: a relation has an `origin` so that guessed or
+  hand-drawn ones can be told apart later.
+- The map is focus first: one table in the middle and the tables at most Reach (1, 2 or 3) relations away
+  (`neighbourhood`), the tables it references at its left, the ones that reference it at its right, one column of
+  tables per level (`SchemaLayout.place`; a tall level folds into several columns). A table with more than
+  `SchemaGraph.hubDegree` relations is shown but not opened by itself; a table with relations off the map shows "+N",
+  which brings them. At most `SchemaMapModel.tableCap` tables at once. A table moved by hand stays where it was put
+  until the focus or the reach changes.
+- A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
+  comes on the map. Below `SchemaMapModel.detailScale` every table draws its name alone. A relation leaves the key's
+  column with a crow's foot and arrives at the referenced column with a bar.
+- Find Path: `SchemaGraph.paths` lists the simple paths between two tables, at most six relations long: the shortest
+  length first, then up to two relations more, twelve at most, cheapest first (length, plus half a relation per audit
+  column such as `created_by`, plus a quarter per hub). The one picked is drawn on the map and `SchemaJoin.sql`
+  writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
+  LEFT JOIN and so is every join after it.
+- Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`.
+
 ## Local MCP server
 
 - Off by default (Settings › MCP). When on, it listens on `127.0.0.1` only, port 7398 by default (1024–65535), at
