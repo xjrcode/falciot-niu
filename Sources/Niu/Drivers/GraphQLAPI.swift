@@ -439,6 +439,9 @@ final class GraphQLAPI: @unchecked Sendable {
         return out
     }
 
+    /// Every relation between the tables, for the Schema Map (`SchemaMapSource.swift`).
+    func allForeignKeys() throws -> [ForeignKey] { Self.foreignKeys(try loadCatalog()) }
+
     func count(_ table: String) throws -> Int {
         throw DBError(L("A GraphQL API does not give the number of rows."))
     }

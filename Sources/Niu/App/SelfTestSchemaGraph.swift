@@ -1,3 +1,4 @@
+import FalciotBusinessCentral
 import Foundation
 import CoreGraphics
 
@@ -10,6 +11,7 @@ enum SelfTestSchemaGraph {
         graph(check)
         joins(check)
         layout(check)
+        sources(check)
         sqlite(check)
     }
 
@@ -275,18 +277,18 @@ enum SelfTestSchemaGraph {
         guard settle({ m.columns["products"] != nil }) else { check(false, "schema map model: reads the path's columns"); return }
         check(m.showPaths && m.paths.count == 1 && m.pathIndex == 0 && m.visible.contains("products"),
               "schema map model: a path is found and its tables come on the map (\(m.visible))")
-        check(m.shownPath.map(m.sql) == """
+        check(m.shownPath.flatMap(m.sql) == """
             SELECT *
             FROM "customers" c
             JOIN "orders" o ON o."customer_id" = c."id"
             JOIN "order_items" oi ON oi."order_id" = o."id"
             JOIN "products" p ON p."id" = oi."product_id";
             """,
-              "schema map model: the path's SQL, in the connection's dialect (\(m.shownPath.map(m.sql) ?? ""))")
+              "schema map model: the path's SQL, in the connection's dialect (\(m.shownPath.flatMap(m.sql) ?? ""))")
         m.swapPath()
         check(m.pathFrom == "products" && m.paths.first.map { m.graph.describe($0, columns: false) } == "products ← order_items → orders → customers",
               "schema map model: the two tables swap")
-        let swapped = m.shownPath.map(m.sql) ?? ""
+        let swapped = m.shownPath.flatMap(m.sql) ?? ""
         check(swapped.contains("LEFT JOIN \"customers\" c ON c.\"id\" = o.\"customer_id\"") && swapped.contains("\nJOIN \"orders\" o ON o.\"id\" = oi.\"order_id\""),
               "schema map model: a key that may be NULL is a LEFT JOIN (\(swapped))")
         m.pathTo = "notes"
@@ -308,10 +310,23 @@ enum SelfTestSchemaGraph {
         check(m.visible.count == 6 && frames.count == 6 && !over && x("customers") < x("orders") && x("orders") < x("order_items")
               && x("order_items") < x("shipments") && (m.frame(of: "categories")?.minY ?? 0) > (m.frame(of: "shipments")?.maxY ?? 0),
               "schema map model: the whole database on the map (\(m.visible))")
+        m.columnMode = .all
+        m.viewSize = CGSize(width: 300, height: 200)
+        m.fit()
+        let withColumns = m.scale
+        m.columnMode = .none
+        m.fit()
+        check(withColumns == SchemaMapModel.detailScale && m.scale < SchemaMapModel.detailScale && (m.frame(of: "customers")?.minX ?? 0) * withColumns < 300,
+              "schema map model: a map that shows columns is not fitted smaller than columns are drawn (\(withColumns), \(m.scale))")
+        m.columnMode = .keys
+        m.viewSize = CGSize(width: 1000, height: 700)
+        m.selection = "shipments"
+        check(m.current == "shipments", "schema map model: the whole view's table is the selected one")
         m.hide("orders")
         check(!m.visible.contains("orders") && m.visible.count == 5, "schema map model: any table is hidden from the whole database")
         m.setFocus("orders")
-        check(!m.whole && m.focus == "orders" && m.visible == ["orders", "customers", "order_items"], "schema map model: focusing a table leaves the whole view")
+        check(!m.whole && m.focus == "orders" && m.current == "orders" && m.visible == ["orders", "customers", "order_items"],
+              "schema map model: focusing a table leaves the whole view")
         s.close()
         let small = DBSession(config: c)
         defer { small.close() }
@@ -320,5 +335,57 @@ enum SelfTestSchemaGraph {
         }
         let w = SchemaMapModel(session: small, driver: again, kind: .sqlite, space: nil)
         check(settle({ w.loaded }) && w.whole && w.visible.count == 6, "schema map model: a small database opens whole when no table is asked for")
+
+        // An API's map: its relations and columns from the metadata it holds, and no SQL for a path.
+        guard let catalog = graphCatalog else { check(false, "schema map api: the GraphQL fixture"); return }
+        let api = SchemaMapSource(keys: { _ in GraphQLAPI.foreignKeys(catalog) },
+                                  columns: { t in (catalog.columns[t.name] ?? []).map { ColumnDef(name: $0.name, type: $0.type, nullable: true, isPrimaryKey: $0.name == "id", extra: "") } },
+                                  dialect: nil)
+        let a = SchemaMapModel(session: small, source: api, space: nil, focus: "orders")
+        guard settle({ a.loaded && a.columns.count == 2 }) else { check(false, "schema map api: reads the relations and the columns"); return }
+        check(a.visible == ["orders", "customers"] && a.rows(of: "orders").map(\.name) == ["id", "customer.id"] && a.rows(of: "orders")[1].foreign,
+              "schema map api: a GraphQL list with the list its rows point at (\(a.visible), \(a.rows(of: "orders").map(\.name)))")
+        a.pathFrom = "customers"; a.pathTo = "orders"
+        a.findPaths()
+        check(a.paths.count == 1 && a.shownPath != nil && a.shownPath.flatMap(a.sql) == nil, "schema map api: a path is drawn, with no SQL to write")
+    }
+
+    /// An invented GraphQL schema: orders point at their customer; warehouses at nothing.
+    static var graphCatalog: GraphQLAPI.Catalog? {
+        func named(_ n: String) -> [String: Any] { ["kind": "SCALAR", "name": n] }
+        func object(_ n: String) -> [String: Any] { ["kind": "OBJECT", "name": n] }
+        func list(_ n: String) -> [String: Any] { ["kind": "LIST", "ofType": object(n)] }
+        func field(_ n: String, _ t: [String: Any]) -> [String: Any] { ["name": n, "type": t, "args": [] as [Any]] }
+        let types: [[String: Any]] = [
+            ["kind": "SCALAR", "name": "ID"], ["kind": "SCALAR", "name": "String"], ["kind": "SCALAR", "name": "Float"],
+            ["kind": "OBJECT", "name": "Query", "fields": [field("orders", list("Order")), field("customers", list("Customer")), field("warehouses", list("Warehouse"))]],
+            ["kind": "OBJECT", "name": "Order", "fields": [field("id", named("ID")), field("total", named("Float")), field("customer", object("Customer"))]],
+            ["kind": "OBJECT", "name": "Customer", "fields": [field("id", named("ID")), field("name", named("String"))]],
+            ["kind": "OBJECT", "name": "Warehouse", "fields": [field("id", named("ID")), field("name", named("String"))]],
+        ]
+        return GraphQLAPI.Schema(json: ["__schema": ["queryType": ["name": "Query"], "types": types]] as [String: Any]).map { GraphQLAPI.Catalog(schema: $0) }
+    }
+
+    /// The relations an API's metadata gives, whole: a GraphQL schema's and a `$metadata`'s.
+    static func sources(_ check: (Bool, String) -> Void) {
+        if let c = graphCatalog {
+            let keys = GraphQLAPI.foreignKeys(c)
+            check(c.tables.map(\.name) == ["customers", "orders", "warehouses"] && keys.count == 1 && keys[0].table.name == "orders"
+                  && keys[0].columns == ["customer.id"] && keys[0].refTable.name == "customers" && keys[0].refColumns == ["id"],
+                  "schema map graphql: an object with an id that a list gives is a relation (\(keys.map(\.name)))")
+            let g = SchemaGraph(tables: c.tables.map { TableRef(schema: nil, name: $0.name, kind: .table) }, foreignKeys: keys)
+            check(g.layers().loose == ["warehouses"] && g.layers().levels.map(\.id) == ["customers", "orders"], "schema map graphql: its tables in layers")
+        } else { check(false, "schema map graphql: the fixture") }
+        if let csdl = CSDL.parse(Data(SelfTestBusinessCentral.metadata.utf8)) {
+            let keys = BusinessCentralDriver.foreignKeys(in: csdl, webServices: false)
+            check(keys.contains { $0.table.name == "salesOrders" && $0.columns == ["customerId"] && $0.refTable.name == "customers" && $0.refColumns == ["id"] }
+                  && !keys.contains { $0.table.name == "customers" },
+                  "schema map odata: a navigation property that names its key is a relation, a collection is not (\(keys.map(\.name)))")
+        } else { check(false, "schema map odata: the $metadata fixture") }
+        check(SchemaMapSource.available(.postgres, sql: true, api: false) && SchemaMapSource.available(.graphql, sql: false, api: true)
+              && SchemaMapSource.available(.businesscentral, sql: false, api: true) && SchemaMapSource.available(.odata, sql: false, api: true)
+              && !SchemaMapSource.available(.openapi, sql: false, api: true) && !SchemaMapSource.available(.csv, sql: true, api: false)
+              && !SchemaMapSource.available(.mongo, sql: false, api: false),
+              "schema map: the engines and the APIs that have a map")
     }
 }

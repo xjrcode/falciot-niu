@@ -3226,7 +3226,14 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 
 A database's tables and the relations between them, drawn (`SchemaMapTab.swift`, `SchemaMapCanvas.swift`); one tab per
 database, from the sidebar's Schema Map row or a table's Show in Schema Map. PostgreSQL, MySQL, MariaDB, SQL Server,
-SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog.supported`).
+SQLite and BigQuery (the engines whose foreign keys are read, `ForeignKeyCatalog.supported`), and Business Central,
+OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose document does not relate its tables.
+
+- An API's map comes from the metadata the connection already holds, with no further request
+  (`SchemaMapSource.api`): a `$metadata`'s single-valued navigation properties that name the property holding the
+  target's key (`BusinessCentralDriver.foreignKeys(in:webServices:)`), a GraphQL schema's `<field>.id` columns whose
+  type a table lists (`GraphQLAPI.foreignKeys`). Its tables are the ones the sidebar lists. A path is listed and
+  drawn, with no SQL.
 
 - `ForeignKeyCatalog.loadAll` reads every foreign key of the database in one catalog query (SQLite two; BigQuery the
   dataset on screen); `SchemaGraph` (Core/SchemaGraph.swift) makes the graph: a relation per key, each followed in both
@@ -3243,6 +3250,11 @@ SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog
   furthest table it references, so every key points left (a key that closes a cycle aside); the tables with no
   relation in rows underneath. The same cap of tables. A database of at most `SchemaMapModel.wholeUpTo` tables opens
   whole when the map is opened without a table; focusing a table goes back to the focus view.
+- Zoom to Fit (and every fit the map does by itself) does not go below `detailScale` while tables show columns: the
+  map then starts at its top-left corner and the rest is a scroll away. With Columns at None, or a path on show, it fits everything.
+  The canvas clips to its own bounds (`clipsToBounds`: a view draws past them by default).
+- Find Path's From and To lists offer first the table the map is on (the focused one; in the whole view the
+  selected one).
 - A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
   comes on the map. Below `SchemaMapModel.detailScale` every table draws its name alone. A relation leaves the key's
   column with a crow's foot and arrives at the referenced column with a bar.
@@ -3252,7 +3264,7 @@ SQLite and BigQuery: the engines whose foreign keys are read (`ForeignKeyCatalog
   writes its SELECT in the connection's dialect: a composite key joins on every column, a key that may be NULL is a
   LEFT JOIN and so is every join after it.
 - Checks: `NIU_SELFTEST_ONLY=schemamap`; scenes `schema-map`, `schema-map-path`, `schema-map-far`,
-  `schema-map-whole`.
+  `schema-map-whole`, `schema-map-wide`, `schema-map-pan`.
 
 ## Local MCP server
 

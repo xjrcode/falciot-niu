@@ -603,7 +603,7 @@ final class WorkspaceModel {
         if local == Self.changesKey { return s.session.sql != nil || s.session.mongo != nil || s.session.api != nil }
         if local == "redis:keys" || local == "redis:console" || local == "space" || local == "action:shell" || local == "action:graphql" { return true }
         if local == "schema:sequences" || local == "schema:enums" { return features.schemaObjects }
-        if local == Self.schemaMapKey { return s.session.sql != nil && ForeignKeyCatalog.supported(s.kind) }
+        if local == Self.schemaMapKey { return SchemaMapSource.available(s.kind, sql: s.session.sql != nil, api: s.session.api != nil) }
         if local.hasPrefix("table:") { return s.items.contains { "table:\($0.id)" == local } }
         if local.hasPrefix("routine:") { return s.routines.contains { "routine:\($0.id)" == local } }
         if local.hasPrefix("coll:") { return s.items.contains { "coll:\($0.name)" == local } }
@@ -738,7 +738,11 @@ final class WorkspaceModel {
     /// in the middle (a table's "Show in Schema Map"); an open map moves to it.
     func openSchemaMap(focus: TableRef? = nil, in space: DatabaseSpace? = nil) {
         let s = target(space)
-        guard let d = s.session.sql, ForeignKeyCatalog.supported(s.kind) else { return }
+        guard SchemaMapSource.available(s.kind, sql: s.session.sql != nil, api: s.session.api != nil) else { return }
+        let source: SchemaMapSource
+        if let d = s.session.sql { source = .sql(d, kind: s.kind) }
+        else if let d = s.session.api { source = .api(d, database: s.name) }
+        else { return }
         let key = WorkspaceTab.key(Self.schemaMapKey, space: s.id)
         if let t = tabs.first(where: { $0.key == key }), case .schemaMap(let m) = t.content {
             if let focus { m.setFocus(focus.id) }
@@ -747,7 +751,7 @@ final class WorkspaceModel {
         }
         let title = hasSeveralDatabases ? L("Schema Map") + " · " + s.name : L("Schema Map")
         open(Self.schemaMapKey, in: s, title: title, icon: SidebarSymbol.slots.rawValue) {
-            let m = SchemaMapModel(session: s.session, driver: d, kind: s.kind, space: s, focus: focus?.id)
+            let m = SchemaMapModel(session: s.session, source: source, space: s, focus: focus?.id)
             m.openTable = { [weak self, weak s] t in self?.openTable(t, in: s) }
             m.openQuery = { [weak self, weak s] sql in self?.openQueryTab(sql, in: s) }
             return .schemaMap(m)

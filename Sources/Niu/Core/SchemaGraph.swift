@@ -426,15 +426,15 @@ enum SchemaLayout {
     static let looseGap: CGFloat = 40
 
     /// The whole database (`SchemaGraph.layers`): the layers left to right, and under them the tables with no
-    /// relation, in rows as wide as the layers (four tables at least, more when there are many).
+    /// relation, close under them in rows as wide as the layers (six tables at least, more when there are many).
     static func placeAll(_ levels: [SchemaLevel], loose: [String], heights: [String: CGFloat], neighbours: (String) -> [String]) -> [String: CGPoint] {
         var origin = place(levels, heights: heights, neighbours: neighbours)
         var box = CGRect.null
         for (id, p) in origin { box = box.union(CGRect(x: p.x, y: p.y, width: nodeWidth, height: heights[id] ?? headerHeight)) }
         let left = box.isNull ? 0 : box.minX
         let fitting = Int(((box.isNull ? 0 : box.width) + looseGap) / (nodeWidth + looseGap))
-        let perRow = max(fitting, 4, Int((Double(loose.count) * 0.3).squareRoot().rounded(.up)))
-        var y = box.isNull ? 0 : box.maxY + columnGap
+        let perRow = max(fitting, 6, Int((Double(loose.count) * 0.3).squareRoot().rounded(.up)))
+        var y = box.isNull ? 0 : box.maxY + 2 * rowGap
         for start in stride(from: 0, to: loose.count, by: perRow) {
             let row = loose[start..<min(start + perRow, loose.count)]
             for (i, id) in row.enumerated() { origin[id] = CGPoint(x: left + CGFloat(i) * (nodeWidth + looseGap), y: y) }

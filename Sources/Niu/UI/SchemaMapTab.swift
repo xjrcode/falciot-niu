@@ -27,8 +27,7 @@ struct SchemaNodeRow: Hashable {
 @Observable @MainActor
 final class SchemaMapModel {
     let session: DBSession
-    let driver: SQLDriver
-    let kind: DBKind
+    let source: SchemaMapSource
     @ObservationIgnored weak var space: DatabaseSpace?
     @ObservationIgnored var openTable: (TableRef) -> Void = { _ in }
     @ObservationIgnored var openQuery: (String) -> Void = { _ in }
@@ -87,18 +86,22 @@ final class SchemaMapModel {
     /// Below this scale a table draws its name alone.
     static let detailScale: CGFloat = 0.55
 
-    init(session: DBSession, driver: SQLDriver, kind: DBKind, space: DatabaseSpace?, focus: String? = nil) {
+    convenience init(session: DBSession, driver: SQLDriver, kind: DBKind, space: DatabaseSpace?, focus: String? = nil) {
+        self.init(session: session, source: .sql(driver, kind: kind), space: space, focus: focus)
+    }
+
+    init(session: DBSession, source: SchemaMapSource, space: DatabaseSpace?, focus: String? = nil) {
         self.session = session
-        self.driver = driver
-        self.kind = kind
+        self.source = source
         self.space = space
         wanted = focus
         reload()
     }
 
-    /// Reads every foreign key of the database again (one catalog query) and draws the map anew around its focus.
+    /// Reads every relation of the database again (a SQL database's foreign keys in one catalog query, an API's from
+    /// its metadata) and draws the map anew around its focus.
     func reload() {
-        let d = driver, kind = kind
+        let source = source
         let schema = space?.currentSchema
         let listed = (space?.items ?? []).filter { $0.kind == .table }
         generation += 1
@@ -107,7 +110,7 @@ final class SchemaMapModel {
         Task {
             defer { if g == generation { loading = false } }
             do {
-                let keys = try await session.perform(origin: .app) { try ForeignKeyCatalog.loadAll(d, kind: kind, schema: schema) }
+                let keys = try await session.perform(origin: .app) { try source.keys(schema) }
                 guard g == generation else { return }
                 graph = SchemaGraph(tables: listed, foreignKeys: keys)
                 columns = [:]; columnsAsked = []
@@ -131,6 +134,9 @@ final class SchemaMapModel {
     // MARK: what is on the map
 
     var visible: [String] { levels.map(\.id) }
+
+    /// The table the map is on: the focused one, or in the whole view the selected one. Find Path offers it first.
+    var current: String? { whole ? selection : focus }
 
     /// Puts `id` in the middle, with its relations around it.
     func setFocus(_ id: String?) {
@@ -276,9 +282,9 @@ final class SchemaMapModel {
         let missing = ids.filter { !columnsAsked.contains($0) }.compactMap { graph.table($0) }
         guard !missing.isEmpty else { return }
         for t in missing { columnsAsked.insert(t.id) }
-        let d = driver, g = generation
+        let source = source, g = generation
         Task {
-            let read = (try? await session.perform(origin: .app) { missing.map { ($0.id, (try? d.columns(of: $0)) ?? []) } }) ?? []
+            let read = (try? await session.perform(origin: .app) { missing.map { ($0.id, (try? source.columns($0)) ?? []) } }) ?? []
             guard g == generation, !read.isEmpty else { return }
             for (id, cols) in read { columns[id] = cols }
             rebuild()
@@ -315,9 +321,10 @@ final class SchemaMapModel {
         if showPaths { findPaths() }
     }
 
-    /// The SELECT with the JOINs that follow `p`, in the connection's dialect.
-    func sql(_ p: SchemaPath) -> String {
-        SchemaJoin.sql(p, in: graph, dialect: driver.dialect) { [columns] t, c in
+    /// The SELECT with the JOINs that follow `p`, in the connection's dialect; nil for an API, which has no SQL.
+    func sql(_ p: SchemaPath) -> String? {
+        guard let dialect = source.dialect else { return nil }
+        return SchemaJoin.sql(p, in: graph, dialect: dialect) { [columns] t, c in
             columns[t.id]?.first { $0.name == c }?.nullable ?? false
         }
     }
@@ -334,7 +341,9 @@ final class SchemaMapModel {
         revision += 1
     }
 
-    /// Shows every table of the map, at its natural size when they fit.
+    /// Shows every table of the map, at its natural size when they fit. While tables show columns the map is not
+    /// made smaller than the scale at which columns are drawn (`detailScale`): it starts at its top-left corner and
+    /// the rest is a scroll away, instead of tall boxes with a name alone.
     func fit() {
         fitPending = true
         fitIfPending()
@@ -350,8 +359,13 @@ final class SchemaMapModel {
         fitPending = false
         let margin: CGFloat = 36
         let s = min((viewSize.width - 2 * margin) / box.width, (viewSize.height - 2 * margin) / box.height, 1)
-        scale = min(max(s, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
-        offset = CGPoint(x: viewSize.width / 2 - box.midX * scale, y: viewSize.height / 2 - box.midY * scale)
+        // A path on show is seen whole, whatever the scale.
+        let least = columnMode == .none || shownPath != nil ? Self.scaleRange.lowerBound : Self.detailScale
+        scale = min(max(s, least), Self.scaleRange.upperBound)
+        func start(_ room: CGFloat, _ low: CGFloat, _ mid: CGFloat, _ length: CGFloat) -> CGFloat {
+            length * scale <= room - 2 * margin ? room / 2 - mid * scale : margin - low * scale
+        }
+        offset = CGPoint(x: start(viewSize.width, box.minX, box.midX, box.width), y: start(viewSize.height, box.minY, box.midY, box.height))
     }
 }
 
@@ -375,6 +389,7 @@ struct SchemaMapTabView: View {
             HStack(spacing: 0) {
                 SchemaMapCanvasView(model: model, revision: model.revision)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                     .overlay(alignment: .top) { notice }
                 if model.showPaths {
                     Divider()
@@ -392,38 +407,51 @@ struct SchemaMapTabView: View {
 
     private var tables: [TableRef] { model.graph.tables }
 
-    @ViewBuilder private var controls: some View {
+    /// The bar, with its labels when they fit: a narrow tab (the paths open, a long language) drops them before a
+    /// label wraps or a table's name is cut to nothing.
+    private var controls: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(labels: true)
+            bar(labels: false)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .chromeSurface()
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(verbatim: text).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+
+    @ViewBuilder private func bar(labels: Bool) -> some View {
         HStack(spacing: 10) {
             SegmentedPicker(selection: $model.whole, options: [(false, L("Focus")), (true, L("Whole Schema"))])
                 .help(L("One table with the tables around it, or every table of the database"))
             if !model.whole {
                 SchemaTablePicker(prompt: L("Table"), tables: tables, selection: model.focus, title: model.title) { model.setFocus($0) }
-                Text(verbatim: L("Reach")).foregroundStyle(.secondary)
+                if labels { label(L("Reach")) }
                 SegmentedPicker(selection: $model.hops, options: [(1, "1"), (2, "2"), (3, "3")])
                     .help(L("How many relations away from the focused table the map reaches"))
             }
-            Text(verbatim: L("Columns")).foregroundStyle(.secondary)
+            if labels { label(L("Columns")) }
             SegmentedPicker(selection: $model.columnMode,
                             options: [(SchemaColumnMode.keys, L("Keys")), (SchemaColumnMode.all, L("All")), (SchemaColumnMode.none, L("None"))])
             BarDivider()
-            Text(verbatim: L("Find Path")).foregroundStyle(.secondary)
-            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, title: model.title) { model.pathFrom = $0; model.findPaths() }
+            if labels { label(L("Find Path")) }
+            SchemaTablePicker(prompt: L("From"), tables: tables, selection: model.pathFrom, first: model.current, title: model.title) { model.pathFrom = $0; model.findPaths() }
             Button { model.swapPath() } label: { Image(systemName: "arrow.left.arrow.right") }
-                .buttonStyle(.borderless).iconControl(L("Swap the two tables"))
+                .iconControl(L("Swap the two tables"))
                 .disabled(model.pathFrom == nil && model.pathTo == nil)
-            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, title: model.title) { model.pathTo = $0; model.findPaths() }
+            SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: model.current, title: model.title) { model.pathTo = $0; model.findPaths() }
             Spacer(minLength: 8)
             Button { model.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
-                .buttonStyle(.borderless).iconControl(L("Zoom Out"))
-            Text(verbatim: String(Int((model.scale * 100).rounded())) + " %").monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 44)
+                .iconControl(L("Zoom Out"))
+            Text(verbatim: String(Int((model.scale * 100).rounded())) + " %").monospacedDigit().frame(minWidth: 44)
             Button { model.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
-                .buttonStyle(.borderless).iconControl(L("Zoom In"))
+                .iconControl(L("Zoom In"))
             Button { model.fit() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                .buttonStyle(.borderless).iconControl(L("Zoom to Fit"))
+                .iconControl(L("Zoom to Fit"))
         }
-        .controlSize(.small)
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .chromeSurface()
     }
 
     @ViewBuilder private var notice: some View {
@@ -449,6 +477,8 @@ struct SchemaTablePicker: View {
     let prompt: String
     let tables: [TableRef]
     let selection: String?
+    /// The table offered first in the list: the one the map is on.
+    var first: String? = nil
     let title: (String) -> String
     let pick: (String) -> Void
 
@@ -458,7 +488,8 @@ struct SchemaTablePicker: View {
 
     private var matches: [TableRef] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let all = q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }
+        var all = q.isEmpty ? tables : tables.filter { $0.id.lowercased().contains(q) }
+        if let first, let i = all.firstIndex(where: { $0.id == first }), i > 0 { all.insert(all.remove(at: i), at: 0) }
         return Array(all.prefix(300))
     }
 
@@ -466,13 +497,12 @@ struct SchemaTablePicker: View {
         Button { query = ""; open = true } label: {
             HStack(spacing: 4) {
                 Text(verbatim: selection.map(title) ?? prompt)
-                    .foregroundStyle(selection == nil ? .secondary : .primary)
                     .lineLimit(1).truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: 170)
+            .frame(minWidth: 70, maxWidth: 170)
         }
-        .help(prompt)
+        .help(selection.map { prompt + ": " + title($0) } ?? prompt)
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(spacing: 6) {
                 TextField(L("Search tables"), text: $query)
@@ -517,7 +547,7 @@ struct SchemaPathsPanel: View {
                 Text(verbatim: L("Paths")).font(.headline)
                 Spacer()
                 Button { model.closePaths() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).iconControl(L("Close"))
+                    .iconControl(L("Close"))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
@@ -539,8 +569,7 @@ struct SchemaPathsPanel: View {
                     .padding(6)
                 }
                 .frame(maxHeight: .infinity)
-                if let p = model.shownPath {
-                    let sql = model.sql(p)
+                if let p = model.shownPath, let sql = model.sql(p) {
                     Divider()
                     ScrollView {
                         Text(verbatim: sql).font(Theme.codeMono).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

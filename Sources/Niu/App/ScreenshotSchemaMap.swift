@@ -7,9 +7,11 @@ import AppKit
 ///
 /// Views: schema-map (orders in the middle, two relations of reach, the key columns), schema-map-path (the paths
 /// from customers to suppliers, the first drawn on the map with its SQL), schema-map-far (three relations of
-/// reach, drawn small: names alone) and schema-map-whole (every table of the database).
+/// reach, drawn small: names alone), schema-map-whole (every table of the database), schema-map-wide (the whole of a
+/// database with twenty more tables that are related to nothing, every column shown) and schema-map-pan (the same,
+/// scrolled so that tables run off the top and the left: they must stop at the map's own edge).
 extension ScreenshotRunner {
-    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far", "schema-map-whole"]
+    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far", "schema-map-whole", "schema-map-wide", "schema-map-pan"]
 
     static let schemaMapDemoSQL = foreignKeyDemoSQL + """
         CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id), name TEXT NOT NULL);
@@ -25,11 +27,19 @@ extension ScreenshotRunner {
           supplier_id INTEGER REFERENCES suppliers(id), quantity INTEGER, received_at TEXT);
         """
 
+    /// Invented tables related to nothing, each with a few plain columns.
+    static let schemaMapLooseSQL = ["audit_log", "settings", "tags", "currencies", "countries", "languages", "holidays", "tax_rates", "units",
+                                    "warehouses", "carriers", "coupons", "banners", "pages", "menus", "templates", "jobs", "sessions",
+                                    "api_keys", "webhooks"]
+        .map { "CREATE TABLE IF NOT EXISTS \($0) (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, active INTEGER, created_at TEXT);" }
+        .joined(separator: "\n")
+
     static func schemaMapScene(_ view: String, _ ws: WorkspaceModel) {
         guard let d = ws.session.sql else { return }
         final class Done { var on = false }
         let done = Done()
-        let sql = schemaMapDemoSQL
+        let wide = view == "schema-map-wide" || view == "schema-map-pan"
+        let sql = schemaMapDemoSQL + (wide ? schemaMapLooseSQL : "")
         Task {
             _ = try? await ws.session.perform { try d.execute(sql) }
             await ws.loadItems()
@@ -46,6 +56,9 @@ extension ScreenshotRunner {
                     m.findPaths()
                 case "schema-map-whole":
                     m.whole = true
+                case "schema-map-wide", "schema-map-pan":
+                    m.whole = true
+                    m.columnMode = .all
                 case "schema-map-far":
                     m.hops = 3
                     m.zoom(by: 0.45 / max(m.scale, 0.01))
@@ -53,7 +66,10 @@ extension ScreenshotRunner {
                     m.hops = 2
                 }
                 var waited = 0
-                after({ waited += 1; return waited > 30 }) { if view != "schema-map-far" { m.fit() } }
+                after({ waited += 1; return waited > 30 }) {
+                    if view != "schema-map-far" { m.fit() }
+                    if view == "schema-map-pan" { m.offset = CGPoint(x: m.offset.x - 150, y: m.offset.y - 260); m.zoom(by: 1.0001) }
+                }
             }
         }
     }

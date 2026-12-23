@@ -34,6 +34,18 @@ final class SchemaMapCanvas: NSView {
     }
     private var drag = Drag.none
 
+    // A view draws past its bounds unless it says otherwise (macOS 14 on): a map panned or zoomed would paint over
+    // the tab's header, its bar and the window's title bar.
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        clipsToBounds = true
+    }
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
@@ -94,6 +106,7 @@ final class SchemaMapCanvas: NSView {
         let view = CGRect(origin: world(.zero), size: CGSize(width: bounds.width / scale, height: bounds.height / scale)).insetBy(dx: -80, dy: -80)
 
         ctx.saveGState()
+        ctx.clip(to: bounds)
         ctx.translateBy(x: m.offset.x, y: m.offset.y)
         ctx.scaleBy(x: scale, y: scale)
 
