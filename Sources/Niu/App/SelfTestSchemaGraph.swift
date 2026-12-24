@@ -12,8 +12,24 @@ enum SelfTestSchemaGraph {
         graph(check)
         joins(check)
         layout(check)
+        flow(check)
         sources(check)
         sqlite(check)
+    }
+
+    /// The dots on the marked relations: by a line's length, one a line for a table with many, and never past the cap.
+    @MainActor private static func flow(_ check: (Bool, String) -> Void) {
+        let straight = SchemaCurve(start: .zero, control1: CGPoint(x: 100, y: 0), control2: CGPoint(x: 200, y: 0), end: CGPoint(x: 300, y: 0))
+        check(abs(straight.length - 300) < 0.5 && straight.reversed.start == straight.end && straight.reversed.reversed == straight, "schema flow: a curve's length and the way back")
+        check(SchemaMapFlow.dots([20, 130, 520]) == [1, 1, 4], "schema flow: more dots on a longer line")
+        check(SchemaMapFlow.dots(Array(repeating: 520, count: 50)) == Array(repeating: 1, count: 50), "schema flow: one dot a line when there are many")
+        check(SchemaMapFlow.dots(Array(repeating: 520, count: 400)).reduce(0, +) == SchemaMapFlow.dotCap, "schema flow: the cap of dots")
+        let under = straight.path(under: 8).boundingBox
+        check(under.minX == -8 && under.maxX == 308, "schema flow: a dot starts and ends under the tables (\(under))")
+        check(SchemaMapFlow.waits([1, 0.5, 1], steps: [0, 1, 2]) == [0, 1, 1.5] && SchemaMapFlow.waits([2, 4], steps: [0, 0]) == [0, 0],
+              "schema flow: on a path the dots of a relation leave when the one before is crossed, on a table's relations all at once")
+        check(SchemaMapFlow.waits([4, 4, 4], steps: [0, 1, 2]) == [0, 1.5, 3], "schema flow: a long path is all moving in three seconds")
+        check(SchemaMapFlow.stepTime(1) == 0.35 && SchemaMapFlow.stepTime(30) * 30 <= 1.51, "schema flow: a long path draws itself in a second and a half")
     }
 
     private static func fk(_ name: String, _ table: String, _ cols: [String], _ ref: String, _ refCols: [String], schema: String? = nil) -> ForeignKey {
