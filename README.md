@@ -19,7 +19,7 @@ files in a folder you choose: no Niu account or Niu telemetry.
 - [SQL editor](#sql-editor)
 - [MongoDB](#mongodb)
 - [Global SQL™: one query, every database](#global-sql-one-query-every-database)
-- [SQL by API: your APIs as tables](#sql-by-api-your-apis-as-tables)
+- [SQL over API: your APIs as tables](#sql-over-api-your-apis-as-tables)
 - [Redis and queues](#redis-and-queues)
 - [Backups and restores](#backups-and-restores)
 - [Connections](#connections)
@@ -57,10 +57,10 @@ Niu includes DuckDB. Steampipe and Pawrly use an existing installation or servic
 | Redis | Keys of every type with their TTL, a console, Bull and BullMQ queues. Works with Valkey |
 | MongoDB | Collections as cards, as a tree, as JSON or as a table, with a shell, aggregations and indexes |
 | DuckDB | Open a `.duckdb` file or leave the file blank for an in-memory session |
-| Business Central | Microsoft Entra sign-in, API families, companies, entity sets and editable rows ([SQL by API](#sql-by-api-your-apis-as-tables)) |
+| Business Central | Microsoft Entra sign-in, API families, companies, entity sets and editable rows ([SQL over API](#sql-over-api-your-apis-as-tables)) |
 | OData | OData v4 service root, XML `$metadata`, optional bearer token, filters and server paging |
 | OpenAPI | Swagger 2 or OpenAPI 3 address (JSON or YAML): GET operations as read-only tables, optional bearer token and API base URL |
-| GraphQL | Any GraphQL API with introspection: its lists as tables, objects as foreign keys, cursor paging ([SQL by API](#sql-by-api-your-apis-as-tables)) |
+| GraphQL | Any GraphQL API with introspection: its lists as tables, objects as foreign keys, cursor paging ([SQL over API](#sql-over-api-your-apis-as-tables)) |
 | Steampipe | The PostgreSQL endpoint of a Steampipe service and its plugin schemas |
 | Pawrly | A local `pawrly.yaml` workspace or a server with the JSON v1 API |
 
@@ -82,7 +82,7 @@ A provider can call another service even when the query is a SELECT. Apply filte
   Niu runs the CLI in the workspace folder. For servers providing JSON at `/v1/tables` and `/v1/sql`, leave the file
   blank and enter the server URL and optional bearer token. A truncated response stops the query.
 
-Business Central, OData and GraphQL APIs have their own section: [SQL by API](#sql-by-api-your-apis-as-tables).
+Business Central, OData and GraphQL APIs have their own section: [SQL over API](#sql-over-api-your-apis-as-tables).
 
 ## Rows
 
@@ -152,7 +152,7 @@ using SQL, MongoDB shell syntax, a GraphQL query or an OData GET. The final `SEL
 Nothing to export, nothing to import.
 
 Global SQL reads PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, CSV, BigQuery, MongoDB and DuckDB, and every
-[SQL by API](#sql-by-api-your-apis-as-tables) source: Business Central, OData, GraphQL, Steampipe and Pawrly.
+[SQL over API](#sql-over-api-your-apis-as-tables) source: Business Central, OData, GraphQL, Steampipe and Pawrly.
 
 ![Global SQL: one query joining PostgreSQL, MySQL, MongoDB and a GraphQL API](docs/img/global-sql-light.png)
 
@@ -188,7 +188,7 @@ ORDER BY i.spent DESC
 - **Read once.** Each block's rows are kept until its text changes, so the final `SELECT` can be reworked without
   asking the sources again.
 
-## SQL by API: your APIs as tables
+## SQL over API: your APIs as tables
 
 > [!TIP]
 > **APIs that read like a database.** Business Central, OData and GraphQL APIs open in Niu as tables you browse,
@@ -197,7 +197,7 @@ ORDER BY i.spent DESC
 > reads each API in its own language, and the final `SELECT` joins it with any database or file you have open. No
 > export, no sync job, no copy of the data.
 
-![SQL by API: a public GraphQL API's countries opened as a table](docs/img/api-table-light.png)
+![SQL over API: a public GraphQL API's countries opened as a table](docs/img/api-table-light.png)
 
 ```sql
 WITH
@@ -233,7 +233,7 @@ JOIN ledger l ON l.email = o."customer.email"
 - **Steampipe and Pawrly.** A Steampipe service's plugins (cloud accounts, GitHub, your SaaS tools) and a Pawrly
   workspace's sources show as schemas and tables, read-only, with SQL completion and Global SQL blocks.
 
-![SQL by API: a GraphQL API and a stock count file joined in one query](docs/img/api-sql-light.png)
+![SQL over API: a GraphQL API and a stock count file joined in one query](docs/img/api-sql-light.png)
 
 Connecting: **Business Central** signs in with Microsoft Entra and lets you pick the API family (the standard v2.0 or
 your own) and the company. **OData** takes the service root without `/$metadata` and an optional bearer token; use

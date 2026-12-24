@@ -652,7 +652,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 
 ## Connection editor
 
-- A sheet: kind (two rows under the headings Databases and SQL by API; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
+- A sheet: kind (two rows under the headings Databases and SQL over API; the databases nine buttons: each kind's badge with its name under it; the Redis one says "Valkey" in small
   secondary text under "Redis", `DBKind.alsoCovers`, since the kind connects to both: nothing else is named or stored
   for it; every tile is 64 pt tall with its badge and name at the same place from the top), then cards. Connection: name, group (free text with the groups in use as
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
@@ -2873,7 +2873,7 @@ connection's `graphql.mutations` is "1" (Allow mutations) and it is not tagged p
 
 ## Business Central
 
-An API read as a database: the connection is under "SQL by API" in the connection editor (a second row of kinds, below
+An API read as a database: the connection is under "SQL over API" in the connection editor (a second row of kinds, below
 the databases; `DBKind.apiKinds`), and the sidebar shows it with the shapes of a database. Code:
 `Drivers/BusinessCentralDriver.swift`, `UI/TableTab.swift` (`TableTabModel.api`), `Core/TableFilter.swift`
 (`FilterOData`); the OData and catalogue pieces it shares with Falciot

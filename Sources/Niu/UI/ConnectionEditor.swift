@@ -136,7 +136,7 @@ struct ConnectionEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Databases").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             kindRow(DBKind.databaseKinds)
-            Text("SQL by API").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
+            Text("SQL over API").font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.top, 2)
             kindRow(DBKind.apiKinds)
         }
     }

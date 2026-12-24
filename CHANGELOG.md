@@ -9,6 +9,7 @@ What changed in each version of Niu. The section of the version being built is p
 - **Pivot colours.** The Colours button of a pivot tints each cell by its value: the larger, the stronger, and in orange below zero. Off until it is pressed.
 - **A colour for each database in Global SQL.** Each database a query reads has its colour: on its `@alias` in the editor, on the titles and cells of the columns that came from it, and in the Read from row above the result, where a click chooses another. A column made from several databases says which ones in its tooltip.
 - **Totals from SQLite and CSV sort as numbers.** In Global SQL, a total or a count worked out inside a block of a SQLite database or a CSV file was kept as text, so the final statement put 60.9 above 539.9. It is a number now, and text such as `007` is still text.
+- **SQL over API** is the new name of SQL by API, the kinds of connection that open an API as tables. Nothing else about them changes.
 
 ## 0.6.1
 

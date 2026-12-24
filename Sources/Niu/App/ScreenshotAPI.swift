@@ -1,7 +1,7 @@
 import AppKit
 import FalciotBusinessCentral
 
-/// The SQL by API screenshot scenes.
+/// The SQL over API screenshot scenes.
 ///
 /// - `api-sql`: against the GraphQL test server of tools/connectors (invented store data), named by `NIU_TEST_GRAPHQL`
 ///   (http://127.0.0.1:28081/graphql there; its token is the demo one, `niu-demo-only`): a Global SQL tab whose

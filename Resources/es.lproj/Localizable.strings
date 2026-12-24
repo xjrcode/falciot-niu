@@ -2493,7 +2493,7 @@
 "%@ is not in the $metadata of %@." = "%@ no está en el $metadata de %@.";
 "%d companies" = "%d empresas";
 "%d pages" = "%d páginas";
-"SQL by API" = "SQL by API";
+"SQL over API" = "SQL sobre API";
 "Advanced" = "Avanzado";
 "App registration (Microsoft Entra)" = "Registro de aplicación (Microsoft Entra)";
 "Backups are not available for Business Central." = "Las copias de seguridad no están disponibles para Business Central.";
