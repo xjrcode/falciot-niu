@@ -49,8 +49,18 @@ struct GridData {
     var readOnlyColumns: Set<Int> = []
     /// Bumped to put `sorted` back on the header (a click on a title the owner did not sort by).
     var sortToken = 0
+    /// A tint behind some cells by their value, -1…1 (`HeatColours`): row by row, nil where there is none.
+    var heat: [[Double?]] = []
+    /// Global SQL: the database each column was read from (a bar in its colour on the title and the cells).
+    var columnMarks: [Int: GridColumnMark] = [:]
     /// Columns the rows can't be sorted by (a GraphQL list's fields outside its sortKey): their title says so.
     var unsortable: Set<Int> = []
+}
+
+/// Where a column comes from: its colour (nil: from several places) and the words for the title's tooltip.
+struct GridColumnMark: Equatable {
+    var colour: SourceColour?
+    var note: String
 }
 
 extension GridData {
@@ -353,6 +363,7 @@ struct DataGrid: NSViewRepresentable {
                 c.rebuildColumns()
                 c.version = -1
             }
+            let remark = names == c.columnNames && c.data.columnMarks != data.columnMarks
             if c.version != data.version {
                 c.version = data.version
                 c.data = data
@@ -381,7 +392,10 @@ struct DataGrid: NSViewRepresentable {
 
             } else {
                 c.data = data
+                // Other colours for the same rows: the ones in view are filled again where they are.
+                if remark { table.enumerateAvailableRowViews { v, r in (v as? GridRowView).map { c.fill($0, row: r) } } }
             }
+            if remark { c.titlesChanged() }
             // The owner's order changed with the columns in place (a reset): the columns go to it.
             if c.ownerOrders, columnOrder != c.arrangedOrder { c.applyOwnerOrder() }
             c.alignHeaders()
@@ -480,9 +494,8 @@ struct DataGrid: NSViewRepresentable {
                 col.title = info.name
                 // Bold titles (the cell's font alone is drawn only for the sorted column); the widths below measure them
                 // in the same font.
-                col.headerCell.attributedStringValue = GridMetrics.headerTitle(info.name)
-                col.headerToolTip = (info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)")
-                    + (parent.data.unsortable.contains(i) ? "\n" + L("This column can't be sorted.") : "")
+                col.headerCell.attributedStringValue = GridMetrics.headerTitle(info.name, bar: parent.data.columnMarks[i]?.colour != nil)
+                col.headerToolTip = titleTip(i, parent.data)
                 col.minWidth = 36
                 sizedMarks[i] = markRoom(i, parent.data)
                 if parent.data.rows.isEmpty { sizedEmpty.insert(i) }
@@ -492,6 +505,24 @@ struct DataGrid: NSViewRepresentable {
             }
             applyColumnOrder()
             columnsChanged()
+        }
+
+        private func titleTip(_ i: Int, _ d: GridData) -> String {
+            let info = d.columns[i]
+            return (info.typeName.isEmpty ? info.name : "\(info.name) — \(info.typeName)")
+                + (d.columnMarks[i].map { "\n" + $0.note } ?? "")
+                + (d.unsortable.contains(i) ? "\n" + L("This column can't be sorted.") : "")
+        }
+
+        /// The columns' marks changed: their titles are set again (the bar takes room from the title).
+        func titlesChanged() {
+            guard let table else { return }
+            headerAlignments = [:]
+            for col in table.tableColumns {
+                guard let i = Int(col.identifier.rawValue.dropFirst()), i < data.columns.count else { continue }
+                col.headerToolTip = titleTip(i, data)
+            }
+            table.headerView?.needsDisplay = true
         }
 
         /// The room data column `i`'s marks take in its cells (`GridCellContent.markRoom`).
@@ -727,6 +758,7 @@ struct DataGrid: NSViewRepresentable {
                 return c
             }
             let ci = Int(id.dropFirst()) ?? 0
+            c.bar = data.columnMarks[ci]?.colour?.soft
             let value: Cell = (row < data.rows.count && ci < data.rows[row].count) ? data.rows[row][ci] : nil
             if row < data.kinds.count, ci < data.kinds[row].count {
                 let kind = data.kinds[row][ci]
@@ -768,7 +800,8 @@ struct DataGrid: NSViewRepresentable {
             if choice { c.editable = false }
             c.fill = data.deleted.contains(row) ? ValueColors.deletedFill
                 : data.inserted.contains(row) ? ValueColors.insertedFill
-                : data.edited[row]?.contains(ci) == true ? ValueColors.pendingFill : nil
+                : data.edited[row]?.contains(ci) == true ? ValueColors.pendingFill
+                : row < data.heat.count && ci < data.heat[row].count ? data.heat[row][ci].flatMap(HeatColours.fill) : nil
             return c
         }
 
@@ -786,7 +819,7 @@ struct DataGrid: NSViewRepresentable {
                 guard headerAlignments[col.identifier.rawValue] != a else { continue }
                 headerAlignments[col.identifier.rawValue] = a
                 col.headerCell.alignment = a
-                col.headerCell.attributedStringValue = GridMetrics.headerTitle(data.columns[i].name, alignment: a)
+                col.headerCell.attributedStringValue = GridMetrics.headerTitle(data.columns[i].name, alignment: a, bar: data.columnMarks[i]?.colour != nil)
                 changed = true
             }
             if changed { table.headerView?.needsDisplay = true }
@@ -1700,6 +1733,18 @@ final class GridHeaderView: NSTableHeaderView {
         guard let table = tableView else { return nil }
         for i in 0..<table.numberOfColumns where abs(headerRect(ofColumn: i).maxX - p.x) <= 4 { return i }
         return nil
+    }
+
+    /// Over the titles, the bar of each column's mark (`GridData.columnMarks`).
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let table = tableView, let marks = coordinator?.data.columnMarks, !marks.isEmpty else { return }
+        for (k, col) in table.tableColumns.enumerated() {
+            guard let i = Int(col.identifier.rawValue.dropFirst()), let colour = marks[i]?.colour else { continue }
+            let r = headerRect(ofColumn: k)
+            colour.mark.setFill()
+            NSRect(x: r.minX, y: r.minY, width: GridCellContent.barWidth, height: r.height).fill()
+        }
     }
 
     /// A double-click on a column's right edge fits the column to its content.

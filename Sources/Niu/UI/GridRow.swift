@@ -14,6 +14,9 @@ struct GridCellContent: Equatable {
     var placeholder: NSAttributedString?
     /// A staged change's colour behind the cell (deleted, inserted, edited), or nil.
     var fill: NSColor?
+    /// A bar at the cell's left edge: the colour of where its column comes from, or nil.
+    var bar: NSColor?
+    static let barWidth: CGFloat = 3
     /// The column has the foreign-key arrow / the "referenced by" mark / a value list (room is kept in every cell)…
     var hasOut = false, hasIn = false, hasChoice = false
     /// …and this cell shows it.
@@ -139,6 +142,7 @@ final class GridColumnGeometry {
 private final class GridCellParts {
     let text = CATextLayer()
     var fill: CALayer?
+    var bar: CALayer?
     var marks: [GridMark: CALayer] = [:]
     /// What the layers show now (nothing is set again when nothing changed).
     var content: GridCellContent?
@@ -157,6 +161,7 @@ private final class GridCellParts {
     func remove() {
         text.removeFromSuperlayer()
         fill?.removeFromSuperlayer()
+        bar?.removeFromSuperlayer()
         marks.values.forEach { $0.removeFromSuperlayer() }
     }
 
@@ -166,6 +171,8 @@ private final class GridCellParts {
         hidden = hide
         text.isHidden = hide
         fill?.isHidden = hide || content.fill == nil
+        // Also beside a live cell, whose own text starts past it.
+        bar?.isHidden = content.bar == nil
         for (mark, layer) in marks { layer.isHidden = hide || !content.shows(mark) }
     }
 
@@ -187,6 +194,18 @@ private final class GridCellParts {
                 return n
             }()
             layer.frame = f
+            appearance.performAsCurrentDrawingAppearance { layer.backgroundColor = color.cgColor }
+        }
+
+        if let color = c.bar {
+            let layer = bar ?? {
+                let n = CALayer()
+                n.actions = GridRowView.noAnimation
+                parent.insertSublayer(n, below: text)
+                bar = n
+                return n
+            }()
+            layer.frame = CGRect(x: f.minX, y: f.minY, width: GridCellContent.barWidth, height: f.height)
             appearance.performAsCurrentDrawingAppearance { layer.backgroundColor = color.cgColor }
         }
 
@@ -532,6 +551,7 @@ final class GridRowView: NeutralRowView {
             guard f.maxX >= dirtyRect.minX, f.minX <= dirtyRect.maxX else { continue }
             let c = cell(i)
             if let fill = c.fill { fill.setFill(); f.fill() }
+            if let bar = c.bar { bar.setFill(); NSRect(x: f.minX, y: f.minY, width: GridCellContent.barWidth, height: f.height).fill() }
             let r = flipped(c.textFrame(f.size).insetBy(dx: 2, dy: 0), in: f)
             if r.width > 0 {
                 let shown = c.shown

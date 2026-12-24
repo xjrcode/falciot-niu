@@ -15,6 +15,8 @@ struct GlobalSQLSettings: Codable, Equatable {
     var donateClicked = false
     /// The Global SQL button was used once: it stops glowing.
     var buttonUsed = false
+    /// Each database's colour (`GlobalSQLSource.colourKey` → `SourceColour.id`): given on its first run, or chosen.
+    var colours: [String: String] = [:]
 
     init() {}
     init(from d: Decoder) throws {
@@ -23,6 +25,7 @@ struct GlobalSQLSettings: Codable, Equatable {
         runs = (try? c.decodeIfPresent(Int.self, forKey: .runs)) ?? 0
         donateClicked = (try? c.decodeIfPresent(Bool.self, forKey: .donateClicked)) ?? false
         buttonUsed = (try? c.decodeIfPresent(Bool.self, forKey: .buttonUsed)) ?? false
+        colours = (try? c.decodeIfPresent([String: String].self, forKey: .colours)) ?? [:]
     }
 }
 
@@ -86,6 +89,8 @@ final class GlobalSQLModel {
         var alias: String
         var label: String
         var tag: EnvTag?
+        /// Whose colour it has (`GlobalSQLSource.colourKey`).
+        var colourKey = ""
         var state: State
     }
 
@@ -140,6 +145,10 @@ final class GlobalSQLModel {
     /// The last run's final statement whose result shows (its note and a sort go to it), and the bodies of the
     /// blocks it read (their notes go to the WITH that has them).
     @ObservationIgnored private var ranFinal: String?
+    /// The blocks each column of the result comes from (`GlobalSQLOrigins`).
+    private var origins: [Set<String>] = []
+    /// The source whose colours are open (its `colourKey`).
+    var choosing: String?
     @ObservationIgnored private var ranBlocks: [String: String] = [:]
     /// The note above the editor after Format left a part as it was.
     var formatNote: String?
@@ -268,9 +277,10 @@ final class GlobalSQLModel {
         let start = Date()
         blocks = plan.map { p in
             let l = loaded[p.block.name.lowercased()]
-            return BlockStatus(name: p.block.name, alias: p.source.alias, label: p.source.label, tag: p.source.tag,
+            return BlockStatus(name: p.block.name, alias: p.source.alias, label: p.source.label, tag: p.source.tag, colourKey: p.source.colourKey,
                                state: p.read ? .reading(since: start) : .reused(rows: l?.rows ?? 0, bytes: l?.bytes ?? 0))
         }
+        giveColours(plan.map(\.source.colourKey))
         finalState = .waiting
         let limit = rowLimit
         let toRead = plan.filter(\.read)
@@ -329,14 +339,20 @@ final class GlobalSQLModel {
             finalState = .running(since: t1)
             do {
                 // Read-only: a final statement can't change the blocks' tables, which later runs reuse as read.
-                let rs = try await local.perform { d in
+                let finals = target.finals
+                let (r, from) = try await local.perform { d in
                     _ = try d.execute("PRAGMA query_only = 1")
                     defer { _ = try? d.execute("PRAGMA query_only = 0") }
-                    return try d.send(sql)
+                    let rs = try d.send(sql)
+                    let k = rs.lastIndex(where: { !$0.columns.isEmpty })
+                    let r = k.map { rs[$0] } ?? rs.last ?? ResultSet()
+                    // Which blocks each of its columns comes from.
+                    let from = k.flatMap { rs.count == finals.count ? GlobalSQLOrigins.of(finals[$0], query: q, driver: d) : nil } ?? []
+                    return (r, from)
                 }
                 guard id == runID else { return }
-                let r = rs.last(where: { !$0.columns.isEmpty }) ?? rs.last ?? ResultSet()
                 result = r
+                origins = from
                 gridVersion += 1
                 showRows(r)
                 finalState = .done(rows: r.rows.count, seconds: Date().timeIntervalSince(t1))
@@ -352,6 +368,49 @@ final class GlobalSQLModel {
                 fail(String(format: L("Final statement: %@"), error.localizedDescription))
             }
         }
+    }
+
+    // MARK: colours
+
+    /// A database's colour; nil until a query reads it for the first time.
+    func colour(_ key: String) -> SourceColour? { store.settings.globalSQL.colours[key].flatMap(SourceColour.init) }
+
+    func setColour(_ key: String, _ c: SourceColour) {
+        guard store.settings.globalSQL.colours[key] != c.id else { return }
+        store.settings.globalSQL.colours[key] = c.id
+        store.saveSettings()
+    }
+
+    /// The databases of a run that have no colour yet get one each.
+    private func giveColours(_ keys: [String]) {
+        let now = store.settings.globalSQL.colours, new = SourceColour.given(keys, kept: now)
+        guard new != now else { return }
+        store.settings.globalSQL.colours = new
+        store.saveSettings()
+    }
+
+    /// The colours of the open databases' aliases, for the editor.
+    func aliasColours() -> [String: SourceColour] {
+        Dictionary(sources().compactMap { s in colour(s.colourKey).map { (s.alias.lowercased(), $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The databases the result was read from, each once, in the query's order.
+    var readFrom: [BlockStatus] {
+        var seen = Set<String>()
+        return blocks.filter { seen.insert($0.colourKey).inserted }
+    }
+
+    /// Each result column's mark: the colour of its database; from more than one, only the words.
+    func columnMarks() -> [Int: GridColumnMark] {
+        var out: [Int: GridColumnMark] = [:]
+        for (i, names) in origins.enumerated() {
+            var seen = Set<String>()
+            let from = blocks.filter { names.contains($0.name.lowercased()) && seen.insert($0.colourKey).inserted }
+            guard !from.isEmpty else { continue }
+            out[i] = GridColumnMark(colour: from.count == 1 ? colour(from[0].colourKey) : nil,
+                                    note: String(format: L("From %@"), from.map { "@" + $0.alias }.joined(separator: ", ")))
+        }
+        return out
     }
 
     /// A block's columns as the local table gets them: renamed by the block's column list, made unique.
@@ -861,7 +920,7 @@ struct GlobalSQLTabView: View {
                         CodeEditor(text: $model.text, language: .sql, handle: model.editor, onRun: { model.run() },
                                    completion: { model.complete($0, $1) },
                                    onFormat: { model.format(compact: $0, indent: FormatPrefs.indent()) },
-                                   globalSQL: true, lineNotes: model.lineNotes(now: t.date))
+                                   globalSQL: true, aliasColours: model.aliasColours(), lineNotes: model.lineNotes(now: t.date))
                     }
                     .frame(minHeight: 140, idealHeight: 260)
                     results.frame(minHeight: 160)
@@ -892,6 +951,12 @@ struct GlobalSQLTabView: View {
         }
     }
 
+    private func marked(_ d: GridData) -> GridData {
+        var d = d
+        d.columnMarks = model.columnMarks()
+        return d
+    }
+
     private var results: some View {
         VStack(spacing: 0) {
             if let e = model.error {
@@ -915,12 +980,14 @@ struct GlobalSQLTabView: View {
                                 widthKey: "summary|globalsql|\(ObjectIdentifier(model).hashValue)", actions: model.gridActions,
                                 drill: SummaryDrill(dialect: .sqlite))
                 } else {
+                GlobalSQLReadFrom(model: model)
+                Divider()
                 SidePaneSplit(edge: .trailing, width: model.rowPanelWidth, minWidth: 200, maxWidth: 560,
                               showSide: model.showRowPanel && ed != nil, keepsSide: true, onResize: { model.rowPanelWidth = $0 }) {
                     if let ed { RowDetail(model: ed, shown: model.showRowPanel).id(ObjectIdentifier(ed)) }
                 } main: {
-                    DataGrid(data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
-                                                        numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite)),
+                    DataGrid(data: marked(ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion,
+                                                               numberColumns: GridData.numberColumns(r.columns, dialect: .sqlite))),
                              selectableCells: true, selection: ed?.selection,
                              callbacks: GridCallbacks(onSelect: { ed?.selection = $0 },
                                                       onSort: { c, asc in model.sort(column: c, ascending: asc) }),
@@ -972,6 +1039,77 @@ enum GlobalChipText {
     static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
     static func seconds(_ s: Double) -> String {
         s < 1 ? String(format: "%d ms", Int((s * 1000).rounded())) : s < 10 ? String(format: "%.2f s", s) : String(format: "%.1f s", s)
+    }
+}
+
+/// Above the result: the databases it was read from, each in the colour its columns have. A click on one chooses it.
+private struct GlobalSQLReadFrom: View {
+    let model: GlobalSQLModel
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text(verbatim: L("Read from")).foregroundStyle(.secondary)
+                ForEach(model.readFrom) { b in chip(b) }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .chromeSurface()
+    }
+
+    private func chip(_ b: GlobalSQLModel.BlockStatus) -> some View {
+        let c = model.colour(b.colourKey)
+        let ns = c?.mark ?? .secondaryLabelColor
+        return Button { model.choosing = b.colourKey } label: {
+            HStack(spacing: 6) {
+                Circle().fill(Color(nsColor: ns)).frame(width: 9, height: 9)
+                Text(verbatim: "@" + b.alias).font(.callout.monospaced())
+                Text(verbatim: b.label).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .background(Color(nsColor: ns).opacity(0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color(nsColor: ns).opacity(0.7)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L("Choose the colour of this database's columns"))
+        .accessibilityLabel(Text(verbatim: "@" + b.alias + ", " + b.label + (c.map { ", " + $0.title } ?? "")))
+        .popover(isPresented: Binding(get: { model.choosing == b.colourKey }, set: { if !$0, model.choosing == b.colourKey { model.choosing = nil } }), arrowEdge: .bottom) {
+            SourceColourChoice(title: "@" + b.alias, now: c, choose: { [weak model] in model?.setColour(b.colourKey, $0) }, done: { model.choosing = nil })
+        }
+    }
+}
+
+/// The palette, and the system's colour panel for any other colour.
+struct SourceColourChoice: View {
+    let title: String
+    let now: SourceColour?
+    let choose: (SourceColour) -> Void
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: String(format: L("Colour of %@"), title)).font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 4), spacing: 8) {
+                ForEach(SourceColour.palette.compactMap { SourceColour($0.id) }, id: \.id) { c in
+                    Button { choose(c); done() } label: {
+                        Circle().fill(Color(nsColor: c.mark)).frame(width: 22, height: 22)
+                            .padding(3)
+                            .overlay(Circle().strokeBorder(c == now ? Color.primary : .clear, lineWidth: 2))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain).help(c.title)
+                    .accessibilityLabel(Text(verbatim: c.title)).accessibilityAddTraits(c == now ? .isSelected : [])
+                }
+            }
+            Button {
+                done()
+                SourceColourPanel.shared.open(now, change: choose)
+            } label: { Text(verbatim: L("Other colour…")) }
+        }
+        .padding(14)
+        .environment(\.locale, Localization.locale)
     }
 }
 

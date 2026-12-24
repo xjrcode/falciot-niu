@@ -197,9 +197,50 @@ enum SelfTestSummary {
               "summary: the pie knows the slice under the pointer, and nothing in its hole or outside it")
     }
 
+    /// Colours by value: only when asked for, each value over the largest of its kind, the totals untouched, and the
+    /// text readable over the strongest tint.
+    @MainActor
+    static func pivotColours(_ check: (Bool, String) -> Void) {
+        let rows: [[Cell]] = [["North", "Lamp", "2"], ["North", "Desk", "-10"], ["South", "Lamp", "5"], ["East", "Desk", nil]]
+        let s = Summary.make(columns: ["store", "item", "qty"], rows: rows, spec: SummarySpec(rows: ["store"], column: "item", value: "qty", function: .sum))
+        check(SummaryFormat.grid(s, version: 1).heat.isEmpty, "pivot colours: none unless asked for")
+        // Columns: store, Desk, Lamp, Total; rows: East, North, South, Total.
+        let g = SummaryFormat.grid(s, version: 1, heat: true)
+        check(g.heat.count == 3 && g.rows.count == 4 && g.heat[1] == [nil, -1, 0.2] && g.heat[2][2] == 0.5 && g.heat[0][1] == nil,
+              "pivot colours: each value over the largest, by its size; none on names, empty values and totals (\(g.heat))")
+        let turned = SummaryFormat.grid(s, version: 1, sort: GridSort(column: 2, ascending: false), heat: true)
+        check(turned.rows[0][0] == "South" && turned.heat[0][2] == 0.5, "pivot colours: they follow the rows' order")
+        let two = Summary.make(columns: ["store", "item", "qty"], rows: rows,
+                               spec: SummarySpec(rows: ["store"], columns: [], values: [SummaryValue(column: "qty", function: .sum), SummaryValue()]))
+        let h = SummaryFormat.grid(two, version: 1, heat: true).heat
+        check(h.map { $0.compactMap { $0 }.max() ?? 0 }.max() == 1 && h.count == 3, "pivot colours: two values are each measured with their own (\(h))")
+        check(HeatColours.fill(0) == nil && HeatColours.fill(.nan) == nil && HeatColours.fill(1) === HeatColours.fill(3) && HeatColours.fill(1) !== HeatColours.fill(-1),
+              "pivot colours: nothing at zero, one hue above it and another below")
+        for (name, ground) in [(NSAppearance.Name.aqua, [0xFFFFFF, 0xF4F5F5]), (.darkAqua, [0x1E1E1E, 0x2A2A2A])] as [(NSAppearance.Name, [UInt32])] {
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                for v in [1.0, -1.0] {
+                    for g in ground {
+                        guard let tint = HeatColours.fill(v)?.usingColorSpace(.sRGB), let text = NSColor.labelColor.usingColorSpace(.sRGB) else { check(false, "pivot colours: the tint"); continue }
+                        let c = SourceColour.contrast(over(text, over(tint, g)), over(tint, g))
+                        check(c >= 4.5, String(format: "pivot colours: the text reads over the strongest tint (%@ %+.0f, %.1f)", name.rawValue, v, c))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A see-through colour over an opaque one.
+    private static func over(_ c: NSColor, _ ground: UInt32) -> UInt32 {
+        let a = Double(c.alphaComponent)
+        func mix(_ x: CGFloat, _ s: UInt32) -> UInt32 { UInt32((Double(x) * 255 * a + Double((ground >> s) & 0xFF) * (1 - a)).rounded()) << s }
+        return mix(c.redComponent, 16) | mix(c.greenComponent, 8) | mix(c.blueComponent, 0)
+    }
+
     /// A click on a pivot's column title puts its rows in that column's order.
     @MainActor
     static func pivotOrder(_ check: (Bool, String) -> Void) {
+        pivotColours(check)
+
         let rows: [[Cell]] = [["North", "Lamp", "2"], ["North", "Desk", "9"], ["South", "Lamp", "4"], ["East", "Desk", "1"], ["East", "Lamp", nil]]
         let s = Summary.make(columns: ["store", "item", "qty"], rows: rows, spec: SummarySpec(rows: ["store"], column: "item", value: "qty", function: .sum))
         func first(_ sort: GridSort?, byValue: Bool = false) -> [String] {

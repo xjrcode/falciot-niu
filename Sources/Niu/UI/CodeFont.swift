@@ -380,13 +380,15 @@ enum GridMetrics {
 
     /// A column's title as the header draws it: bold, the header's text colour (dynamic, so it follows the
     /// appearance), cut at the end when the column is narrower; a number column's title aligned as its numbers.
-    static func headerTitle(_ name: String, alignment: NSTextAlignment = .natural) -> NSAttributedString {
+    static func headerTitle(_ name: String, alignment: NSTextAlignment = .natural, bar: Bool = false) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byTruncatingTail
         p.alignment = alignment
         // The header cell keeps about 3 pt before a title at its left edge but only 1.5 at its right: a right-aligned
         // title is held 2 pt further in, so it sits as far from its column's edge as a left-aligned one does.
         if alignment == .right { p.tailIndent = -2 }
+        // Clear of the bar a column's mark draws at its left edge.
+        if bar { p.firstLineHeadIndent = 4; p.headIndent = 4 }
         return NSAttributedString(string: name, attributes: [.font: headerFont, .foregroundColor: NSColor.headerTextColor, .paragraphStyle: p])
     }
 

@@ -12,7 +12,7 @@ import AppKit
 /// table without the filter bar): the chrome surface around the grid.
 extension ScreenshotRunner {
     static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
-                                          "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-chart",
+                                          "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart",
                                           "table-chart-lines", "table-chart-pie", "table-chart-marked"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
@@ -30,7 +30,7 @@ extension ScreenshotRunner {
                 case "table-export": export(m)
                 case "table-keys": keys(m, ws)
                 case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
-                case "table-pivot", "table-pivot-two", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked": summary(m, view)
+                case "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked": summary(m, view)
                 default: importCSV(m)
                 }
             }
@@ -51,6 +51,7 @@ extension ScreenshotRunner {
     private static func summary(_ m: TableTabModel, _ view: String) {
         m.showDetail = false
         switch view {
+        case "table-pivot-colours": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum, dates: .day)
         case "table-pivot": m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
         case "table-pivot-two":
             m.summary.chosen = SummarySpec(rows: ["status", "customer_id"], columns: ["ordered_at"],

@@ -19,8 +19,77 @@ enum SelfTestGlobalSQL {
         format(check)
         globalTabs(check)
         apiExample(check)
+        origins(check)
+        colours(check)
         totals(check)
         endToEnd(check)
+    }
+
+    /// Which blocks each result column comes from (`GlobalSQLOrigins`): plain columns, expressions, local blocks,
+    /// subqueries and unions, on tables loaded as a run loads them.
+    private static func origins(_ check: (Bool, String) -> Void) {
+        let head = "WITH customers AT @shop AS (SELECT 1), billing AT @erp AS (SELECT 1), web AT @store AS (SELECT 1)"
+        func of(_ rest: String) -> [String] {
+            do {
+                let s = try GlobalSQLStore()
+                defer { s.close() }
+                let q = try GlobalSQLParser.parse(head + rest, rules: { _ in .sql(.sqlite) })
+                return try s.runNow { d in
+                    try GlobalSQLStore.load(d, table: "customers", columns: [("id", .integer), ("name", .text), ("country", .text)], rows: [["1", "Ada", "ES"]], cancelled: { false })
+                    try GlobalSQLStore.load(d, table: "billing", columns: [("customer_id", .integer), ("total", .decimal)], rows: [["1", "10.5"]], cancelled: { false })
+                    try GlobalSQLStore.load(d, table: "web", columns: [("name", .text), ("customer.email", .text), ("customer_id", .integer)], rows: [["#1", "a@example.com", "1"]], cancelled: { false })
+                    _ = try d.send(q.localSQL)
+                    let found = GlobalSQLOrigins.of(q.final, query: q, driver: d).map { $0.sorted().joined(separator: "+") }
+                    // Nothing is left watching the statements that come next.
+                    _ = try d.send("SELECT COUNT(*) FROM customers")
+                    return found
+                }
+            } catch { return ["error: \(error.localizedDescription)"] }
+        }
+        func expect(_ sql: String, _ want: [String], _ what: String) {
+            let got = of(sql)
+            check(got == want, "globalsql origins: \(what) (\(got))")
+        }
+        expect(" SELECT c.name AS who, b.total, w.\"customer.email\" FROM customers c JOIN billing b ON b.customer_id = c.id LEFT JOIN web w ON w.customer_id = c.id",
+               ["customers", "billing", "web"], "plain columns, under another name or quoted")
+        expect(" SELECT c.name, SUM(b.total) AS spent, COUNT(w.name) AS orders, COUNT(*) AS n FROM customers c JOIN billing b ON b.customer_id = c.id LEFT JOIN web w ON w.customer_id = c.id GROUP BY c.name ORDER BY 2",
+               ["customers", "billing", "web", ""], "aggregates, and none for a row count")
+        expect(" SELECT b.customer_id + 0 AS k, c.name || ' ' || w.name AS both, 1 AS one FROM customers c JOIN billing b ON b.customer_id = c.id JOIN web w ON w.customer_id = b.customer_id",
+               ["billing", "customers+web", ""], "an expression on a column the join reads too, one on two sources, a constant")
+        expect(", totals AS (SELECT customer_id, SUM(total) AS spent FROM billing GROUP BY customer_id) SELECT c.name, t.spent, round(t.spent) AS r FROM customers c JOIN totals t ON t.customer_id = c.id",
+               ["customers", "billing", "billing"], "through a local block's own expression")
+        expect(", totals (k, s) AS (SELECT customer_id, SUM(total) FROM billing GROUP BY 1) SELECT s, c.* FROM customers c JOIN totals ON k = c.id",
+               ["billing", "customers", "customers", "customers"], "a local block with column names, and a star")
+        expect(" SELECT x.n, x.t FROM (SELECT c.name AS n, MAX(b.total) AS t FROM customers c JOIN billing b ON b.customer_id = c.id GROUP BY c.name) x",
+               ["customers", "billing"], "through a subquery")
+        expect(" SELECT name FROM customers UNION ALL SELECT name FROM web", ["customers+web"], "a union reads both sides")
+        expect(" SELECT upper(name) -- from billing, no\n, 'web, name' AS s FROM customers WHERE country = 'ES' LIMIT 5", ["customers", ""], "comments and strings name nothing")
+        expect(" SELECT (SELECT SUM(total) FROM billing b WHERE b.customer_id = c.id) AS t FROM customers c", ["billing+customers"], "a subquery in the list")
+    }
+
+    /// The sources' colours: given out apart from each other, kept, tolerant of an unknown one, and readable.
+    private static func colours(_ check: (Bool, String) -> Void) {
+        let ids = SourceColour.palette.map(\.id)
+        let first = SourceColour.given(["a", "b", "c"], kept: [:])
+        check([first["a"], first["b"], first["c"]] == [ids[0], ids[1], ids[2]], "globalsql colours: the first query's sources take the palette in order")
+        let next = SourceColour.given(["c", "d"], kept: first)
+        check(next["c"] == ids[2] && next["d"] == ids[3], "globalsql colours: a known source keeps its own, a new one takes one not used")
+        let chosen = SourceColour.given(["e", "f"], kept: ["e": "#12AB9F", "f": "nothing we know"])
+        check(chosen["e"] == "#12AB9F" && SourceColour(chosen["f"] ?? "") != nil, "globalsql colours: a chosen one stays, an unknown one is replaced")
+        let many = (0..<20).map { "s\($0)" }, all = SourceColour.given(many, kept: [:])
+        check(many.allSatisfy { SourceColour(all[$0] ?? "") != nil } && Set(many.prefix(ids.count).compactMap { all[$0] }).count == ids.count,
+              "globalsql colours: more sources than colours repeat only once all are used")
+        for c in SourceColour.palette {
+            let light = SourceColour.contrast(c.light, 0xFFFFFF), dark = SourceColour.contrast(c.dark, 0x1E1E1E)
+            check(light >= 4.5 && dark >= 4.5, String(format: "globalsql colours: %@ reads as text (%.1f light, %.1f dark)", c.id, light, dark))
+        }
+        check(SourceColour.contrast(SourceColour.readable(0xFFF04A, on: 0xFFFFFF, towards: 0), 0xFFFFFF) >= 4.5, "globalsql colours: a pale chosen colour is darkened for text")
+        check(SourceColour("#12ab9f") != nil && SourceColour("#12AB9") == nil && SourceColour("mauve-ish") == nil, "globalsql colours: a hex value is one, other text is not")
+        var s = GlobalSQLSettings()
+        s.colours = first
+        let back = (try? JSONEncoder().encode(s)).flatMap { try? JSONDecoder().decode(GlobalSQLSettings.self, from: $0) }
+        check(back?.colours == first && (try? JSONDecoder().decode(GlobalSQLSettings.self, from: Data(#"{"runs":3,"colours":7}"#.utf8)))?.runs == 3,
+              "globalsql colours: kept in the settings; a damaged list costs nothing else")
     }
 
     /// The first query's block on an API names a table and columns the API has (`GlobalSQLModel.apiExample`).
@@ -262,6 +331,14 @@ enum SelfTestGlobalSQL {
         check(done, "globalsql e2e: the run ends")
         check(m.error == nil, "globalsql e2e: no error (\(m.error ?? ""))")
         check(m.result?.rows.map { $0.compactMap { $0 } } == [["Ada", "12.75"], ["Bo", "7"]], "globalsql e2e: the join's rows (\(String(describing: m.result?.rows)))")
+        let marks = m.columnMarks(), shopColour = m.colour(sources[0].colourKey), crmColour = m.colour(sources[1].colourKey)
+        check(shopColour != nil && crmColour != nil && shopColour != crmColour && marks[0]?.colour == crmColour && marks[1]?.colour == shopColour,
+              "globalsql e2e: each column has the colour of the database it came from, the sum too (\(marks))")
+        check(m.readFrom.map(\.alias) == ["shop", "crm"] && m.aliasColours()["crm"] == crmColour, "globalsql e2e: the sources and their aliases have those colours")
+        if let red = SourceColour("red") {
+            m.setColour(sources[1].colourKey, red)
+            check(m.columnMarks()[0]?.colour == red, "globalsql e2e: another colour is chosen without running again")
+        }
         let t = m.totals
         check(t.rows == 5 && t.bytes > 0, "globalsql e2e: the totals count the rows and bytes read (\(t))")
         check(m.finalState.map { if case .done(2, _) = $0 { return true }; return false } ?? false, "globalsql e2e: the final statement is done")

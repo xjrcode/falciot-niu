@@ -2168,7 +2168,18 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   fields of the first list its selection reads, `field.sub` for an object as `GraphQLAPI.flatten` does; a MongoDB
   `db.<c>.find(…)`, the top-level fields of the collection's sample). A column list after
   the block's name wins over both.
-- **Colours.** Only in this editor, `AT` before an `@alias` is a keyword and the `@alias` has a colour of its own.
+- **Colours.** Each database has a colour (`SourceColour`), given on the first run that reads it (one no other source
+  of that query has, from a palette of eight) and kept for the connection and its database, whatever its alias
+  (`globalSQL.colours` in the settings). Above the result, "Read from" lists the databases it was read from in their
+  colours; a click on one opens the palette, and "Other colour…" the system's colour panel. The result's columns carry
+  the colour of the database they come from: a bar at the left of the title, a lighter one on the cells
+  (`GridData.columnMarks`), and the title's tooltip names the alias. A colour changed shows at once, without a run.
+  Which database a column comes from is asked of SQLite once the final statement has run (`GlobalSQLOrigins`, which
+  only prepares statements): its column metadata for a plain column, also through local blocks and subqueries; for an
+  expression, the columns the authorizer sees it read beyond what the FROM reads. A column of several databases, or of
+  none (`COUNT(*)`, a constant), has no bar; several are named in the tooltip.
+  Only in this editor, `AT` before an `@alias` is a keyword and the `@alias` has its database's colour (teal until it
+  has one).
 - **Saved Global SQL queries** are a list of their own, `global-queries.json` in the app's folder (same format and
   writing rules as `saved-queries.json`), shown in the tab's side pane (the bookmark button). Save Query… saves the
   tab's text under a name; with the name it was opened with, it saves over it. Double-click opens one in the tab.
@@ -3230,6 +3241,9 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   carries its group's names. Without a click the arrow sits on the title the Order pop-up follows. Changing the
   summary or the Order pop-up clears the click. The chart draws its groups in the same order (`SummaryPlot(sort:)`);
   a stretch marked on it is then a list of groups, not a range.
+- Colours (a button at the right end of the pivot's bar, off at first; `pivotColours` in the settings, for every pivot)
+  tints each value's cell: the larger, the stronger, blue above zero and orange below, nothing at zero
+  (`GridData.heat`, `HeatColours`). Each value summed is measured with the largest of its own; the totals have none.
 - The pane asks its window for no room of its own (a fixed ideal size, no minimum, its note two lines at most): a
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
 - The chart (Swift Charts, `SummaryChart`) draws the same summary: bars (lying down for names, standing for dates),

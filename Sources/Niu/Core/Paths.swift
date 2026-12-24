@@ -180,6 +180,8 @@ struct AppSettings: Codable, Equatable {
     /// Format (⌘I) in the query editor: spaces per level (1–8), or a tab per level.
     var formatIndentWidth = 2
     var formatUseTabs = false
+    /// The Pivot view tints its cells by their value ("Colours" in its bar).
+    var pivotColours = false
     /// MongoDB collection tabs: pinned tree columns per collection, and the review panel's state.
     var mongo = MongoSettings()
     /// Global SQL: the guide's state and the one-time thank-you note (`GlobalSQLSettings`).
@@ -250,6 +252,7 @@ struct AppSettings: Codable, Equatable {
         connectionLastUsed = value(.connectionLastUsed, [:])
         formatIndentWidth = value(.formatIndentWidth, 2)
         formatUseTabs = value(.formatUseTabs, false)
+        pivotColours = value(.pivotColours, false)
         mongo = value(.mongo, MongoSettings())
         globalSQL = value(.globalSQL, GlobalSQLSettings())
     }

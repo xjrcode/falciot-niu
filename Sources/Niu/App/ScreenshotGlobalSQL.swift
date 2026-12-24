@@ -11,7 +11,7 @@ import FalciotBusinessCentral
 /// MongoDB database `niu_test_shot_events` (signups) and the store's orders. The databases are dropped before the
 /// process exits.
 extension ScreenshotRunner {
-    static let globalSQLViews: Set<String> = ["global-sql"]
+    static let globalSQLViews: Set<String> = ["global-sql", "global-sql-files", "global-sql-colour"]
 
     static let globalSQLShotQuery = """
     WITH
@@ -39,7 +39,71 @@ extension ScreenshotRunner {
     /// Invented countries, one per customer in turn.
     private static let globalSQLCountries = ["ES", "FR", "IT", "SE", "GB", "ES", "DE", "PT", "NL", "CZ", "NO", "FR"]
 
+    /// global-sql-files: the same query without servers, over four SQLite files of invented rows (their blocks in
+    /// SQL); global-sql-colour: that, with the colours of the first source open.
+    private static func globalSQLFiles(app: AppDelegate, choose: Bool) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("niu-shot-gsql-\(getpid())", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        cleanups.append { try? FileManager.default.removeItem(at: dir) }
+        let people = ["Ada Vidal", "Bruno Costa", "Clara Riba", "Dario Conti", "Elsa Lind", "Felix Moreau", "Greta Holm", "Hugo Serra", "Ines Prat", "Jonas Beck", "Karin Dahl", "Leo Fabre"]
+        let ids = Array(people.indices)
+        let channels = ["newsletter", "search", "friend", "podcast"]
+        let made: [(String, EnvTag, String)] = [
+            ("Shop", .production, "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, country TEXT); INSERT INTO customers VALUES "
+                + ids.map { "(\($0 + 1),'\(people[$0])','\(globalSQLCountries[$0])')" }.joined(separator: ",")),
+            ("Billing", .staging, "CREATE TABLE invoices(customer_id INTEGER, total NUMERIC); INSERT INTO invoices VALUES "
+                + ids.map { "(\($0 + 1),\(($0 * 137) % 480 + 60).9)" }.joined(separator: ",")),
+            ("Events", .development, "CREATE TABLE signups(customer_id INTEGER, channel TEXT); INSERT INTO signups VALUES "
+                + ids.filter { $0 % 5 != 4 }.map { "(\($0 + 1),'\(channels[$0 % 4])')" }.joined(separator: ",")),
+            ("Store", .testing, "CREATE TABLE orders(customer_id INTEGER, name TEXT); INSERT INTO orders VALUES "
+                + ids.flatMap { i in (0..<(i * 5 % 4)).map { "(\(i + 1),'#\(1000 + i * 10 + $0)')" } }.joined(separator: ",")),
+        ]
+        let main = app.main, connections = app.store
+        var first: UUID?
+        for (name, tag, sql) in made {
+            let path = dir.appendingPathComponent(name.lowercased() + ".sqlite").path
+            FileManager.default.createFile(atPath: path, contents: nil)
+            let d = SQLiteDriver(path: path)
+            do { try d.connect(); _ = try d.send(sql) } catch { print("screenshot: \(name): \(error)") }
+            d.close()
+            var c = ConnectionConfig()
+            c.name = name; c.kind = .sqlite; c.filePath = path; c.tag = tag
+            connections.upsert(c)
+            main.connect(c, password: "", sshPassword: nil, save: false)
+            if first == nil { first = c.id }
+        }
+        guard let first else { return }
+        main.resort()
+        connections.settings.globalSQL.guideHidden = true
+        let query = globalSQLShotQuery
+            .replacingOccurrences(of: "SELECT id, name, email, country FROM", with: "SELECT id, name, country FROM")
+            .replacingOccurrences(of: "db.signups.find({}, { _id: 0, customer_id: 1, channel: 1 })", with: "SELECT customer_id, channel FROM signups")
+            .replacingOccurrences(of: "{ orders(first: 250) { nodes { name customer { email } } } }", with: "SELECT customer_id, name FROM orders")
+            .replacingOccurrences(of: "w.\"customer.email\" = c.email", with: "w.customer_id = c.id")
+        var settled: Date?
+        after({
+            guard main.globalSQLSources().count >= 4 else { return false }
+            if settled == nil { settled = Date().addingTimeInterval(1) }
+            return Date() >= settled!
+        }) {
+            guard let ws = main.workspaces[first] else { return }
+            main.sidebarSelection = .connection(first)
+            main.select(.connection(first))
+            ws.openGlobalSQL(main: main, store: connections, text: query)
+            guard case .globalSQL(let m)? = ws.activeTab?.content else { return }
+            let t = Date().addingTimeInterval(1)
+            after({ Date() >= t }) {
+                m.run(at: 0)
+                after({ if case .done? = m.finalState { return true }; return m.error != nil }) {
+                    print("screenshot: marks \(m.columnMarks().sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.note) \($0.value.colour?.id ?? "-")" }) \(m.error ?? "")")
+                    if choose { m.choosing = m.readFrom.first?.colourKey }
+                }
+            }
+        }
+    }
+
     static func globalSQLScene(app: AppDelegate, view: String) {
+        if view != "global-sql" { globalSQLFiles(app: app, choose: view == "global-sql-colour"); return }
         let env = ProcessInfo.processInfo.environment
         func server(_ key: String, _ kind: DBKind) -> (ConnectionConfig, String)? {
             guard let text = env[key], let u = URLComponents(string: text), let host = u.host else { return nil }

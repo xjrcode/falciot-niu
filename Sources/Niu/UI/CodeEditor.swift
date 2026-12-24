@@ -113,6 +113,8 @@ struct CodeEditor: NSViewRepresentable {
     var fontRole: FontRole = .code
     /// The Global SQL tab's editor: `AT` before an `@alias` is a keyword and the alias has a colour of its own.
     var globalSQL = false
+    /// The colour of each open database's alias (lowercased) in that editor; one without a colour yet is teal.
+    var aliasColours: [String: SourceColour] = [:]
     /// Notes after the end of some lines (`CompletingTextView.LineNote`).
     var lineNotes: [CompletingTextView.LineNote] = []
 
@@ -167,6 +169,7 @@ struct CodeEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let recolour = context.coordinator.parent.aliasColours != aliasColours
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? NSTextView else { return }
         handle?.textView = tv
@@ -178,6 +181,8 @@ struct CodeEditor: NSViewRepresentable {
             tv.string = text
             context.coordinator.highlight()
             context.coordinator.markStatement()
+        } else if recolour {
+            context.coordinator.highlight()
         }
         context.coordinator.reportHeight()
     }
@@ -303,7 +308,7 @@ struct CodeEditor: NSViewRepresentable {
             }
             storage.beginEditing()
             storage.setAttributes([.font: CodeFont.ns(parent.fontRole), .foregroundColor: NSColor.labelColor], range: full)
-            for sp in Self.spans(tv.string, language: parent.language, globalSQL: parent.globalSQL) {
+            for sp in Self.spans(tv.string, language: parent.language, globalSQL: parent.globalSQL, aliases: parent.aliasColours) {
                 storage.addAttribute(.foregroundColor, value: sp.color, range: sp.range)
                 if sp.bold { storage.addAttribute(.font, value: CodeFont.ns(parent.fontRole, weight: .semibold), range: sp.range) }
             }
@@ -333,14 +338,14 @@ struct CodeEditor: NSViewRepresentable {
             if let old = highlighted {
                 lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSIntersectionRange(old, NSRange(location: 0, length: text.length)))
             }
-            for sp in Self.spans(text.substring(with: range), language: parent.language, globalSQL: parent.globalSQL) {
+            for sp in Self.spans(text.substring(with: range), language: parent.language, globalSQL: parent.globalSQL, aliases: parent.aliasColours) {
                 lm.addTemporaryAttribute(.foregroundColor, value: sp.color, forCharacterRange: NSRange(location: range.location + sp.range.location, length: sp.range.length))
             }
             highlighted = range
         }
 
         /// The coloured ranges of `text` (UTF-16), and which are bold (SQL keywords).
-        static func spans(_ text: String, language: CodeLanguage, globalSQL: Bool) -> [(range: NSRange, color: NSColor, bold: Bool)] {
+        static func spans(_ text: String, language: CodeLanguage, globalSQL: Bool, aliases: [String: SourceColour] = [:]) -> [(range: NSRange, color: NSColor, bold: Bool)] {
             if language == .json {
                 // The JSON colours, as the JSON view shows documents.
                 return JSONHighlight.spans(text).map { ($0.range, JSONColors.color($0.kind), false) }
@@ -364,7 +369,9 @@ struct CodeEditor: NSViewRepresentable {
                         for m in at.matches(in: text, range: full) { out.append((m.range, JSONColors.keyword, true)) }
                     }
                     if let alias = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_@])@[A-Za-z0-9_]+"#) {
-                        for m in alias.matches(in: text, range: full) { out.append((m.range, NSColor.systemTeal, true)) }
+                        for m in alias.matches(in: text, range: full) {
+                            out.append((m.range, aliases[ns.substring(with: m.range).dropFirst().lowercased()]?.text ?? NSColor.systemTeal, true))
+                        }
                     }
                 }
             } else {

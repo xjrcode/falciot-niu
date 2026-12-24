@@ -50,9 +50,11 @@ enum Palette {
 
     /// A colour for the light and the dark appearance.
     static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        NSColor(name: nil) { a in
-            a.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil ? .hexColor(dark) : .hexColor(light)
-        }
+        NSColor(name: nil) { a in isDark(a) ? .hexColor(dark) : .hexColor(light) }
+    }
+
+    static func isDark(_ a: NSAppearance) -> Bool {
+        a.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
     }
 }
 

@@ -195,6 +195,9 @@ struct GlobalSQLSource {
         }
     }
 
+    /// Its colour is kept under this: the connection and its database, whatever alias it has now.
+    var colourKey: String { session.config.id.uuidString + "/" + database }
+
     /// "MySQL · Shop" (and the database when it says more).
     var label: String {
         let db = database.isEmpty || database == connectionName ? "" : " / " + database

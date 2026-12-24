@@ -231,11 +231,20 @@ enum SummaryFormat {
         }.map(\.element)
     }
 
+    /// Each value over the largest of its kind (every value summed is measured with its own), for the tint behind it;
+    /// not the totals, beside which any group is small.
+    static func heat(_ s: Summary, _ rows: [Summary.Row]) -> [[Double?]] {
+        let kinds = max(1, s.valueTitles.count)
+        var top = Array(repeating: 0.0, count: kinds)
+        for r in rows { for (i, v) in r.values.enumerated() { if let v = double(v) { top[i % kinds] = max(top[i % kinds], abs(v)) } } }
+        return rows.map { r in r.values.enumerated().map { i, v in double(v).flatMap { top[i % kinds] > 0 ? $0 / top[i % kinds] : nil } } }
+    }
+
     /// The pivot as a grid: the groups down first (a group's name is written on its first row only), one column per
     /// group across and their total, and the totals in the last row.
     /// `sort`: a column of this grid to put the rows in order by (every row then carries its names; the totals stay
     /// last). `byValue`: without `sort`, the rows are in the order of their first value, largest first, not by name.
-    static func grid(_ s: Summary, version: Int, sort: GridSort? = nil, byValue: Bool = false) -> GridData {
+    static func grid(_ s: Summary, version: Int, sort: GridSort? = nil, byValue: Bool = false, heat: Bool = false) -> GridData {
         var names = s.rowTitles
         var used = Set(names)
         func unique(_ n: String) -> String {
@@ -273,6 +282,7 @@ enum SummaryFormat {
         var g = GridData(columns: names.map { ColumnInfo(name: $0) }, rows: rows, version: version)
         g.metadata = true
         g.numberColumns = Set(lead..<names.count)
+        if heat { g.heat = Self.heat(s, ordered).map { Array(repeating: nil, count: lead) + $0 } }
         // The title that carries the arrow: the clicked one, else the one the spec's order follows.
         g.sorted = sort ?? (byValue ? GridSort(column: lead + (across ? s.columnKeys.count * s.valueTitles.count : 0), ascending: false)
                                     : GridSort(column: 0, ascending: true))
@@ -385,6 +395,8 @@ struct SummaryPane: View {
     var drill: SummaryDrill? = nil
 
     private static let none = "\u{1}none"
+    @Environment(ConnectionStore.self) private var store: ConnectionStore?
+    private var heat: Bool { store?.settings.pivotColours ?? false }
 
     var body: some View {
         let spec = model.spec(for: data)
@@ -425,7 +437,7 @@ struct SummaryPane: View {
                 SummaryChart(plot: plot, kind: kind, valueTitle: summary.valueTitle, dates: summary.datesDown,
                              marked: $model.marked, chosen: drill.map { d in { chosen(plot, $0, summary: summary, spec: spec, drill: d) } }, open: drill?.open)
             } else {
-                DataGrid(data: model.grid(stamp) { SummaryFormat.grid(summary, version: stamp, sort: model.pivotSort, byValue: spec.sort == .value) },
+                DataGrid(data: model.grid(stamp) { SummaryFormat.grid(summary, version: stamp, sort: model.pivotSort, byValue: spec.sort == .value, heat: heat) },
                          selectableCells: true, showRowNumbers: false,
                          callbacks: GridCallbacks(onSort: { c, asc in model.pivotSort = GridSort(column: c, ascending: asc) }), actions: actions)
                     .widths(widthKey, persist: false)
@@ -446,6 +458,7 @@ struct SummaryPane: View {
         h.combine(spec.dates); h.combine(spec.sort)
         h.combine(model.pivotSort?.column); h.combine(model.pivotSort?.ascending)
         h.combine(model.serial)
+        h.combine(heat)
         return h.finalize()
     }
 
@@ -517,7 +530,8 @@ struct SummaryPane: View {
         let fields = names.map { ($0, $0) }
         let used = Set(spec.rows + spec.columns)
         let free = names.filter { !used.contains($0) }
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return HStack(spacing: 0) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
                     Text(verbatim: L("Rows")).foregroundStyle(.secondary)
@@ -607,6 +621,17 @@ struct SummaryPane: View {
             }
             .controlSize(.small)
             .padding(.horizontal, 12).padding(.vertical, 7)
+        }
+        // Outside the part that scrolls: in view however many fields there are.
+        if model.view == .pivot, let store {
+            Toggle(isOn: Binding(get: { heat }, set: { store.settings.pivotColours = $0; store.saveSettings() })) {
+                Label { Text(verbatim: L("Colours")) } icon: { Image(systemName: heat ? "paintpalette.fill" : "paintpalette") }
+                    .foregroundStyle(heat ? Color(nsColor: Palette.action) : Color.primary)
+            }
+            .toggleStyle(.button).controlSize(.small)
+            .help(L("Tint each cell by its value: the larger, the stronger (below zero, in orange)"))
+            .padding(.horizontal, 12)
+        }
         }
         .chromeSurface()
     }
