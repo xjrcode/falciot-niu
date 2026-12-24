@@ -2730,8 +2730,8 @@
 "Swap the two tables" = "Intercanvia les dues taules";
 "Export" = "Exporta";
 "Copy as Image" = "Copia com a imatge";
-"Copy as Mermaid" = "Copia com a Mermaid";
-"Export the map as it is drawn: PDF, PNG or a Mermaid diagram" = "Exporta el mapa tal com es dibuixa: PDF, PNG o un diagrama Mermaid";
+"Copy as Text" = "Copia com a text";
+"Export the map as it is drawn, or its tables and relations as text" = "Exporta el mapa tal com es dibuixa, o les seves taules i relacions com a text";
 "The map could not be exported." = "El mapa no s'ha pogut exportar.";
 "Clear the path" = "Treu el camí";
 "zoom in to see the columns" = "apropa per veure les columnes";

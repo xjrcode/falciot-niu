@@ -4,7 +4,8 @@ What changed in each version of Niu. The section of the version being built is p
 
 ## 0.6.1
 
-- **Export the Schema Map.** The map's header has an Export menu: a PDF or a PNG of the map as it is drawn, and a Mermaid `erDiagram` with its tables, the columns the map shows for them (Keys, All or None) and their relations. All three are of what is on the map, the focused table and its reach, the whole schema or a path, and of all of it, not only the part the window shows. The image and the Mermaid text can be copied instead of saved.
+- **Export the Schema Map.** The map's header has an Export menu: a PDF or a PNG of the map as it is drawn, with the selected table and its relations marked, and its tables and relations as text in four languages: Mermaid, DBML, PlantUML and SQL (`CREATE TABLE` with its foreign keys). Every export is of what is on the map, the focused table and its reach, the whole schema or a path, and of all of it, not only the part the window shows. The image and each text can be copied instead of saved.
+- The text exports bring the columns the map shows (Keys or All). With None, Mermaid and PlantUML give the tables' names alone, and DBML and SQL still bring the key columns, which their relations need. They work for an API's or Business Central's entities as for a database's tables.
 - **The selected table's relations stand out.** Clicking a table draws its relations in blue and dims the others, so they can be followed where many cross.
 - Closing a path brings the columns back: a path too big for its columns is shown as names alone, and the map stayed that small afterwards, with Keys and All seeming to do nothing. Choosing Keys or All now also makes the map big enough to show them, and the status bar says when a map is too small for columns.
 - Both ends of Find Path can be cleared with the ✕ beside them.

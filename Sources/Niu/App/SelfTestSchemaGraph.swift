@@ -258,16 +258,38 @@ enum SelfTestSchemaGraph {
         check(m.rows(of: "orders").map(\.name) == ["id", "customer_id"] && m.rows(of: "orders")[0].primary && m.rows(of: "orders")[1].foreign
               && m.rows(of: "order_items").map(\.name) == ["order_id", "line_no", "product_id"],
               "schema map model: a table shows its key columns (\(m.rows(of: "orders").map(\.name)))")
-        let diagram = SchemaMapExport.mermaid(m)
+        let diagram = SchemaMapExport.text(.mermaid, m)
         check(diagram.hasPrefix("erDiagram\n    orders {\n        integer id PK\n        integer customer_id FK\n    }\n")
               && diagram.contains("\n    orders }o--|| customers : \"customer_id\"\n") && diagram.contains("\n    order_items }o--|| orders : \"order_id\"\n")
               && !diagram.contains("products"),
               "schema map export: Mermaid has the map's tables, their key columns and relations (\(diagram))")
-        let odd = SchemaMapExport.mermaid(tables: [(id: "a", title: "Sales Header", rows: [SchemaNodeRow(name: "No.", type: "NVARCHAR(20)", primary: true, foreign: false)]),
-                                                  (id: "b", title: "Sales_Header", rows: []), (id: "c", title: "1st", rows: [])],
-                                         relations: [(from: "b", to: "a", label: "")])
+        let oddTables = [SchemaExportTable(id: "a", name: "Sales Header", rows: [SchemaNodeRow(name: "No.", type: "NVARCHAR(20)", primary: true, foreign: false, notNull: true)]),
+                         SchemaExportTable(id: "b", name: "Sales_Header", rows: []), SchemaExportTable(id: "c", name: "1st", rows: [])]
+        let odd = SchemaMapExport.mermaid(tables: oddTables, relations: [SchemaExportRelation(from: "b", to: "a", columns: [], refColumns: [])])
         check(odd == "erDiagram\n    Sales_Header[\"Sales Header\"] {\n        nvarchar_20 No_ PK \"No.\"\n    }\n    Sales_Header_2[\"Sales_Header\"]\n    t_1st[\"1st\"]\n    Sales_Header_2 }o--|| Sales_Header : \"references\"\n",
               "schema map export: names Mermaid cannot take get a word of their own and keep the real one beside it (\(odd))")
+        let lines = [SchemaExportTable(id: "h", name: "header", rows: [SchemaNodeRow(name: "id", type: "INTEGER", primary: true, foreign: false, notNull: true)]),
+                     SchemaExportTable(id: "l", schema: "sales", name: "order line", rows: [
+                        SchemaNodeRow(name: "order_id", type: "INTEGER", primary: true, foreign: true, notNull: true),
+                        SchemaNodeRow(name: "line_no", type: "INTEGER", primary: true, foreign: false, notNull: true),
+                        SchemaNodeRow(name: "note", type: "character varying", primary: false, foreign: false)]),
+                     SchemaExportTable(id: "x", name: "unread", rows: [])]
+        let keys = [SchemaExportRelation(from: "l", to: "h", columns: ["order_id"], refColumns: ["id"]), SchemaExportRelation(from: "x", to: "h", columns: ["h"], refColumns: ["id"])]
+        let dbml = SchemaMapExport.dbml(tables: lines, relations: keys)
+        check(dbml == "Table \"header\" {\n  \"id\" integer [pk]\n}\n\nTable \"sales\".\"order line\" {\n  \"order_id\" integer [not null]\n  \"line_no\" integer [not null]\n  \"note\" \"character varying\"\n\n  indexes {\n    (\"order_id\", \"line_no\") [pk]\n  }\n}\n\nTable \"unread\" {\n}\n\nRef: \"sales\".\"order line\".\"order_id\" > \"header\".\"id\"\nRef: \"unread\".\"h\" > \"header\".\"id\"\n",
+              "schema map export: DBML with a key of several columns as an index and each relation as a Ref (\(dbml))")
+        let ddl = SchemaMapExport.sql(tables: lines, relations: keys)
+        check(ddl == "CREATE TABLE \"header\" (\n    \"id\" INTEGER NOT NULL,\n    PRIMARY KEY (\"id\")\n);\n\nCREATE TABLE \"sales\".\"order line\" (\n    \"order_id\" INTEGER NOT NULL,\n    \"line_no\" INTEGER NOT NULL,\n    \"note\" character varying,\n    PRIMARY KEY (\"order_id\", \"line_no\")\n);\n\n-- \"unread\": its columns are not known\n\nALTER TABLE \"sales\".\"order line\" ADD FOREIGN KEY (\"order_id\") REFERENCES \"header\" (\"id\");\n",
+              "schema map export: SQL makes the tables and then their foreign keys, a table with no columns read as a comment (\(ddl))")
+        let uml = SchemaMapExport.plantUML(tables: lines, relations: keys)
+        check(uml == "@startuml\nhide circle\nskinparam linetype ortho\n\nentity \"header\" as header {\n  * id : integer <<PK>>\n}\n\nentity \"sales.order line\" as sales_order_line {\n  * order_id : integer <<PK>> <<FK>>\n  * line_no : integer <<PK>>\n  --\n  note : character varying\n}\n\nentity \"unread\" as unread {\n}\n\nsales_order_line }o--|| header : order_id\nunread }o--|| header : h\n@enduml\n",
+              "schema map export: PlantUML entities with the key above the line (\(uml))")
+        m.columnMode = .none
+        let bare = SchemaMapExport.text(.sql, m), named = SchemaMapExport.text(.mermaid, m)
+        m.columnMode = .keys
+        check(bare.contains("CREATE TABLE \"orders\" (\n    \"id\" INTEGER NOT NULL,\n    \"customer_id\" INTEGER,\n    PRIMARY KEY (\"id\")\n);")
+              && bare.contains("ALTER TABLE \"orders\" ADD FOREIGN KEY (\"customer_id\") REFERENCES \"customers\" (\"id\");") && !named.contains("{"),
+              "schema map export: with no columns on the map SQL still brings the keys, and Mermaid the names alone (\(bare))")
         let pdf = SchemaMapExport.pdf(m), png = SchemaMapExport.png(m).flatMap { NSBitmapImageRep(data: $0) }
         // To look at what an export draws: NIU_SELFTEST_KEEP=<folder> leaves both files there.
         if let keep = ProcessInfo.processInfo.environment["NIU_SELFTEST_KEEP"] {

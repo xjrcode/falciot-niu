@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// The Schema Map as a file: a PDF or a PNG of the map as it is drawn, and a Mermaid `erDiagram` of its tables and
-/// relations. All three are of what is on the map (the focused table and its reach, the whole schema, a path), not of
+/// The Schema Map as a file: a PDF or a PNG of the map as it is drawn, and its tables and relations as text: a
+/// Mermaid `erDiagram`, DBML, a PlantUML entity diagram and SQL `CREATE TABLE`s. All are of what is on the map (the focused table and its reach, the whole schema, a path), not of
 /// the whole database, and of all of it, not of the part the window shows.
 enum SchemaMapExport {
     static let margin: CGFloat = 48
@@ -40,17 +40,31 @@ enum SchemaMapExport {
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// The tables on the map with the columns the map shows for them (Keys, All or None) and the relations between
-    /// them.
-    @MainActor static func mermaid(_ m: SchemaMapModel) -> String {
+    /// The tables on the map and the relations between them, as the text formats take them. `keys`: with Columns at
+    /// None the tables still bring their key columns (DBML and SQL say a relation by its columns).
+    @MainActor static func content(_ m: SchemaMapModel, keys: Bool) -> (tables: [SchemaExportTable], relations: [SchemaExportRelation]) {
         let shown = Set(m.visible)
-        let tables = m.visible.map { (id: $0, title: m.title($0), rows: m.rows(of: $0).filter { !$0.more }) }
+        let current = m.space?.currentSchema
+        let tables = m.visible.map { id -> SchemaExportTable in
+            let t = m.graph.table(id)
+            let schema = t?.schema.flatMap { $0.isEmpty || $0 == current ? nil : $0 }
+            return SchemaExportTable(id: id, schema: schema, name: t?.name ?? id, rows: m.exportRows(of: id, keys: keys))
+        }
         let relations = m.graph.relations.filter { shown.contains($0.from.id) && shown.contains($0.to.id) }
-            .map { (from: $0.from.id, to: $0.to.id, label: $0.columns.joined(separator: ", ")) }
-        return mermaid(tables: tables, relations: relations)
+            .map { SchemaExportRelation(from: $0.from.id, to: $0.to.id, columns: $0.columns, refColumns: $0.refColumns) }
+        return (tables, relations)
     }
 
-    /// A Mermaid word: letters, digits and "_", starting with a letter. Anything else becomes "_".
+    @MainActor static func text(_ format: SchemaExportFormat, _ m: SchemaMapModel) -> String {
+        switch format {
+        case .mermaid: let c = content(m, keys: false); return mermaid(tables: c.tables, relations: c.relations)
+        case .plantUML: let c = content(m, keys: false); return plantUML(tables: c.tables, relations: c.relations)
+        case .dbml: let c = content(m, keys: true); return dbml(tables: c.tables, relations: c.relations)
+        case .sql: let c = content(m, keys: true); return sql(tables: c.tables, relations: c.relations)
+        }
+    }
+
+    /// A word for Mermaid and PlantUML: letters, digits and "_", starting with a letter. Anything else becomes "_".
     nonisolated static func word(_ s: String, start: String) -> String {
         var out = ""
         for u in s.unicodeScalars { out.unicodeScalars.append(u.isASCII && (CharacterSet.alphanumerics.contains(u) || u == "_") ? u : "_") }
@@ -59,21 +73,32 @@ enum SchemaMapExport {
     }
 
     private nonisolated static func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "'") + "\"" }
+    /// An identifier in double quotes, a quote inside it doubled (SQL).
+    private nonisolated static func ident(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+
+    /// A word of its own for each table, the same table never twice.
+    private nonisolated static func words(_ tables: [SchemaExportTable]) -> [String: String] {
+        var names: [String: String] = [:]
+        var taken = Set<String>()
+        for t in tables {
+            let base = word(t.title, start: "t_")
+            var name = base
+            var n = 2
+            while taken.contains(name) { name = base + "_" + String(n); n += 1 }
+            taken.insert(name)
+            names[t.id] = name
+        }
+        return names
+    }
 
     /// An `erDiagram`. The table that holds the key is the "many" end (`}o`) and the one it references the "one"
     /// (`||`), as the map draws them. A name Mermaid cannot take as it is goes as a word of its own, with the real
     /// name beside it: a table's as its alias, a column's as its comment.
-    nonisolated static func mermaid(tables: [(id: String, title: String, rows: [SchemaNodeRow])],
-                                    relations: [(from: String, to: String, label: String)]) -> String {
-        var names: [String: String] = [:]
-        var taken = Set<String>()
+    nonisolated static func mermaid(tables: [SchemaExportTable], relations: [SchemaExportRelation]) -> String {
+        let names = words(tables)
         var out = ["erDiagram"]
         for t in tables {
-            var name = word(t.title, start: "t_")
-            var n = 2
-            while taken.contains(name) { name = word(t.title, start: "t_") + "_" + String(n); n += 1 }
-            taken.insert(name)
-            names[t.id] = name
+            let name = names[t.id] ?? t.title
             let head = "    " + name + (name == t.title ? "" : "[" + quoted(t.title) + "]")
             guard !t.rows.isEmpty else { out.append(head); continue }
             out.append(head + " {")
@@ -90,10 +115,151 @@ enum SchemaMapExport {
         }
         for r in relations {
             guard let a = names[r.from], let b = names[r.to] else { continue }
-            out.append("    " + a + " }o--|| " + b + " : " + quoted(r.label.isEmpty ? "references" : r.label))
+            out.append("    " + a + " }o--|| " + b + " : " + quoted(r.columns.isEmpty ? "references" : r.columns.joined(separator: ", ")))
         }
         return out.joined(separator: "\n") + "\n"
     }
+
+    /// A PlantUML entity diagram in the same notation: each table an `entity` with its real name and a word as its
+    /// alias, the primary key above the line, and `}o--||` from the key's table to the one it references.
+    nonisolated static func plantUML(tables: [SchemaExportTable], relations: [SchemaExportRelation]) -> String {
+        let names = words(tables)
+        var out = ["@startuml", "hide circle", "skinparam linetype ortho", ""]
+        func line(_ r: SchemaNodeRow) -> String {
+            var l = "  " + (r.notNull || r.primary ? "* " : "") + r.name
+            if !r.type.isEmpty { l += " : " + r.type.lowercased() }
+            if r.primary { l += " <<PK>>" }
+            if r.foreign { l += " <<FK>>" }
+            return l
+        }
+        for t in tables {
+            out.append("entity " + quoted(t.title) + " as " + (names[t.id] ?? "t") + " {")
+            let primary = t.rows.filter(\.primary), rest = t.rows.filter { !$0.primary }
+            out += primary.map(line)
+            if !primary.isEmpty, !rest.isEmpty { out.append("  --") }
+            out += rest.map(line)
+            out.append("}")
+            out.append("")
+        }
+        for r in relations {
+            guard let a = names[r.from], let b = names[r.to] else { continue }
+            out.append(a + " }o--|| " + b + (r.columns.isEmpty ? "" : " : " + r.columns.joined(separator: ", ")))
+        }
+        out.append("@enduml")
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    /// A type as DBML takes it: as it is when it is one word (with its size, `varchar(20)`), else in quotes.
+    private nonisolated static func dbmlType(_ type: String) -> String {
+        let t = type.lowercased()
+        guard !t.isEmpty else { return "unknown" }
+        let plain = t.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "_(),".unicodeScalars.contains($0)) }
+        return plain ? t : quoted(t)
+    }
+
+    /// DBML: a `Table` per table and a `Ref` per relation, from the key's columns to the columns they reference
+    /// (`>`: many to one). A primary key of several columns is an index marked `pk`.
+    nonisolated static func dbml(tables: [SchemaExportTable], relations: [SchemaExportRelation]) -> String {
+        var out: [String] = []
+        var called: [String: String] = [:]
+        for t in tables {
+            let name = (t.schema.map { quoted($0) + "." } ?? "") + quoted(t.name)
+            called[t.id] = name
+            let primary = t.rows.filter(\.primary)
+            out.append("Table " + name + " {")
+            for r in t.rows {
+                var settings: [String] = []
+                if r.primary, primary.count == 1 { settings.append("pk") }
+                if r.notNull, !(r.primary && primary.count == 1) { settings.append("not null") }
+                out.append("  " + quoted(r.name) + " " + dbmlType(r.type) + (settings.isEmpty ? "" : " [" + settings.joined(separator: ", ") + "]"))
+            }
+            if primary.count > 1 {
+                out.append("")
+                out.append("  indexes {")
+                out.append("    (" + primary.map { quoted($0.name) }.joined(separator: ", ") + ") [pk]")
+                out.append("  }")
+            }
+            out.append("}")
+            out.append("")
+        }
+        func end(_ table: String, _ columns: [String]) -> String {
+            table + "." + (columns.count == 1 ? quoted(columns[0]) : "(" + columns.map(quoted).joined(separator: ", ") + ")")
+        }
+        for r in relations where !r.columns.isEmpty && r.columns.count == r.refColumns.count {
+            guard let a = called[r.from], let b = called[r.to] else { continue }
+            out.append("Ref: " + end(a, r.columns) + " > " + end(b, r.refColumns))
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    /// SQL that makes the tables again: `CREATE TABLE` with the columns' own types as the source gives them and the
+    /// primary key, then each relation as an `ALTER TABLE … ADD FOREIGN KEY`, so the order of the tables does not
+    /// matter. Standard quoting ("name"), whatever the source: it is a description to read or to bring into another
+    /// tool, not a backup. A table whose columns are not known is a comment.
+    nonisolated static func sql(tables: [SchemaExportTable], relations: [SchemaExportRelation]) -> String {
+        var out: [String] = []
+        var called: [String: String] = [:]
+        for t in tables {
+            let name = (t.schema.map { ident($0) + "." } ?? "") + ident(t.name)
+            called[t.id] = name
+            guard !t.rows.isEmpty else { out.append("-- " + name + ": its columns are not known"); out.append(""); continue }
+            var lines = t.rows.map { "    " + ident($0.name) + " " + ($0.type.isEmpty ? "TEXT" : $0.type) + ($0.notNull || $0.primary ? " NOT NULL" : "") }
+            let primary = t.rows.filter(\.primary)
+            if !primary.isEmpty { lines.append("    PRIMARY KEY (" + primary.map { ident($0.name) }.joined(separator: ", ") + ")") }
+            out.append("CREATE TABLE " + name + " (")
+            out.append(lines.joined(separator: ",\n"))
+            out.append(");")
+            out.append("")
+        }
+        let known = Set(tables.filter { !$0.rows.isEmpty }.map(\.id))
+        for r in relations where !r.columns.isEmpty && r.columns.count == r.refColumns.count && known.contains(r.from) && known.contains(r.to) {
+            guard let a = called[r.from], let b = called[r.to] else { continue }
+            out.append("ALTER TABLE " + a + " ADD FOREIGN KEY (" + r.columns.map(ident).joined(separator: ", ") + ") REFERENCES " + b
+                       + " (" + r.refColumns.map(ident).joined(separator: ", ") + ");")
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+}
+
+/// The text formats of the Schema Map's export.
+enum SchemaExportFormat: CaseIterable {
+    case mermaid, dbml, plantUML, sql
+
+    /// Names of products and of a language: the same in every language of the app.
+    var title: String {
+        switch self {
+        case .mermaid: return "Mermaid"
+        case .dbml: return "DBML"
+        case .plantUML: return "PlantUML"
+        case .sql: return "SQL (CREATE TABLE)"
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .mermaid: return "mmd"
+        case .dbml: return "dbml"
+        case .plantUML: return "puml"
+        case .sql: return "sql"
+        }
+    }
+}
+
+struct SchemaExportTable: Sendable {
+    var id: String
+    /// Only when it is not the schema on screen.
+    var schema: String? = nil
+    var name: String
+    var rows: [SchemaNodeRow]
+    var title: String { (schema.map { $0 + "." } ?? "") + name }
+}
+
+struct SchemaExportRelation: Sendable {
+    /// The table that holds the key, and the one it references.
+    var from: String
+    var to: String
+    var columns: [String]
+    var refColumns: [String]
 }
 
 /// The header's Export menu of the Schema Map.
@@ -104,16 +270,22 @@ struct SchemaMapExportMenu: View {
         Menu {
             Button { save("pdf", .pdf) { SchemaMapExport.pdf(model) } } label: { Text(verbatim: "PDF…") }
             Button { save("png", .png) { SchemaMapExport.png(model) } } label: { Text(verbatim: "PNG…") }
-            Button { save("mmd", UTType(filenameExtension: "mmd") ?? .plainText) { SchemaMapExport.mermaid(model).data(using: .utf8) } } label: { Text(verbatim: "Mermaid…") }
+            ForEach(SchemaExportFormat.allCases, id: \.self) { f in
+                Button { save(f.fileExtension, UTType(filenameExtension: f.fileExtension) ?? .plainText) { SchemaMapExport.text(f, model).data(using: .utf8) } } label: { Text(verbatim: f.title + "…") }
+            }
             Divider()
             Button(L("Copy as Image")) { copyImage() }
-            Button(L("Copy as Mermaid")) { copyToPasteboard(SchemaMapExport.mermaid(model)) }
+            Menu(L("Copy as Text")) {
+                ForEach(SchemaExportFormat.allCases, id: \.self) { f in
+                    Button { copyToPasteboard(SchemaMapExport.text(f, model)) } label: { Text(verbatim: f.title) }
+                }
+            }
         } label: {
             Label(L("Export"), systemImage: "square.and.arrow.up")
         }
         .fixedSize()
         .disabled(model.visible.isEmpty)
-        .help(L("Export the map as it is drawn: PDF, PNG or a Mermaid diagram"))
+        .help(L("Export the map as it is drawn, or its tables and relations as text"))
     }
 
     private func save(_ ext: String, _ type: UTType, _ make: @escaping @MainActor () -> Data?) {

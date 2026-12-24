@@ -22,6 +22,8 @@ struct SchemaNodeRow: Hashable {
     var foreign: Bool
     /// "… 12 more": the rows past `SchemaMapModel.rowCap`.
     var more = false
+    /// The column takes no NULL. False too while the table's columns are not read.
+    var notNull = false
 }
 
 @Observable @MainActor
@@ -290,7 +292,7 @@ final class SchemaMapModel {
     /// The columns a table draws (`columnMode`). Until its columns are read, the columns its relations name.
     func rows(of id: String) -> [SchemaNodeRow] {
         if let known = rowsKnown[id] { return known }
-        let out = makeRows(of: id)
+        let out = makeRows(of: id, mode: columnMode, capped: true)
         rowsKnown[id] = out
         return out
     }
@@ -305,7 +307,13 @@ final class SchemaMapModel {
         return n
     }
 
-    private func makeRows(of id: String) -> [SchemaNodeRow] {
+    /// A table's columns for a file (`SchemaMapExport`): those of the Columns setting, every one of them (`rowCap`
+    /// is the drawing's). `keys`: a file that needs the key columns to say its relations gets them with None too.
+    func exportRows(of id: String, keys: Bool) -> [SchemaNodeRow] {
+        makeRows(of: id, mode: columnMode == .none && keys ? .keys : columnMode, capped: false)
+    }
+
+    private func makeRows(of id: String, mode columnMode: SchemaColumnMode, capped: Bool) -> [SchemaNodeRow] {
         guard columnMode != .none, let i = graph.index(id) else { return [] }
         var foreign = Set<String>()
         for s in graph.steps(of: i) where s.forward { foreign.formUnion(graph.relations[s.relation].columns) }
@@ -313,11 +321,11 @@ final class SchemaMapModel {
         var out: [SchemaNodeRow]
         if let cols = columns[id], !cols.isEmpty {
             out = cols.filter { columnMode == .all || $0.isPrimaryKey || foreign.contains($0.name) }
-                .map { SchemaNodeRow(name: $0.name, type: $0.type, primary: $0.isPrimaryKey, foreign: foreign.contains($0.name)) }
+                .map { SchemaNodeRow(name: $0.name, type: $0.type, primary: $0.isPrimaryKey, foreign: foreign.contains($0.name), notNull: !$0.nullable) }
         } else {
             out = foreign.sorted().map { SchemaNodeRow(name: $0, type: "", primary: false, foreign: true) }
         }
-        if out.count > Self.rowCap {
+        if capped, out.count > Self.rowCap {
             let rest = out.count - Self.rowCap + 1
             out = Array(out.prefix(Self.rowCap - 1)) + [SchemaNodeRow(name: String(format: L("… %d more"), rest), type: "", primary: false, foreign: false, more: true)]
         }

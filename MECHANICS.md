@@ -3316,8 +3316,8 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   `detailScale` zooms it to that scale, and the status bar says when a map is too small for columns.
 - The selected table's relations are drawn in the action colour and the others dimmed; with a path on show only the
   path is marked.
-- Export (`SchemaMapExport.swift`, the header's menu): a PDF, a PNG (also copied as an image) and a Mermaid
-  `erDiagram` (also copied as text), all of what is on the map and of all of it, not of the part the window shows.
+- Export (`SchemaMapExport.swift`, the header's menu): a PDF, a PNG (also copied as an image) and four texts (also
+  copied), all of what is on the map and of all of it, not of the part the window shows.
   PDF and PNG are drawn by a canvas of their own at scale 1 (`SchemaMapCanvas.fixed`), which writes nothing back to
   the model, in the light appearance, with the selected table and its relations marked as on screen; the PNG is two pixels a point, fewer when its
   longest side would pass `pixelCap`. The map is exported as it is laid out: one that is `compact` gives names alone.
@@ -3325,6 +3325,15 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   key's table as the "many" end (`}o--||`). A name Mermaid cannot take as a word (a space, a dot, a leading digit)
   goes as a word of its own with the real name beside it, a table's as its alias and a column's as its comment; a
   type keeps only letters, digits and "_". Not checked: that every Mermaid renderer in use accepts entity aliases.
+  The other texts (`SchemaExportFormat`): PlantUML, an entity per table with its real name and a word as alias, the
+  primary key above the line; DBML, a `Table` per table, a primary key of several columns as an index marked `pk`
+  and a `Ref` (`>`) per relation; SQL, a `CREATE TABLE` per table with the source's own types and standard quoting
+  whatever the source, then an `ALTER TABLE … ADD FOREIGN KEY` per relation, a description to read or to bring into
+  another tool and not a backup. All take every column of the Columns setting (`exportRows`, not the drawing's
+  `rowCap`); with None, DBML and SQL still take the key columns, which their relations name. Only relations between
+  tables on the map are written. A table whose columns are not read yet has its relations' columns alone, with no
+  type: "unknown" in Mermaid and DBML, `TEXT` in SQL; one with no column at all is a comment in SQL. None of the
+  three was opened in its own tool: their syntax is as their documentation was remembered, checked as text only.
 - Find Path's From and To lists offer first the table the map is on (the focused one; in the whole view the
   selected one).
 - A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
