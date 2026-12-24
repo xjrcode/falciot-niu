@@ -2,6 +2,13 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.6.1
+
+- **Export the Schema Map.** The map's header has an Export menu: a PDF or a PNG of the map as it is drawn, and a Mermaid `erDiagram` with its tables, the columns the map shows for them (Keys, All or None) and their relations. All three are of what is on the map, the focused table and its reach, the whole schema or a path, and of all of it, not only the part the window shows. The image and the Mermaid text can be copied instead of saved.
+- **The selected table's relations stand out.** Clicking a table draws its relations in blue and dims the others, so they can be followed where many cross.
+- Closing a path brings the columns back: a path too big for its columns is shown as names alone, and the map stayed that small afterwards, with Keys and All seeming to do nothing. Choosing Keys or All now also makes the map big enough to show them, and the status bar says when a map is too small for columns.
+- Both ends of Find Path can be cleared with the ✕ beside them.
+
 ## 0.6.0
 
 - **Pivot and Chart.** Under a table's or a query's rows, beside the grid, two more views summarise them. Pivot groups by one or several fields down and across, with one or several values (count, count of distinct, sum, average, lowest, highest); dates group by year, quarter, month or day; a click on a title orders by it. Chart draws the same summary as bars, lines, areas or a pie, in the pivot's order. Resting the pointer on a group shows its card, a pie's slice with its percentage.
