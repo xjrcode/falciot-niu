@@ -8,7 +8,7 @@ sh tools/duckdb.sh
 swift build -c release --disable-keychain --disable-netrc
 # The version: shown in About, and the one updates compare (MECHANICS.md, "Updates"): change it to publish an update.
 # BUILD, the build number (the release workflow's run number), is shown in About and is never offered as an update.
-VERSION="${VERSION:-0.6.1}"
+VERSION="${VERSION:-0.7.0}"
 BUILD="${BUILD:-2}"
 # The bundle to write; override it (APP=build/dev/Niu.app) to build beside a copy that is running.
 APP="${APP:-build/Niu.app}"

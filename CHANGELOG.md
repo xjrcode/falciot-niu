@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.7.0
+
+- **The Schema Map moves.** Choosing a table, or a path, draws its relations from the table they start at to the one they arrive at, and small rings then run along them the same way: from the column that holds the key to the one it references, or from a path's first table to its last. With the system's Reduce Motion on, nothing moves.
+- **Only what is chosen keeps its colour.** The rest of the map, its tables and its relations, is left in grey while a table or a path is marked, also in an exported PDF or PNG. A click on the background brings everything back.
+- **Pivot colours.** The Colours button of a pivot tints each cell by its value: the larger, the stronger, and in orange below zero. Off until it is pressed.
+- **A colour for each database in Global SQL.** Each database a query reads has its colour: on its `@alias` in the editor, on the titles and cells of the columns that came from it, and in the Read from row above the result, where a click chooses another. A column made from several databases says which ones in its tooltip.
+- **Totals from SQLite and CSV sort as numbers.** In Global SQL, a total or a count worked out inside a block of a SQLite database or a CSV file was kept as text, so the final statement put 60.9 above 539.9. It is a number now, and text such as `007` is still text.
+
 ## 0.6.1
 
 - **Export the Schema Map.** The map's header has an Export menu: a PDF or a PNG of the map as it is drawn, with the selected table and its relations marked, and its tables and relations as text in four languages: Mermaid, DBML, PlantUML and SQL (`CREATE TABLE` with its foreign keys). Every export is of what is on the map, the focused table and its reach, the whole schema or a path, and of all of it, not only the part the window shows. The image and each text can be copied instead of saved.
