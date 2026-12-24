@@ -33,6 +33,11 @@ final class SchemaMapCanvas: NSView {
         case node(id: String, start: CGPoint, origin: CGPoint)
     }
     private var drag = Drag.none
+    /// An export's view (`SchemaMapExport`): the whole map at this scale and place, whatever the tab shows, and
+    /// nothing of it written back to the model.
+    var fixed: (scale: CGFloat, offset: CGPoint)?
+    private var scaleNow: CGFloat { fixed?.scale ?? model?.scale ?? 1 }
+    private var offsetNow: CGPoint { fixed?.offset ?? model?.offset ?? .zero }
 
     // A view draws past its bounds unless it says otherwise (macOS 14 on): a map panned or zoomed would paint over
     // the tab's header, its bar and the window's title bar.
@@ -52,7 +57,7 @@ final class SchemaMapCanvas: NSView {
 
     override func layout() {
         super.layout()
-        guard let m = model else { return }
+        guard let m = model, fixed == nil else { return }
         m.viewSize = bounds.size
         m.fitIfPending()
     }
@@ -60,8 +65,8 @@ final class SchemaMapCanvas: NSView {
     // MARK: geometry
 
     private func world(_ p: CGPoint) -> CGPoint {
-        guard let m = model else { return p }
-        return CGPoint(x: (p.x - m.offset.x) / m.scale, y: (p.y - m.offset.y) / m.scale)
+        guard model != nil else { return p }
+        return CGPoint(x: (p.x - offsetNow.x) / scaleNow, y: (p.y - offsetNow.y) / scaleNow)
     }
 
     /// The table under a point of the map, the one drawn last first.
@@ -89,7 +94,7 @@ final class SchemaMapCanvas: NSView {
         NSColor.textBackgroundColor.setFill()
         bounds.fill()
         guard let m = model, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let scale = m.scale
+        let scale = scaleNow
         let ids = m.visible
         var nodes: [String: Node] = [:]
         for id in ids {
@@ -108,12 +113,13 @@ final class SchemaMapCanvas: NSView {
 
         ctx.saveGState()
         ctx.clip(to: bounds)
-        ctx.translateBy(x: m.offset.x, y: m.offset.y)
+        ctx.translateBy(x: offsetNow.x, y: offsetNow.y)
         ctx.scaleBy(x: scale, y: scale)
 
         // Relations under the tables: the plain ones first; on top of them the path's or, with no path on show, the
         // selected table's, so that they can be told from the rest where many cross.
-        let selected = path == nil ? m.selection : nil
+        // A file marks no selection: that is of the moment, not of the schema.
+        let selected = path == nil && fixed == nil ? m.selection : nil
         for pass in 0..<2 {
             for (i, r) in m.graph.relations.enumerated() {
                 let onPath = pathRelations.contains(i)
@@ -210,7 +216,7 @@ final class SchemaMapCanvas: NSView {
         header.fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        let selected = id == m.selection
+        let selected = fixed == nil && id == m.selection
         (onPath || selected ? Palette.action : (isFocus ? NSColor.secondaryLabelColor : NSColor.separatorColor)).setStroke()
         body.lineWidth = (onPath || selected ? 2 : 1) / max(scale, 0.6)
         body.stroke()

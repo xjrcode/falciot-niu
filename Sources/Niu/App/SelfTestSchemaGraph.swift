@@ -1,5 +1,6 @@
 import FalciotBusinessCentral
 import Foundation
+import AppKit
 import CoreGraphics
 
 /// The Schema Map's logic (`SchemaGraph`, `SchemaJoin`, `SchemaLayout`): the graph a database's foreign keys make, a
@@ -257,6 +258,29 @@ enum SelfTestSchemaGraph {
         check(m.rows(of: "orders").map(\.name) == ["id", "customer_id"] && m.rows(of: "orders")[0].primary && m.rows(of: "orders")[1].foreign
               && m.rows(of: "order_items").map(\.name) == ["order_id", "line_no", "product_id"],
               "schema map model: a table shows its key columns (\(m.rows(of: "orders").map(\.name)))")
+        let diagram = SchemaMapExport.mermaid(m)
+        check(diagram.hasPrefix("erDiagram\n    orders {\n        integer id PK\n        integer customer_id FK\n    }\n")
+              && diagram.contains("\n    orders }o--|| customers : \"customer_id\"\n") && diagram.contains("\n    order_items }o--|| orders : \"order_id\"\n")
+              && !diagram.contains("products"),
+              "schema map export: Mermaid has the map's tables, their key columns and relations (\(diagram))")
+        let odd = SchemaMapExport.mermaid(tables: [(id: "a", title: "Sales Header", rows: [SchemaNodeRow(name: "No.", type: "NVARCHAR(20)", primary: true, foreign: false)]),
+                                                  (id: "b", title: "Sales_Header", rows: []), (id: "c", title: "1st", rows: [])],
+                                         relations: [(from: "b", to: "a", label: "")])
+        check(odd == "erDiagram\n    Sales_Header[\"Sales Header\"] {\n        nvarchar_20 No_ PK \"No.\"\n    }\n    Sales_Header_2[\"Sales_Header\"]\n    t_1st[\"1st\"]\n    Sales_Header_2 }o--|| Sales_Header : \"references\"\n",
+              "schema map export: names Mermaid cannot take get a word of their own and keep the real one beside it (\(odd))")
+        let pdf = SchemaMapExport.pdf(m), png = SchemaMapExport.png(m).flatMap { NSBitmapImageRep(data: $0) }
+        // To look at what an export draws: NIU_SELFTEST_KEEP=<folder> leaves both files there.
+        if let keep = ProcessInfo.processInfo.environment["NIU_SELFTEST_KEEP"] {
+            try? pdf?.write(to: URL(fileURLWithPath: keep).appendingPathComponent("schema-map.pdf"))
+            try? SchemaMapExport.png(m)?.write(to: URL(fileURLWithPath: keep).appendingPathComponent("schema-map.png"))
+        }
+        var inked = 0
+        if let png { for x in stride(from: 0, to: png.pixelsWide, by: 7) { for y in stride(from: 0, to: png.pixelsHigh, by: 7) { if let c = png.colorAt(x: x, y: y), c.brightnessComponent < 0.6 { inked += 1 } } } }
+        let whole = m.visible.compactMap { m.frame(of: $0) }.reduce(CGRect.null) { $0.union($1) }
+        check((pdf.map { $0.count > 1000 && $0.prefix(4) == Data("%PDF".utf8) } ?? false)
+              && png.map { $0.pixelsWide == Int((whole.width + 2 * SchemaMapExport.margin).rounded(.up)) * 2 && $0.pixelsHigh > 100 } == true && inked > 20
+              && m.viewSize == CGSize(width: 1000, height: 700),
+              "schema map export: the whole map as a PDF and as a PNG at two pixels a point, with something drawn on it and the tab's view untouched (\(png?.pixelsWide ?? 0), \(inked))")
         m.columnMode = .all
         check(m.rows(of: "orders").map(\.name) == ["id", "customer_id", "status"], "schema map model: or all of them")
         m.columnMode = .none

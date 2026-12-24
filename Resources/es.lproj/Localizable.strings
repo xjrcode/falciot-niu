@@ -2728,6 +2728,11 @@
 "How many relations away from the focused table the map reaches" = "Hasta cuántas relaciones de distancia de la tabla enfocada llega el mapa";
 "Find Path" = "Buscar camino";
 "Swap the two tables" = "Intercambia las dos tablas";
+"Export" = "Exporta";
+"Copy as Image" = "Copiar como imagen";
+"Copy as Mermaid" = "Copiar como Mermaid";
+"Export the map as it is drawn: PDF, PNG or a Mermaid diagram" = "Exporta el mapa tal como se dibuja: PDF, PNG o un diagrama Mermaid";
+"The map could not be exported." = "No se ha podido exportar el mapa.";
 "Clear the path" = "Quita el camino";
 "zoom in to see the columns" = "acerca para ver las columnas";
 "Zoom Out" = "Alejar";

@@ -497,6 +497,7 @@ struct SchemaMapTabView: View {
             TabHeader(title: L("Schema Map"),
                       subtitle: model.loaded ? String(format: L("%d tables · %d relations"), model.graph.tables.count, model.graph.relations.count) : nil) {
                 if model.loading { ProgressView().controlSize(.small) }
+                SchemaMapExportMenu(model: model)
                 Button { model.reload() } label: { Label(L("Refresh"), systemImage: "arrow.clockwise") }
                     .help(L("Read the tables' foreign keys again"))
             }

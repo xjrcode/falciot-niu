@@ -3311,6 +3311,20 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   does a path on show. Below `detailScale` the map is `compact`: every table is its name alone in a box as tall as a
   name, and the map is laid out for that (again when the zoom crosses the scale).
   The canvas clips to its own bounds (`clipsToBounds`: a view draws past them by default).
+  Closing the paths, or clearing both ends (the ✕ beside To, `clearPath`), fits the map again, so a path that was
+  seen as names alone does not leave the map too small for its columns. Asking for Keys or All on a map below
+  `detailScale` zooms it to that scale, and the status bar says when a map is too small for columns.
+- The selected table's relations are drawn in the action colour and the others dimmed; with a path on show only the
+  path is marked.
+- Export (`SchemaMapExport.swift`, the header's menu): a PDF, a PNG (also copied as an image) and a Mermaid
+  `erDiagram` (also copied as text), all of what is on the map and of all of it, not of the part the window shows.
+  PDF and PNG are drawn by a canvas of their own at scale 1 (`SchemaMapCanvas.fixed`), which writes nothing back to
+  the model, in the light appearance and without the selection; the PNG is two pixels a point, fewer when its
+  longest side would pass `pixelCap`. The map is exported as it is laid out: one that is `compact` gives names alone.
+  Mermaid has the tables with the columns of the Columns setting and the relations between tables on the map, the
+  key's table as the "many" end (`}o--||`). A name Mermaid cannot take as a word (a space, a dot, a leading digit)
+  goes as a word of its own with the real name beside it, a table's as its alias and a column's as its comment; a
+  type keeps only letters, digits and "_". Not checked: that every Mermaid renderer in use accepts entity aliases.
 - Find Path's From and To lists offer first the table the map is on (the focused one; in the whole view the
   selected one).
 - A table shows its key columns (primary and foreign), all of them or none; columns are read when a table first
