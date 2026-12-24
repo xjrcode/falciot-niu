@@ -2097,8 +2097,11 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   double → float, decimal128 → decimal, bool → boolean, date → timestamp, anything else → text).
 - **Local database.** An SQLite database in memory per tab, one table per block (named after the block, its columns
   made unique as CSV headers are). Tables are `STRICT`: numbers and booleans in `ANY` columns, bound as an integer, as
-  a real only when the decimal has at most 15 significant digits, else as text, so a long decimal or an unsigned
-  64-bit number never loses digits; everything else in `TEXT` columns, so `007` stays `007`. Booleans are 1 and 0.
+  a real only when the decimal has at most 15 significant digits or is a double as it is written
+  (`0.30000000000000004`), else as text, so a long decimal or an unsigned 64-bit number never loses digits. SQLite
+  (and so CSV) gives a computed column no type: one whose values are all numbers by SQLite's own storage classes
+  (`ColumnInfo.holdsNumbers`: a total, a count, a date kept as a number) is a number too, so the final statement
+  sorts and compares it as one; everything else in `TEXT` columns, so `007` stays `007`. Booleans are 1 and 0.
   A time zone offset written `+01` becomes `+01:00` so SQLite's date functions read it. The local blocks and the
   final statement run there, as SQLite. Past 256 MB the database is copied to a file (SQLite's backup API) and goes
   on there: `niu-global-sql/<pid>-<uuid>.sqlite` in the temporary folder, folder 0700 and file 0600; the bottom bar

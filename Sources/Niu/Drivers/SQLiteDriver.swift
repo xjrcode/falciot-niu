@@ -128,6 +128,8 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
                 let type = sqlite3_column_decltype(s, i).map { String(cString: $0) } ?? ""
                 rs.columns.append(ColumnInfo(name: name, typeName: type, source: Self.source(s, i)))
             }
+            // What the values of each column are, by SQLite's own storage classes: numbers, and anything else.
+            var numbers = [Bool](repeating: false, count: Int(n)), others = numbers
             let changesBefore = sqlite3_total_changes(db)
             func steps() throws {
                 while true {
@@ -135,7 +137,14 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
                     if step == SQLITE_ROW {
                         var row: [Cell] = []
                         row.reserveCapacity(Int(n))
-                        for i in 0..<n { row.append(Self.cell(s, i)) }
+                        for i in 0..<n {
+                            switch sqlite3_column_type(s, i) {
+                            case SQLITE_NULL: break
+                            case SQLITE_INTEGER, SQLITE_FLOAT: numbers[Int(i)] = true
+                            default: others[Int(i)] = true
+                            }
+                            row.append(Self.cell(s, i))
+                        }
                         rs.rows.append(row)
                     } else if step == SQLITE_DONE {
                         break
@@ -145,6 +154,9 @@ final class SQLiteDriver: SQLDriver, @unchecked Sendable {   // @unchecked: conf
                 }
             }
             if let runner = statementRunner { try runner(s, steps) } else { try steps() }
+            for i in rs.columns.indices where numbers[i] && !others[i] {
+                rs.columns[i].holdsNumbers = SQLTypeClass.of(rs.columns[i].typeName, dialect: .sqlite) == .other
+            }
             if n == 0 {
                 let changed = Int(sqlite3_total_changes(db) - changesBefore)
                 rs.affectedRows = changed

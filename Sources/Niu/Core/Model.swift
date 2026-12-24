@@ -187,6 +187,9 @@ struct ColumnInfo: Hashable {
     /// Where the column's values come from, as the driver read it with the rows (a query tab decides from it whether
     /// its rows can be edited, `QueryResultSource`). Nil: the driver does not say (SQL Server, BigQuery).
     var source: ColumnSource? = nil
+    /// SQLite only: the result has no number type for the column (`SUM(total)` has no declared type), but every value
+    /// in it is a number.
+    var holdsNumbers = false
 }
 
 /// The table column a result column comes from, as the server describes the result.

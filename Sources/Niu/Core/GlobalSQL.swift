@@ -637,9 +637,10 @@ enum GlobalSQLValues {
             if let d = Double(v), d.isFinite { return .real(d) }
             return .text(v)
         case .decimal:
-            // Exactly an integer, or at most 15 significant digits (what a double keeps): a number; else the text.
+            // Exactly an integer, at most 15 significant digits (what a double keeps), or a double as it is written
+            // (0.30000000000000004, from a sum of doubles): a number; else the text.
             if let n = Int64(v) { return .integer(n) }
-            if significantDigits(v) <= 15, let d = Double(v), d.isFinite { return .real(d) }
+            if let d = Double(v), d.isFinite, significantDigits(v) <= 15 || String(d) == v { return .real(d) }
             return .text(v)
         case .boolean:
             switch v.lowercased() {

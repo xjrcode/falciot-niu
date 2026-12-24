@@ -295,7 +295,8 @@ enum GlobalSQLReader {
             }
             guard !cols.isEmpty else { throw DBError(L("It returned no columns: a block must return rows (a SELECT).")) }
             if rows.count > limit { throw LimitExceeded(limit: limit) }
-            return GlobalSQLRead(columns: cols.map { ($0.name, SQLTypeClass.of($0.typeName, dialect: dialect)) }, rows: rows)
+            // SQLite gives no type for a computed column (a total, a count): its values say whether it holds numbers.
+            return GlobalSQLRead(columns: cols.map { ($0.name, $0.holdsNumbers ? .decimal : SQLTypeClass.of($0.typeName, dialect: dialect)) }, rows: rows)
         }
     }
 

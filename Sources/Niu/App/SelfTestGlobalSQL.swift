@@ -19,6 +19,7 @@ enum SelfTestGlobalSQL {
         format(check)
         globalTabs(check)
         apiExample(check)
+        totals(check)
         endToEnd(check)
     }
 
@@ -508,12 +509,59 @@ enum SelfTestGlobalSQL {
         check(made == ["shop", "warehouse_stock", "warehouse_orders", "shop_2"], "globalsql: aliases per database, with _2 for a repeated one")
     }
 
+    /// Totals computed inside a block of a SQLite database or a CSV file, which gives them no type: the final
+    /// statement sorts and compares them as numbers, and text that looks like a number stays text.
+    @MainActor
+    private static func totals(_ check: (Bool, String) -> Void) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("niu-gsql-totals-\(getpid())", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rows = [("a", "500.5", "7"), ("a", "39.4", "7"), ("b", "60.9", "8"), ("c", "1000", "9"), ("d", "0.1", "10"), ("d", "0.2", "10")]
+        let db = dir.appendingPathComponent("shop.sqlite").path, csv = dir.appendingPathComponent("orders.csv").path
+        do {
+            FileManager.default.createFile(atPath: db, contents: nil)
+            let d = SQLiteDriver(path: db)
+            try d.connect()
+            _ = try d.send("CREATE TABLE orders(shop TEXT, total NUMERIC, day DATE); INSERT INTO orders VALUES "
+                           + rows.map { "('\($0.0)',\($0.1),\($0.2))" }.joined(separator: ","))
+            d.close()
+            try ("shop,total,day\n" + rows.map { "\($0.0),\($0.1),\($0.2)" }.joined(separator: "\n") + "\n").write(toFile: csv, atomically: true, encoding: .utf8)
+        } catch { check(false, "globalsql totals: the demo files (\(error))"); return }
+        for (kind, path) in [(DBKind.sqlite, db), (.csv, csv)] {
+            var c = ConnectionConfig()
+            c.name = "shop"; c.kind = kind; c.filePath = path
+            let s = DBSession(config: c)
+            defer { s.close() }
+            let ok: Bool? = SelfTestBackup.wait(30) { do { try await s.connect(); return true } catch { print("totals connect: \(error)"); return false } }
+            guard ok == true else { check(false, "globalsql totals: \(kind) connects"); continue }
+            let sources = [GlobalSQLSource(alias: "shop", connectionName: "shop", database: "", kind: kind, tag: .local, session: s, catalog: .empty)]
+            let m = GlobalSQLModel(sources: { sources }, store: ConnectionStore())
+            defer { m.close() }
+            func run(_ final: String) -> [[String]] {
+                m.text = "WITH t AT @shop AS (SELECT shop, SUM(total) AS total, COUNT(*) AS n, MAX(day) AS day, '00' || MAX(day) AS code, CASE WHEN shop = 'a' THEN 'x' ELSE 5 END AS mixed FROM orders GROUP BY shop)\n" + final
+                m.run()
+                _ = SelfTestForeignKeys.spin(30, until: { !m.running })
+                if let e = m.error { return [[e]] }
+                return m.result?.rows.map { $0.map { $0 ?? "NULL" } } ?? []
+            }
+            let order = run("SELECT shop, total FROM t ORDER BY total DESC")
+            check(order.map { $0.first ?? "" } == ["c", "a", "b", "d"], "globalsql totals: \(kind) sorts a block's totals as numbers (\(order))")
+            let above = run("SELECT shop FROM t WHERE total > 100 ORDER BY day")
+            check(above == [["a"], ["c"]], "globalsql totals: \(kind) compares them as numbers (\(above))")
+            let types = run("SELECT DISTINCT typeof(n), typeof(day), typeof(code), typeof(mixed) FROM t")
+            check(types == [["integer", "integer", "text", "text"]], "globalsql totals: \(kind) counts are whole numbers, text stays text (\(types))")
+            let codes = run("SELECT code FROM t ORDER BY day LIMIT 1")
+            check(codes == [["007"]], "globalsql totals: \(kind) keeps the zeros of a computed code (\(codes))")
+        }
+    }
+
     private static func values(_ check: (Bool, String) -> Void) {
         typealias V = GlobalSQLValues
         check(V.declared(.decimal) == "ANY" && V.declared(.boolean) == "ANY" && V.declared(.text) == "TEXT" && V.declared(.timestamp) == "TEXT",
               "globalsql: numbers in ANY columns, the rest in TEXT")
         check(V.local("12345678901234567890.123", .decimal) == .text("12345678901234567890.123"), "globalsql: a long decimal keeps its digits")
         check(V.local("12.50", .decimal) == .real(12.5) && V.local("42", .decimal) == .integer(42), "globalsql: a short decimal is a number")
+        check(V.local("0.30000000000000004", .decimal) == .real(0.1 + 0.2) && V.local("1e+20", .decimal) == .real(1e20), "globalsql: a double as it is written is a number, whatever its digits")
         check(V.local("18446744073709551615", .integer) == .text("18446744073709551615"), "globalsql: an unsigned 64-bit number keeps its digits")
         check(V.local("007", .text) == .text("007"), "globalsql: text that looks like a number stays text")
         check(V.local("t", .boolean) == .integer(1) && V.local("false", .boolean) == .integer(0), "globalsql: booleans are 1 and 0")
