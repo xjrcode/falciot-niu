@@ -57,6 +57,12 @@ queues             queue-board        four      web     -
 queue-jobs         bull-jobs          four      web     -
 editor             editor-tls         light     web     -
 filters            table-filters      light     web     -
+pivot              table-pivot        four      web     -
+chart              table-chart-marked four      web     -
+chart-lines        table-chart-lines  four      web     -
+schema-map         schema-map         four      web     -
+schema-path        schema-map-path    four      web     -
+schema-whole       schema-map-whole   four      web     -
 settings           settings-fonts     light     window  -
 structure          struct-triggers    four      web     NIU_MCP_PG_URL
 enums              struct-enums       four      web     NIU_MCP_PG_URL
