@@ -3319,7 +3319,7 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
 - Export (`SchemaMapExport.swift`, the header's menu): a PDF, a PNG (also copied as an image) and a Mermaid
   `erDiagram` (also copied as text), all of what is on the map and of all of it, not of the part the window shows.
   PDF and PNG are drawn by a canvas of their own at scale 1 (`SchemaMapCanvas.fixed`), which writes nothing back to
-  the model, in the light appearance and without the selection; the PNG is two pixels a point, fewer when its
+  the model, in the light appearance, with the selected table and its relations marked as on screen; the PNG is two pixels a point, fewer when its
   longest side would pass `pixelCap`. The map is exported as it is laid out: one that is `compact` gives names alone.
   Mermaid has the tables with the columns of the Columns setting and the relations between tables on the map, the
   key's table as the "many" end (`}o--||`). A name Mermaid cannot take as a word (a space, a dot, a leading digit)

@@ -118,8 +118,7 @@ final class SchemaMapCanvas: NSView {
 
         // Relations under the tables: the plain ones first; on top of them the path's or, with no path on show, the
         // selected table's, so that they can be told from the rest where many cross.
-        // A file marks no selection: that is of the moment, not of the schema.
-        let selected = path == nil && fixed == nil ? m.selection : nil
+        let selected = path == nil ? m.selection : nil
         for pass in 0..<2 {
             for (i, r) in m.graph.relations.enumerated() {
                 let onPath = pathRelations.contains(i)
@@ -216,7 +215,7 @@ final class SchemaMapCanvas: NSView {
         header.fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        let selected = fixed == nil && id == m.selection
+        let selected = id == m.selection
         (onPath || selected ? Palette.action : (isFocus ? NSColor.secondaryLabelColor : NSColor.separatorColor)).setStroke()
         body.lineWidth = (onPath || selected ? 2 : 1) / max(scale, 0.6)
         body.stroke()
