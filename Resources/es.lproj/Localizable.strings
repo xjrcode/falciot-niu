@@ -2728,6 +2728,8 @@
 "How many relations away from the focused table the map reaches" = "Hasta cuántas relaciones de distancia de la tabla enfocada llega el mapa";
 "Find Path" = "Buscar camino";
 "Swap the two tables" = "Intercambia las dos tablas";
+"Clear the path" = "Quita el camino";
+"zoom in to see the columns" = "acerca para ver las columnas";
 "Zoom Out" = "Alejar";
 "Zoom In" = "Acercar";
 "Zoom to Fit" = "Ajustar a la ventana";

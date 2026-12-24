@@ -43,7 +43,16 @@ final class SchemaMapModel {
     var whole = false { didSet { if whole != oldValue { expanded = []; hidden = []; pinned = []; rebuild(); fit() } } }
     /// How many relations away from the focus the map reaches by itself.
     var hops = 1 { didSet { if hops != oldValue { pinned = []; rebuild(); fit() } } }
-    var columnMode = SchemaColumnMode.keys { didSet { if columnMode != oldValue { rowsKnown = [:]; settleCompact(); rebuild() } } }
+    var columnMode = SchemaColumnMode.keys {
+        didSet {
+            guard columnMode != oldValue else { return }
+            rowsKnown = [:]
+            // Columns asked for on a map too small to draw them: the map grows to the scale that shows them.
+            if columnMode != .none, scale < Self.detailScale { zoom(by: Self.detailScale * 1.001 / scale) }
+            settleCompact()
+            rebuild()
+        }
+    }
     /// The map is too small for columns to be read (`detailScale`): every table is its name alone, and as tall as
     /// that, so the map is laid out for names. The layout changes when the zoom crosses that scale.
     private(set) var compact = false
@@ -392,9 +401,19 @@ final class SchemaMapModel {
         fit()
     }
 
+    /// Closes the list of paths. The map is fitted again: a path seen whole as names alone leaves the map too small
+    /// for its columns, and they come back with it.
     func closePaths() {
         showPaths = false
         rebuild()
+        fit()
+    }
+
+    /// Forgets both ends of the path.
+    func clearPath() {
+        pathFrom = nil; pathTo = nil
+        paths = []; pathIndex = nil; pathsTruncated = false
+        closePaths()
     }
 
     func swapPath() {
@@ -542,6 +561,10 @@ struct SchemaMapTabView: View {
                 .iconControl(L("Swap the two tables"))
                 .disabled(model.pathFrom == nil && model.pathTo == nil)
             SchemaTablePicker(prompt: L("To"), tables: tables, selection: model.pathTo, first: [model.current].compactMap { $0 }, reach: model.pathFrom.map { model.reach(from: $0) }, title: model.title) { model.setPath(to: $0) }
+            if model.pathFrom != nil || model.pathTo != nil {
+                Button { model.clearPath() } label: { Image(systemName: "xmark.circle") }
+                    .iconControl(L("Clear the path"))
+            }
             Spacer(minLength: 8)
             Button { model.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
                 .iconControl(L("Zoom Out"))
@@ -566,6 +589,7 @@ struct SchemaMapTabView: View {
     private var status: String {
         guard model.loaded else { return model.loading ? L("Reading the relations…") : "" }
         var s = String(format: L("Showing %d of %d tables"), model.visible.count, model.graph.tables.count)
+        if model.compact { s += " · " + L("zoom in to see the columns") }
         if model.truncated { s += " · " + String(format: model.whole ? L("only the first %d") : L("only the first %d in reach"), SchemaMapModel.tableCap) }
         return s
     }

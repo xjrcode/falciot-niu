@@ -6,7 +6,7 @@ import AppKit
 /// A relation leaves the column that holds the key (a crow's foot: many rows) and arrives at the column it
 /// references (a bar: one row). What is drawn depends on the scale: from `SchemaMapModel.detailScale` up, each table
 /// with its columns; below it, its name alone, in letters that stay readable. With a path on show, the path's tables
-/// and relations are drawn in the action colour and the rest dimmed.
+/// and relations are drawn in the action colour and the rest dimmed; without one, the selected table's relations are.
 struct SchemaMapCanvasView: NSViewRepresentable {
     let model: SchemaMapModel
     /// Read so that SwiftUI calls `updateNSView` when the model asks for a redraw.
@@ -111,16 +111,20 @@ final class SchemaMapCanvas: NSView {
         ctx.translateBy(x: m.offset.x, y: m.offset.y)
         ctx.scaleBy(x: scale, y: scale)
 
-        // Relations under the tables: the plain ones first, the path's on top of them.
+        // Relations under the tables: the plain ones first; on top of them the path's or, with no path on show, the
+        // selected table's, so that they can be told from the rest where many cross.
+        let selected = path == nil ? m.selection : nil
         for pass in 0..<2 {
             for (i, r) in m.graph.relations.enumerated() {
                 let onPath = pathRelations.contains(i)
-                guard onPath == (pass == 1), let a = nodes[r.from.id], let b = nodes[r.to.id] else { continue }
+                let ofSelected = selected != nil && (r.from.id == selected || r.to.id == selected)
+                guard (onPath || ofSelected) == (pass == 1), let a = nodes[r.from.id], let b = nodes[r.to.id] else { continue }
                 guard view.intersects(a.frame.union(b.frame)) else { continue }
-                let colour: NSColor = onPath ? Palette.action : NSColor.secondaryLabelColor.withAlphaComponent(path == nil ? 0.75 : 0.3)
+                let plain = NSColor.secondaryLabelColor.withAlphaComponent(path == nil ? (selected == nil ? 0.75 : 0.45) : 0.3)
+                let colour: NSColor = onPath || ofSelected ? Palette.action : plain
                 colour.setStroke()
                 let line = NSBezierPath()
-                line.lineWidth = (onPath ? 2.2 : 1.1) / max(scale, 0.6)
+                line.lineWidth = (onPath ? 2.2 : (ofSelected ? 1.7 : 1.1)) / max(scale, 0.6)
                 line.lineCapStyle = .round
                 relation(line, r, from: a, to: b, detail: detail)
                 line.stroke()

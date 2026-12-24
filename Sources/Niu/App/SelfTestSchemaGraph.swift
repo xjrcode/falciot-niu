@@ -313,6 +313,15 @@ enum SelfTestSchemaGraph {
         check(m.showPaths && m.compact && m.scale < SchemaMapModel.detailScale && !piled && boxes.allSatisfy { $0.height == SchemaLayout.headerHeight }
               && boxes.allSatisfy { $0.maxX * m.scale + m.offset.x <= 420 && $0.minX * m.scale + m.offset.x >= 0 },
               "schema map model: a path too big for its columns is seen whole as names, each box as tall as a name (\(m.scale))")
+        m.columnMode = .keys
+        check(!m.compact && m.scale >= SchemaMapModel.detailScale && (m.frame(of: "orders")?.height ?? 0) > SchemaLayout.headerHeight,
+              "schema map model: asking for columns on a map of names makes it big enough to show them (\(m.scale))")
+        m.fit()
+        let names = m.compact
+        m.closePaths()
+        check(names && !m.compact && m.scale >= SchemaMapModel.detailScale && (m.frame(of: "orders")?.height ?? 0) > SchemaLayout.headerHeight,
+              "schema map model: closing a path seen as names brings the columns back (\(m.scale))")
+        m.findPaths()
         m.zoom(by: 1 / m.scale)
         check(!m.compact && (m.frame(of: "orders")?.height ?? 0) > SchemaLayout.headerHeight, "schema map model: zooming in brings the columns back")
         m.columnMode = .keys
@@ -321,6 +330,9 @@ enum SelfTestSchemaGraph {
         m.findPaths()
         m.closePaths()
         check(!m.showPaths && m.shownPath == nil && m.pathTables == [m.pathFrom, m.pathTo].compactMap { $0 }, "schema map model: the paths close, the two ends stay first in the Focus list")
+        m.setPath(from: "customers"); m.setPath(to: "products")
+        m.clearPath()
+        check(m.pathFrom == nil && m.pathTo == nil && m.paths.isEmpty && !m.showPaths && m.shownPath == nil, "schema map model: the path is cleared, both ends with it")
         m.setFocus("categories")
         check(m.visible == ["categories"] && m.rows(of: "categories").contains { $0.name == "parent_id" && $0.foreign },
               "schema map model: a table that references itself shows its key")
