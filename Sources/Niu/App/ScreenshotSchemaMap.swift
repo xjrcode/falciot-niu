@@ -9,9 +9,11 @@ import AppKit
 /// from customers to suppliers, the first drawn on the map with its SQL), schema-map-far (three relations of
 /// reach, drawn small: names alone), schema-map-whole (every table of the database), schema-map-wide (the whole of a
 /// database with twenty more tables that are related to nothing, every column shown) and schema-map-pan (the same,
-/// scrolled so that tables run off the top and the left: they must stop at the map's own edge).
+/// scrolled so that tables run off the top and the left: they must stop at the map's own edge). For the website, with
+/// the sidebar hidden: schema-map-orders (as schema-map) and schema-map-join (the paths from customers to products).
 extension ScreenshotRunner {
-    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far", "schema-map-whole", "schema-map-wide", "schema-map-pan"]
+    static let schemaMapViews: Set<String> = ["schema-map", "schema-map-path", "schema-map-far", "schema-map-whole", "schema-map-wide", "schema-map-pan",
+                                              "schema-map-orders", "schema-map-join"]
 
     static let schemaMapDemoSQL = foreignKeyDemoSQL + """
         CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES categories(id), name TEXT NOT NULL);
@@ -39,6 +41,7 @@ extension ScreenshotRunner {
         final class Done { var on = false }
         let done = Done()
         let wide = view == "schema-map-wide" || view == "schema-map-pan"
+        if view == "schema-map-orders" || view == "schema-map-join" { (NSApp.delegate as? AppDelegate)?.main.columnVisibility = .detailOnly }
         let sql = schemaMapDemoSQL + (wide ? schemaMapLooseSQL : "")
         Task {
             _ = try? await ws.session.perform { try d.execute(sql) }
@@ -53,6 +56,10 @@ extension ScreenshotRunner {
                 case "schema-map-path":
                     m.pathFrom = "customers"
                     m.pathTo = "suppliers"
+                    m.findPaths()
+                case "schema-map-join":
+                    m.pathFrom = "customers"
+                    m.pathTo = "products"
                     m.findPaths()
                 case "schema-map-whole":
                     m.whole = true

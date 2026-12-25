@@ -3282,7 +3282,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 - Open as SQL in a query tab's Pivot bar opens the summary as a GROUP BY statement to read and change
   (`SummarySQL.readable`: one row per group down and across), for a server's summary and for a local one.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
-  `table-chart-pie`, `table-chart-marked`.
+  `table-chart-pie`, `table-chart-marked`; `table-pivot-year` and `table-chart-year` (a year of invented orders, the
+  sidebar hidden) are the website's, as `schema-map-orders` and `schema-map-join` are the Schema Map's.
 - A query tab shows `RunningOverlay` over its results while a run is under way; Cancel stops waiting (the run's
   results are dropped when they arrive). `NIU_SELFTEST_ONLY=bigresult` runs a two-million-row query on a temporary
   SQLite file and measures how long the main thread is held.

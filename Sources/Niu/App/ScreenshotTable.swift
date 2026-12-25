@@ -13,7 +13,8 @@ import AppKit
 extension ScreenshotRunner {
     static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
                                           "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart",
-                                          "table-chart-lines", "table-chart-pie", "table-chart-marked"]
+                                          "table-chart-lines", "table-chart-pie", "table-chart-marked",
+                                          "table-pivot-year", "table-chart-year"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
         let name = ["table-filters", "table-export", "table-keys", "surface-filters", "surface-plain"].contains(view)
@@ -31,6 +32,7 @@ extension ScreenshotRunner {
                 case "table-keys": keys(m, ws)
                 case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
                 case "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked": summary(m, view)
+                case "table-pivot-year", "table-chart-year": year(m, ws, view)
                 default: importCSV(m)
                 }
             }
@@ -44,6 +46,39 @@ extension ScreenshotRunner {
         r.value = value
         r.enabled = enabled
         return r
+    }
+
+    /// The website's pictures: a year of invented orders added first, the sidebar hidden. table-pivot-year (month by
+    /// status, with the colours) and table-chart-year (a line per status, three months marked).
+    private static func year(_ m: TableTabModel, _ ws: WorkspaceModel, _ view: String) {
+        guard let d = ws.session.sql else { return }
+        final class Done { var on = false }
+        let done = Done()
+        let months = ["2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05"]
+        let counts = [14, 12, 9, 17, 20, 27, 32, 18, 16, 21, 24, 26]
+        let states = ["shipped", "paid", "shipped", "paid", "shipped", "pending", "shipped", "paid", "cancelled", "shipped", "paid", "refunded", "pending"]
+        var rows: [String] = []
+        for (k, month) in months.enumerated() {
+            for i in 0..<counts[k] {
+                let n = rows.count
+                rows.append("(\(2001 + n), \(1 + (n * 7) % 5), '\(states[(n * 5 + k) % states.count])', \(18 + (n * 37 + k * 11) % 140).\(n % 2 == 0 ? "5" : "9"), '\(month)-\(String(format: "%02d", 1 + (i * 3) % 28))')")
+            }
+        }
+        let sql = "INSERT INTO orders (id, customer_id, status, total, ordered_at) VALUES " + rows.joined(separator: ", ")
+        (NSApp.delegate as? AppDelegate)?.main.columnVisibility = .detailOnly
+        Task {
+            do { try await ws.session.perform { try d.execute(sql) } } catch { print("screenshot: \(view): \(error)") }
+            done.on = true
+        }
+        after({ done.on }) {
+            m.reload()
+            after({ !m.loading && m.grid.rows.count > 200 }) {
+                m.showDetail = false
+                m.summary.chosen = SummarySpec(rows: ["ordered_at"], column: "status", value: "total", function: .sum)
+                if view == "table-chart-year" { m.summary.chart = .lines; m.summary.marked = 4...6 }
+                m.summary.view = view == "table-chart-year" ? .chart : .pivot
+            }
+        }
     }
 
     /// table-pivot (the orders' total by month and status), table-pivot-two (by status then customer, the days across, two values),
