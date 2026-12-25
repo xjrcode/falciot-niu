@@ -2,6 +2,11 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.7.1
+
+- **One movement on the Schema Map.** Choosing a table, or a path, draws its relations with a ring at the tip of each line, which pulls the others out behind it; when the line arrives they go on along it without a stop. Before, the lines were drawn first and the rings came out afterwards.
+- **The map also moves while a table is dragged.** The lines draw themselves and the rings follow them as the table goes, instead of waiting until it is let go.
+
 ## 0.7.0
 
 - **The Schema Map moves.** Choosing a table, or a path, draws its relations from the table they start at to the one they arrive at, and small rings then run along them the same way: from the column that holds the key to the one it references, or from a path's first table to its last. With the system's Reduce Motion on, nothing moves.
