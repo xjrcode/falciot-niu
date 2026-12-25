@@ -2,6 +2,12 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.7.2
+
+- **The names of a bar chart sit beside their bars.** On macOS 27 they were drawn over them, and with a legend under the chart names and bars overlapped. Each group now has a line of its own whatever the legend takes, and a long name is cut in the middle.
+- **A colour for each series.** From the eighth series on, a chart used its colours again, and two series could look the same. There are twelve now, as many as a chart draws, chosen to be told apart in light and dark. The numbers over a pie's slices are black or white, whichever reads better on the slice.
+- **Pivot colours are on by default.** The Colours button of a pivot's bar turns them off. They come on once for everyone with this version, also where they had been turned off before.
+
 ## 0.7.1
 
 - **One movement on the Schema Map.** Choosing a table, or a path, draws its relations with a ring at the tip of each line, which pulls the others out behind it; when the line arrives they go on along it without a stop. Before, the lines were drawn first and the rings came out afterwards.
