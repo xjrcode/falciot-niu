@@ -188,6 +188,15 @@ enum SelfTestSummary {
               "summary: the chart keeps the order of the pivot's clicked title (\(byValue.joined(separator: " ")))")
     }
 
+    /// The names at the left of the bars: as wide as the longest, never more than a third of the pane.
+    @MainActor
+    static func chartNames(_ check: (Bool, String) -> Void) {
+        let short = SummaryChart.namesWidth(["Reus", "Tarragona"], in: 900), one = SummaryChart.namesWidth(["Reus"], in: 900)
+        let long = SummaryChart.namesWidth([String(repeating: "Tarragona ", count: 60)], in: 900)
+        check(one > 10 && short > one && short < 150 && long == 300 && SummaryChart.namesWidth([], in: 900) < 10,
+              "summary: the bars' names take their own width, up to a third of the pane (\(one), \(short), \(long))")
+    }
+
     /// The pie's slice under the pointer.
     @MainActor
     static func pieSlice(_ check: (Bool, String) -> Void) {

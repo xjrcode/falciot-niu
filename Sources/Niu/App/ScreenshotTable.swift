@@ -13,7 +13,7 @@ import AppKit
 extension ScreenshotRunner {
     static let tableViews: Set<String> = ["table-filters", "table-values", "table-export", "table-import", "table-keys",
                                           "surface-filters", "surface-plain", "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart",
-                                          "table-chart-lines", "table-chart-pie", "table-chart-marked",
+                                          "table-chart-lines", "table-chart-pie", "table-chart-marked", "table-chart-series", "table-chart-names",
                                           "table-pivot-year", "table-chart-year"]
 
     static func tableScene(_ view: String, _ ws: WorkspaceModel) {
@@ -31,7 +31,8 @@ extension ScreenshotRunner {
                 case "table-export": export(m)
                 case "table-keys": keys(m, ws)
                 case "surface-filters", "surface-plain": surface(m, filters: view == "surface-filters")
-                case "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked": summary(m, view)
+                case "table-pivot", "table-pivot-two", "table-pivot-colours", "table-chart", "table-chart-lines", "table-chart-pie", "table-chart-marked",
+                     "table-chart-series", "table-chart-names": summary(m, view)
                 case "table-pivot-year", "table-chart-year": year(m, ws, view)
                 default: importCSV(m)
                 }
@@ -82,7 +83,7 @@ extension ScreenshotRunner {
     }
 
     /// table-pivot (the orders' total by month and status), table-pivot-two (by status then customer, the days across, two values),
-    /// table-chart (the total by status, bars), table-chart-lines (by month, one line per status), table-chart-pie.
+    /// table-chart (the total by status, bars), table-chart-series (by customer too, stacked), table-chart-names (long names, some marked), table-chart-lines (by month, one line per status), table-chart-pie.
     private static func summary(_ m: TableTabModel, _ view: String) {
         m.showDetail = false
         switch view {
@@ -95,6 +96,10 @@ extension ScreenshotRunner {
         case "table-chart-marked":
             m.summary.chosen = SummarySpec(rows: ["ordered_at"], value: "total", function: .sum, dates: .day)
             m.summary.chart = .bars
+            m.summary.marked = 1...3
+        case "table-chart-series": m.summary.chosen = SummarySpec(rows: ["status"], column: "customer_id", value: "total", function: .sum, sort: .value)
+        case "table-chart-names":
+            m.summary.chosen = SummarySpec(rows: ["status", "ordered_at", "customer_id"], column: "status", value: "total", function: .sum, sort: .value)
             m.summary.marked = 1...3
         case "table-chart-pie": m.summary.chosen = SummarySpec(rows: ["status"]); m.summary.chart = .pie
         default: m.summary.chosen = SummarySpec(rows: ["status"], value: "total", function: .sum, sort: .value)

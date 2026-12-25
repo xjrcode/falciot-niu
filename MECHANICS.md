@@ -3250,6 +3250,10 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   lines, areas or a pie; it keeps the largest groups (`SummaryPlot.limit`) and says how many it left out.
   Resting the pointer on a group shows its values in a card; on a pie's slice (`SummaryChart.sector`), its value
   and its percentage of what is drawn.
+- Bars that lie down: a line of 30 points per group (`SummaryChart.line`), the plot with a height of its own, so a
+  legend of any height takes none from the bars. The names are drawn beside the bars by the chart's overlay, in a
+  column as wide as the longest (`namesWidth`, up to a third of the pane, then cut in the middle): the axis's own
+  labels are off, because Charts on macOS 27 puts them over the bars, inside each group's height.
 - A drag over the chart (not the pie) marks a stretch of its groups (`SummaryModel.marked`); a click marks one, a
   click on it again clears it. `SummaryFilter.condition` turns the marked groups into a condition on the columns
   down: grouped dates as `col >= first day AND col < first day after` (so times on the last day are kept), numbers
@@ -3282,7 +3286,7 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
 - Open as SQL in a query tab's Pivot bar opens the summary as a GROUP BY statement to read and change
   (`SummarySQL.readable`: one row per group down and across), for a server's summary and for a local one.
 - Checks: `NIU_SELFTEST_ONLY=summary`; scenes `table-pivot`, `table-pivot-two`, `table-chart`, `table-chart-lines`,
-  `table-chart-pie`, `table-chart-marked`; `table-pivot-year` and `table-chart-year` (a year of invented orders, the
+  `table-chart-pie`, `table-chart-marked`, `table-chart-series`, `table-chart-names`; `table-pivot-year` and `table-chart-year` (a year of invented orders, the
   sidebar hidden) are the website's, as `schema-map-orders` and `schema-map-join` are the Schema Map's.
 - A query tab shows `RunningOverlay` over its results while a run is under way; Cancel stops waiting (the run's
   results are dropped when they arrive). `NIU_SELFTEST_ONLY=bigresult` runs a two-million-row query on a temporary

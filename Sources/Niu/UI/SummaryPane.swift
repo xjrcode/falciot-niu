@@ -701,13 +701,18 @@ struct SummaryChart: View {
             if kind == .pie {
                 pie.padding(20).frame(width: geo.size.width, height: geo.size.height)
             } else if lying {
-                // One line per group: past the pane's height, the chart scrolls.
+                // One line per group: past the pane's height, the chart scrolls. The plot has its own height, so the
+                // legend, of one line or of several, never takes any from the bars.
+                let names = Self.namesWidth(plot.categories, in: geo.size.width)
                 ScrollView(.vertical) {
-                    chart.frame(height: CGFloat(plot.categories.count) * 30 + 70).padding(12)
+                    chart(names: names)
+                        .chartPlotStyle { $0.frame(height: CGFloat(plot.categories.count) * Self.line) }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, names + Self.namesGap).padding(12)
                         .frame(minHeight: geo.size.height, alignment: .top)
                 }
             } else {
-                chart.padding(12).frame(width: geo.size.width, height: geo.size.height)
+                chart(names: 0).padding(12).frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .overlay(alignment: .top) { if let marked, kind != .pie { markedBar(marked) } }
@@ -788,7 +793,21 @@ struct SummaryChart: View {
         return values.indices.last
     }
 
-    private var chart: some View {
+    /// The height of a group's line in the bars that lie down.
+    static let line: CGFloat = 30
+    /// Between the names of the groups and their bars.
+    static let namesGap: CGFloat = 8
+
+    /// The width of the names at the left of the bars that lie down: the longest one's, up to a third of the pane (a
+    /// longer one is cut in the middle).
+    static func namesWidth(_ names: [String], in width: CGFloat) -> CGFloat {
+        let font = NSFont.preferredFont(forTextStyle: .callout)
+        let longest = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return min(longest.rounded(.up) + 2, max(60, width / 3))
+    }
+
+    /// `names`: the width kept at its left for the groups' names, for bars that lie down.
+    private func chart(names: CGFloat) -> some View {
         Chart {
             ForEach(plot.points) { p in
                 switch kind {
@@ -830,6 +849,19 @@ struct SummaryChart: View {
         .chartOverlay { proxy in
             GeometryReader { g in
                 let frame = proxy.plotFrame.map { g[$0] }
+                if lying, let frame {
+                    // The names, each beside its bar. Drawn here and not by the axis, which on macOS 27 puts them over
+                    // the bars, in the bars' own height.
+                    ForEach(plot.categories, id: \.self) { name in
+                        if let y = proxy.position(forY: name) {
+                            Text(verbatim: name).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                .frame(width: names, height: Self.line, alignment: .trailing)
+                                .offset(x: frame.minX - names - Self.namesGap, y: frame.minY + y - Self.line / 2)
+                                .help(name)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
                 if let marked, let frame, let band = band(marked, proxy) {
                     // The stretch marked, over the marks.
                     RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.14))
@@ -885,7 +917,7 @@ struct SummaryChart: View {
         func body(content: Content) -> some View {
             if lying {
                 content.chartYScale(domain: categories)
-                    .chartYAxis { AxisMarks(position: .leading) { AxisValueLabel() } }
+                    .chartYAxis(.hidden)
             } else {
                 content.chartXScale(domain: categories)
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 12)) { AxisGridLine(); AxisTick(); AxisValueLabel(collisionResolution: .greedy) } }
