@@ -3336,13 +3336,15 @@ OData and GraphQL connections (`SchemaMapSource.available`); not OpenAPI, whose 
   colours, and the rest of the map, tables and relations, is left in grey. With a path on show it is the path's tables
   and relations that are marked and the rest in grey. A click on the background brings everything back.
 - The marked relations move (`SchemaMapFlow.swift`): each line draws itself when it is marked (a path one relation
-  after another, in a second and a half at most) and, once drawn, dots (rings of the line's colour round the map's
-  background) leave its first table and run along it the same way: on a path from its first table to its last, on the
-  selected table's relations from the column that holds the key to the one it references. A dot comes out from under a
-  table and goes in under the other, never appearing half way: they leave one after another, and start again from the
-  table when a line changes its shape (a table dragged, other columns). They are Core Animation layers over the
-  canvas, masked where a table is, so the map is not drawn again at every frame; at most `SchemaMapFlow.dotCap` dots,
-  and none while a table is dragged.
+  after another, in a second and a half at most) with a dot (a ring of the line's colour round the map's background) at
+  its tip, and the line's other dots come out of the table behind it. When the line joins its two tables they are
+  spread along it and go on the same way at their own pace, without a stop: on a path from its first table to its last,
+  on the selected table's relations from the column that holds the key to the one it references. A dot comes out from
+  under a table and goes in under the other, never appearing half way. It all goes on while a table is dragged:
+  each line keeps its dots (`SchemaMapFlow.Motion`), as far along it as they were and at the same pace whatever its
+  length is now. On a line that comes to the map later they leave one after another. They are Core Animation layers
+  over the canvas, masked where a table is, so the map is not drawn again at every frame; at most
+  `SchemaMapFlow.dotCap` dots.
   With Reduce Motion the lines are marked and nothing moves. Exports have no dots.
 - Export (`SchemaMapExport.swift`, the header's menu): a PDF, a PNG (also copied as an image) and four texts (also
   copied), all of what is on the map and of all of it, not of the part the window shows.

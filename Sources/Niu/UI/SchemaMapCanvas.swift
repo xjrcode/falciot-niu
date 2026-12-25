@@ -44,7 +44,6 @@ final class SchemaMapCanvas: NSView {
     /// The marked relations move. Off with Reduce Motion, and in an export, which is a still picture.
     var moves = false
     private let flow = SchemaMapFlow()
-    private var draggingTable = false
     private var scaleNow: CGFloat { fixed?.scale ?? model?.scale ?? 1 }
     private var offsetNow: CGPoint { fixed?.offset ?? model?.offset ?? .zero }
 
@@ -115,17 +114,17 @@ final class SchemaMapCanvas: NSView {
         if let p = m.shownPath {
             for (k, s) in p.steps.enumerated() {
                 guard let c = curve(s.relation) else { continue }
-                lines.append(.init(curve: s.forward ? c : c.reversed, step: k))
+                lines.append(.init(id: s.relation, curve: s.forward ? c : c.reversed, step: k))
             }
         } else if let id = m.selection {
             for (i, r) in m.graph.relations.enumerated() where r.from.id == id || r.to.id == id {
                 guard let c = curve(i) else { continue }
-                lines.append(.init(curve: c, step: 0))
+                lines.append(.init(id: i, curve: c, step: 0))
             }
         }
         let thin = max(scaleNow, 0.6)
         return .init(lines: lines, tables: m.visible.compactMap { nodes[$0]?.frame }, lineWidth: (m.shownPath == nil ? 1.7 : 2.2) / thin, dot: (m.shownPath == nil ? 7.5 : 8.5) / thin,
-                     moving: draggingTable, dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+                     dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
     // MARK: geometry
@@ -409,7 +408,6 @@ final class SchemaMapCanvas: NSView {
             m.offset = CGPoint(x: offset.x + p.x - start.x, y: offset.y + p.y - start.y)
             needsDisplay = true
         case .node(let id, let start, let origin):
-            draggingTable = true
             m.move(id, to: CGPoint(x: origin.x + (p.x - start.x) / m.scale, y: origin.y + (p.y - start.y) / m.scale))
             needsDisplay = true
         }
@@ -417,7 +415,6 @@ final class SchemaMapCanvas: NSView {
 
     override func mouseUp(with e: NSEvent) {
         drag = .none
-        if draggingTable { draggingTable = false; needsDisplay = true }
     }
 
     override func scrollWheel(with e: NSEvent) {

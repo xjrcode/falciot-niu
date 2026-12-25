@@ -26,9 +26,25 @@ enum SelfTestSchemaGraph {
         check(SchemaMapFlow.dots(Array(repeating: 520, count: 400)).reduce(0, +) == SchemaMapFlow.dotCap, "schema flow: the cap of dots")
         let under = straight.path(under: 8).boundingBox
         check(under.minX == -8 && under.maxX == 308, "schema flow: a dot starts and ends under the tables (\(under))")
-        check(SchemaMapFlow.waits([1, 0.5, 1], steps: [0, 1, 2]) == [0, 1, 1.5] && SchemaMapFlow.waits([2, 4], steps: [0, 0]) == [0, 0],
-              "schema flow: on a path the dots of a relation leave when the one before is crossed, on a table's relations all at once")
-        check(SchemaMapFlow.waits([4, 4, 4], steps: [0, 1, 2]) == [0, 1.5, 3], "schema flow: a long path is all moving in three seconds")
+        let track = SchemaTrack(straight, under: 8)
+        check(abs(track.length - 316) < 0.5 && track.point(at: -5).x == -8 && abs(track.point(at: 158).x - 150) < 0.5 && track.point(at: 999).x == 308
+              && track.t(at: 4) == 0 && track.t(at: 312) == 1 && abs(straight.upTo(track.t(at: 108)).end.x - track.point(at: 108).x) < 0.5,
+              "schema flow: the place of a dot by its distance")
+        let tips = (0...50).map { SchemaMapFlow.tip(CGFloat($0) / 50, length: 316, steady: 26) }
+        check(tips.first == 0 && abs((tips.last ?? 0) - 316) < 0.01 && zip(tips, tips.dropFirst()).allSatisfy { $0 < $1 },
+              "schema flow: a line's tip goes from one table to the other and never back")
+        check(abs((tips[50] - tips[49]) * 50 - 26) < 20 && tips[26] - tips[25] > 3 * (tips[50] - tips[49]),
+              "schema flow: the tip arrives at the pace the dots go on with")
+        var m = SchemaMapFlow.Motion(dots: 2, time: 4, draws: 10...10.5)
+        check(m.rounds(of: 0, at: 10.5) == 1 && m.rounds(of: 1, at: 10.5) == 0.5, "schema flow: when a line is drawn its first dot has arrived and the others are spread behind it")
+        m.change(time: 6, now: 10.2)
+        check(abs(m.rounds(of: 1, at: 10.5) - 0.5) < 1e-9, "schema flow: a table dragged while the lines draw themselves")
+        let was = m.rounds(of: 1, at: 13)
+        m.change(time: 2, now: 13)
+        check(abs(m.rounds(of: 1, at: 13) - was) < 1e-9 && abs(m.rounds(of: 1, at: 14) - was - 0.5) < 1e-9,
+              "schema flow: a line that changes its length keeps its dots where they are, at the same pace")
+        let late = SchemaMapFlow.Motion(dots: 2, time: 4, left: 20)
+        check(late.rounds(of: 0, at: 20) == 0 && late.rounds(of: 1, at: 21) < 0 && late.rounds(of: 1, at: 22) == 0, "schema flow: on a line that comes later the dots leave one after another")
         check(SchemaMapFlow.stepTime(1) == 0.35 && SchemaMapFlow.stepTime(30) * 30 <= 1.51, "schema flow: a long path draws itself in a second and a half")
     }
 

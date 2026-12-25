@@ -26,7 +26,21 @@ struct SchemaCurve: Equatable {
         return p
     }
 
-    private static func back(from p: CGPoint, away c: CGPoint, _ d: CGFloat) -> CGPoint {
+    func point(_ t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                       y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+    }
+
+    /// The curve from its start to the point at `t`.
+    func upTo(_ t: CGFloat) -> SchemaCurve {
+        func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+        let a = mid(start, control1), b = mid(control1, control2), c = mid(control2, end)
+        return SchemaCurve(start: start, control1: a, control2: mid(a, b), end: mid(mid(a, b), mid(b, c)))
+    }
+
+    fileprivate static func back(from p: CGPoint, away c: CGPoint, _ d: CGFloat) -> CGPoint {
         let l = hypot(p.x - c.x, p.y - c.y)
         return l > 0 ? CGPoint(x: p.x + (p.x - c.x) / l * d, y: p.y + (p.y - c.y) / l * d) : p
     }
@@ -35,10 +49,7 @@ struct SchemaCurve: Equatable {
     var length: CGFloat {
         var sum: CGFloat = 0, last = start
         for i in 1...16 {
-            let t = CGFloat(i) / 16, u = 1 - t
-            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-            let p = CGPoint(x: a * start.x + b * control1.x + c * control2.x + d * end.x,
-                            y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+            let p = point(CGFloat(i) / 16)
             sum += hypot(p.x - last.x, p.y - last.y)
             last = p
         }
@@ -46,8 +57,43 @@ struct SchemaCurve: Equatable {
     }
 }
 
-/// The movement on the Schema Map's marked relations: each line draws itself when it is marked and, once it joins its
-/// two tables, dots leave the first one and run along it the same way. On a path that is from its first table to its
+/// A curve with its ends under the tables (`SchemaCurve.path(under:)`), measured: where the point at a distance from
+/// its start is.
+struct SchemaTrack {
+    private static let pieces = 64
+    private var points: [CGPoint], at: [CGFloat] = [0]
+    var length: CGFloat { at.last ?? 0 }
+
+    init(_ curve: SchemaCurve, under d: CGFloat) {
+        points = [SchemaCurve.back(from: curve.start, away: curve.control1, d)]
+        points += (0...Self.pieces).map { curve.point(CGFloat($0) / CGFloat(Self.pieces)) }
+        points.append(SchemaCurve.back(from: curve.end, away: curve.control2, d))
+        for i in 1..<points.count { at.append(at[i - 1] + hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)) }
+    }
+
+    func point(at distance: CGFloat) -> CGPoint {
+        let (i, k) = place(distance), a = points[i], b = points[i + 1]
+        return CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
+    }
+
+    /// The same place as the curve's own `t`: 0 and 1 while it is under a table.
+    func t(at distance: CGFloat) -> CGFloat {
+        let (i, k) = place(distance)
+        return min(max((CGFloat(i - 1) + k) / CGFloat(Self.pieces), 0), 1)
+    }
+
+    /// The piece a distance falls in and how far along it.
+    private func place(_ distance: CGFloat) -> (Int, CGFloat) {
+        guard distance > 0 else { return (0, 0) }
+        guard let i = at.firstIndex(where: { $0 >= distance }), i > 0 else { return (points.count - 2, 1) }
+        let l = at[i] - at[i - 1]
+        return (i - 1, l > 0 ? (distance - at[i - 1]) / l : 0)
+    }
+}
+
+/// The movement on the Schema Map's marked relations: each line draws itself when it is marked with a dot at its tip,
+/// which pulls the line's other dots out of the first table behind it. When the line joins its two tables the dots are
+/// already spread along it, and go on the same way at their own pace: the two are one movement. On a path that is from its first table to its
 /// last, one relation after another; on the selected table's relations, from the column that holds the key to the one
 /// it references, so a relation that leaves the table is told from one that arrives. A dot comes out from under a
 /// table and goes in under the other: none appears or fades half way.
@@ -57,6 +103,8 @@ struct SchemaCurve: Equatable {
 @MainActor
 final class SchemaMapFlow {
     struct Line: Equatable {
+        /// The relation's: the dots of a line go on where they are when it changes its shape.
+        var id: Int
         /// The way the line draws itself and the dots go.
         var curve: SchemaCurve
         /// When it starts: after this many others.
@@ -70,8 +118,6 @@ final class SchemaMapFlow {
         var tables: [CGRect]
         var lineWidth: CGFloat
         var dot: CGFloat
-        /// A table is being dragged: no dots until it is let go.
-        var moving: Bool
         var dark: Bool
     }
 
@@ -91,9 +137,39 @@ final class SchemaMapFlow {
     private var began: CFTimeInterval = 0
     private var introEnds: CFTimeInterval = 0
     private var introTask: Task<Void, Never>?
-    /// When the first dots leave their table: when the lines are drawn, and again when a line changes its shape (a
-    /// table let go, other columns), so that no dot is ever put half way.
-    private var flowBegan: CFTimeInterval = 0
+    /// How a line's dots go. Kept while the line is marked: a table dragged changes the line's shape at every move of
+    /// the pointer, and its dots stay as far along it as they were, whatever its length is now.
+    struct Motion: Equatable {
+        /// As many as it had when it was marked: one more or one less would come up or vanish half way.
+        var dots: Int
+        /// How long a dot takes from one table to the other.
+        var time: Double
+        /// When the first dot left its table; the others leave after it, evenly.
+        var left: Double
+        /// When the line starts to draw itself and when it is drawn. Nil for a line that came to the map later.
+        var draws: ClosedRange<Double>?
+
+        /// A line that draws itself: at the end of it its first dot has just been from one table to the other.
+        init(dots: Int, time: Double, draws: ClosedRange<Double>) {
+            self.dots = dots; self.time = time; self.draws = draws
+            left = draws.upperBound - time
+        }
+
+        init(dots: Int, time: Double, left: Double) {
+            self.dots = dots; self.time = time; self.left = left
+        }
+
+        /// The line is longer or shorter: the same pace on it, from where the dots are.
+        mutating func change(time new: Double, now: Double) {
+            guard new != time else { return }
+            if let d = draws, now < d.upperBound { left = d.upperBound - new } else { left = now - (now - left) / time * new }
+            time = new
+        }
+
+        /// The rounds a dot has made at a moment, with the part of the one it is in; below zero, it has not left.
+        func rounds(of dot: Int, at t: Double) -> Double { (t - left) / time - Double(dot) / Double(max(dots, 1)) }
+    }
+    private var motions: [Int: Motion] = [:]
 
     /// The marked lines are drawing themselves: the canvas leaves them plain until they are done.
     var drawing: Bool { CACurrentMediaTime() < introEnds }
@@ -111,19 +187,6 @@ final class SchemaMapFlow {
         let wanted = lengths.map { max(1, Int(($0 / spacing).rounded())) }
         if wanted.reduce(0, +) <= cap { return wanted }
         return lengths.indices.map { $0 < cap ? 1 : 0 }
-    }
-
-    /// How long the dots of each line wait: on a path those of a relation leave when the first one of the relation
-    /// before arrives, sooner on a long path so that all of it moves within `longestWait`.
-    nonisolated static let longestWait: Double = 3
-    nonisolated static func waits(_ times: [Double], steps: [Int]) -> [Double] {
-        var longest: [Int: Double] = [:]
-        for (t, s) in zip(times, steps) { longest[s] = max(longest[s] ?? 0, t) }
-        var at: [Int: Double] = [:], sum = 0.0
-        for s in longest.keys.sorted() { at[s] = sum; sum += longest[s] ?? 0 }
-        let last = at.values.max() ?? 0
-        let k = last > longestWait ? longestWait / last : 1
-        return steps.map { (at[$0] ?? 0) * k }
     }
 
     func update(on host: CALayer, mark: String?, scene next: @autoclosure () -> Scene, offset: CGPoint, scale: CGFloat, backing: CGFloat, colour: CGColor, ground: CGColor, redraw: @escaping @MainActor () -> Void) {
@@ -147,11 +210,10 @@ final class SchemaMapFlow {
                 guard !Task.isCancelled else { return }
                 redraw()
             }
-            flowBegan = max(introEnds, began)
+            motions = [:]
             scene = nil
         }
         let intro = drawing
-        if !intro, let old = scene, old.moving != new.moving || old.lines != new.lines { flowBegan = CACurrentMediaTime() }
         // The end of the drawing changes what is on the layers with the scene as it was.
         if new == scene, intro == (root.name == "intro"), colours == [colour, ground] { return }
         scene = new
@@ -159,7 +221,8 @@ final class SchemaMapFlow {
         root.name = intro ? "intro" : nil
         root.sublayers = nil
         root.mask = nil
-        guard intro || !new.moving, !new.lines.isEmpty else { return }
+        guard !new.lines.isEmpty else { motions = [:]; return }
+        follow(new.lines, now: CACurrentMediaTime(), intro: intro)
 
         var box = CGRect.null
         for t in new.tables { box = box.union(t) }
@@ -172,7 +235,8 @@ final class SchemaMapFlow {
         mask.fillRule = .evenOdd
         root.mask = mask
         let sharp = backing * max(1, scale)
-        intro ? addLines(new, colour: colour, sharp: sharp) : addDots(new, colour: colour, ground: ground, sharp: sharp)
+        if intro { addLines(new, colour: colour, sharp: sharp) }
+        addDots(new, colour: colour, ground: ground, sharp: sharp)
     }
 
     func clear() {
@@ -181,43 +245,80 @@ final class SchemaMapFlow {
         introTask = nil
         introEnds = 0
         mark = nil
+        motions = [:]
         scene = nil
         root.sublayers = nil
         root.removeFromSuperlayer()
     }
 
+    /// How far the tip of a line is from its start at `u` (0...1) of its drawing: it leaves at the dots' own pace,
+    /// `steady` (what they cover in the time of the drawing), hurries, and arrives at that pace again.
+    nonisolated static func tip(_ u: CGFloat, length: CGFloat, steady: CGFloat) -> CGFloat {
+        let u = min(max(u, 0), 1), u2 = u * u, u3 = u2 * u
+        return length * (3 * u2 - 2 * u3) + steady * (2 * u3 - 3 * u2 + u)
+    }
+
+    /// The moments of a drawing that are worked out; Core Animation fills in between.
+    private static let moments = (0...24).map { CGFloat($0) / 24 }
+
+    /// How long a dot takes to run a whole line.
+    private static func crossing(_ length: CGFloat) -> Double { Double(max(length, 40) / speed) }
+
+    /// Brings `motions` to the lines there are now.
+    private func follow(_ lines: [Line], now: Double, intro: Bool) {
+        let draw = Self.stepTime((lines.map(\.step).max() ?? 0) + 1)
+        let fresh = lines.filter { motions[$0.id] == nil }
+        let kept = lines.reduce(0) { $0 + (motions[$1.id]?.dots ?? 0) }
+        let counts = Self.dots(fresh.map(\.curve.length), cap: max(Self.dotCap - kept, 0))
+        var next: [Int: Motion] = [:]
+        for (l, n) in zip(fresh, counts) {
+            let time = Self.crossing(l.curve.length), from = began + Double(l.step) * draw
+            next[l.id] = intro ? Motion(dots: n, time: time, draws: from...(from + draw)) : Motion(dots: n, time: time, left: now)
+        }
+        for l in lines {
+            guard var m = motions[l.id] else { continue }
+            m.change(time: Self.crossing(l.curve.length), now: now)
+            next[l.id] = m
+        }
+        motions = next
+    }
+
     private func addLines(_ s: Scene, colour: CGColor, sharp: CGFloat) {
-        let time = Self.stepTime((s.lines.map(\.step).max() ?? 0) + 1)
         for l in s.lines {
+            guard let m = motions[l.id], let draws = m.draws else { continue }
+            let time = draws.upperBound - draws.lowerBound
             let shape = CAShapeLayer()
             shape.contentsScale = sharp
             shape.path = l.curve.path
             shape.fillColor = nil
             shape.strokeColor = colour
             shape.lineWidth = s.lineWidth
-            shape.lineCap = .round
-            let a = CABasicAnimation(keyPath: "strokeEnd")
-            a.fromValue = 0
-            a.toValue = 1
+            // A round cap would mark the table a line has not left yet.
+            shape.lineCap = .butt
+            // As far as its first dot is. The path itself and not `strokeEnd`, whose measure along a curve is not
+            // quite its length: the line would show past the dot.
+            let track = SchemaTrack(l.curve, under: s.dot)
+            let steady = track.length * CGFloat(time / m.time)
+            let a = CAKeyframeAnimation(keyPath: "path")
+            a.values = Self.moments.map { l.curve.upTo(track.t(at: Self.tip($0, length: track.length, steady: steady))).path }
             a.duration = time
-            a.beginTime = began + Double(l.step) * time
+            a.beginTime = draws.lowerBound
             a.fillMode = .backwards
-            a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             shape.add(a, forKey: "draw")
             root.addSublayer(shape)
         }
     }
 
-    /// Each dot is a ring: the line's colour round a hole of the map's background (`ground`). They leave one after
-    /// another, evenly, until the line has all of its own.
+    /// Each dot is a ring: the line's colour round a hole of the map's background (`ground`). The first goes at the
+    /// tip of its line while it draws itself and the others come out after it, evenly; from then on they go round.
+    /// On a line that came to the map later they leave one after another. Every time is a fixed one, so that the
+    /// layers made again (the drawing over, a table dragged, another appearance) go on where the ones before were.
     private func addDots(_ s: Scene, colour: CGColor, ground: CGColor, sharp: CGFloat) {
-        let lengths = s.lines.map(\.curve.length)
-        let times = lengths.map { Double(max($0, 40) / Self.speed) }
-        let counts = Self.dots(lengths), waits = Self.waits(times, steps: s.lines.map(\.step))
-        for (n, l) in s.lines.enumerated() where counts[n] > 0 {
-            let time = times[n], count = counts[n]
+        for l in s.lines {
+            guard let m = motions[l.id], m.dots > 0 else { continue }
             let path = l.curve.path(under: s.dot)
-            for i in 0..<count {
+            let track = SchemaTrack(l.curve, under: s.dot)
+            for i in 0..<m.dots {
                 let dot = CALayer()
                 dot.contentsScale = sharp
                 dot.bounds = CGRect(x: 0, y: 0, width: s.dot, height: s.dot)
@@ -227,23 +328,41 @@ final class SchemaMapFlow {
                 dot.borderWidth = s.dot * 0.26
                 dot.position = l.curve.start
                 dot.opacity = 0
-                let move = CAKeyframeAnimation(keyPath: "position")
-                move.path = path
-                move.calculationMode = .paced
-                // Unseen until it leaves.
-                let show = CABasicAnimation(keyPath: "opacity")
-                show.fromValue = 1
-                show.toValue = 1
-                let both = CAAnimationGroup()
-                both.animations = [move, show]
-                both.duration = time
-                both.repeatCount = .infinity
-                both.beginTime = flowBegan + waits[n] + time * Double(i) / Double(count)
-                both.isRemovedOnCompletion = false
-                both.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
-                dot.add(both, forKey: "flow")
+                let behind = Double(i) / Double(m.dots)
+                if let draws = m.draws {
+                    let time = draws.upperBound - draws.lowerBound
+                    let steady = track.length * CGFloat(time / m.time), gap = track.length * CGFloat(behind)
+                    let pull = CAKeyframeAnimation(keyPath: "position")
+                    pull.values = Self.moments.map { track.point(at: Self.tip($0, length: track.length, steady: steady) - gap) }
+                    let out = Self.shown(pull, time)
+                    out.beginTime = draws.lowerBound
+                    dot.add(out, forKey: "out")
+                }
+                let run = CAKeyframeAnimation(keyPath: "position")
+                run.path = path
+                run.calculationMode = .paced
+                let round = Self.shown(run, m.time)
+                round.repeatCount = .infinity
+                round.isRemovedOnCompletion = false
+                round.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
+                // From where the pull leaves it, or from its table.
+                let leaves = m.left + m.time * behind
+                round.beginTime = max(leaves, m.draws?.upperBound ?? leaves)
+                round.timeOffset = m.rounds(of: i, at: round.beginTime) * m.time
+                dot.add(round, forKey: "flow")
                 root.addSublayer(dot)
             }
         }
+    }
+
+    /// A dot's movement with the dot in sight: it is unseen before it leaves.
+    private static func shown(_ move: CAAnimation, _ time: Double) -> CAAnimationGroup {
+        let show = CABasicAnimation(keyPath: "opacity")
+        show.fromValue = 1
+        show.toValue = 1
+        let both = CAAnimationGroup()
+        both.animations = [move, show]
+        both.duration = time
+        return both
     }
 }
