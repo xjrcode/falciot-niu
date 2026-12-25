@@ -396,7 +396,7 @@ struct SummaryPane: View {
 
     private static let none = "\u{1}none"
     @Environment(ConnectionStore.self) private var store: ConnectionStore?
-    private var heat: Bool { store?.settings.pivotColours ?? false }
+    private var heat: Bool { store?.settings.pivotTinted ?? true }
 
     var body: some View {
         let spec = model.spec(for: data)
@@ -624,7 +624,7 @@ struct SummaryPane: View {
         }
         // Outside the part that scrolls: in view however many fields there are.
         if model.view == .pivot, let store {
-            Toggle(isOn: Binding(get: { heat }, set: { store.settings.pivotColours = $0; store.saveSettings() })) {
+            Toggle(isOn: Binding(get: { heat }, set: { store.settings.pivotTinted = $0; store.saveSettings() })) {
                 Label { Text(verbatim: L("Colours")) } icon: { Image(systemName: heat ? "paintpalette.fill" : "paintpalette") }
                     .foregroundStyle(heat ? Color(nsColor: Palette.action) : Color.primary)
             }

@@ -213,6 +213,9 @@ enum SelfTestSummary {
         let rows: [[Cell]] = [["North", "Lamp", "2"], ["North", "Desk", "-10"], ["South", "Lamp", "5"], ["East", "Desk", nil]]
         let s = Summary.make(columns: ["store", "item", "qty"], rows: rows, spec: SummarySpec(rows: ["store"], column: "item", value: "qty", function: .sum))
         check(SummaryFormat.grid(s, version: 1).heat.isEmpty, "pivot colours: none unless asked for")
+        func tinted(_ json: String) -> Bool? { (try? JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)))?.pivotTinted }
+        check(AppSettings().pivotTinted && tinted("{}") == true && tinted(#"{"pivotColours":false}"#) == true && tinted(#"{"pivotTinted":false}"#) == false,
+              "pivot colours: on by default, also with the settings of 0.7.1; off once turned off")
         // Columns: store, Desk, Lamp, Total; rows: East, North, South, Total.
         let g = SummaryFormat.grid(s, version: 1, heat: true)
         check(g.heat.count == 3 && g.rows.count == 4 && g.heat[1] == [nil, -1, 0.2] && g.heat[2][2] == 0.5 && g.heat[0][1] == nil,

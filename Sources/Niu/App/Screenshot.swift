@@ -336,7 +336,7 @@ enum ScreenshotRunner {
             frames = 420
         case _ where tableViews.contains(view):
             connectDemo()
-            app.store.settings.pivotColours = view == "table-pivot-colours" || view == "table-pivot-year"
+            app.store.settings.pivotTinted = view == "table-pivot-colours" || view == "table-pivot-year"
             whenReady { ws in tableScene(view, ws) }
             frames = view == "table-import" ? 600 : 420
         case _ where securityViews.contains(view):

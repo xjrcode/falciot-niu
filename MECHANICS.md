@@ -3241,8 +3241,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   carries its group's names. Without a click the arrow sits on the title the Order pop-up follows. Changing the
   summary or the Order pop-up clears the click. The chart draws its groups in the same order (`SummaryPlot(sort:)`);
   a stretch marked on it is then a list of groups, not a range.
-- Colours (a button at the right end of the pivot's bar, off at first; `pivotColours` in the settings, for every pivot)
-  tints each value's cell: the larger, the stronger, blue above zero and orange below, nothing at zero
+- Colours (a button at the right end of the pivot's bar, on by default; `pivotTinted` in the settings, for every
+  pivot; the `pivotColours` of 0.7.0 and 0.7.1, off by default, is not read, since it was saved without being chosen) tints each value's cell: the larger, the stronger, blue above zero and orange below, nothing at zero
   (`GridData.heat`, `HeatColours`). Each value summed is measured with the largest of its own; the totals have none.
 - The pane asks its window for no room of its own (a fixed ideal size, no minimum, its note two lines at most): a
   window grows to its content's smallest size and then cannot be made smaller (`SelfTestSummary.sizes`). Across, at most `Summary.maxColumns` groups.
