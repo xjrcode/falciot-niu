@@ -15,6 +15,8 @@ files in a folder you choose: no Niu account or Niu telemetry.
 - [Careful with your data](#careful-with-your-data)
 - [Engines](#engines)
 - [Rows](#rows)
+- [Pivot tables and charts](#pivot-tables-and-charts)
+- [Schema Map](#schema-map)
 - [Structure](#structure)
 - [SQL editor](#sql-editor)
 - [MongoDB](#mongodb)
@@ -102,6 +104,33 @@ Business Central, OData and GraphQL APIs have their own section: [SQL over API](
 - **Export and import:** CSV, JSON and SQL INSERT out; CSV in, with a dry run before anything is written.
 - **CSV files are saved in place,** keeping their delimiter, encoding, line breaks and header; Niu asks first if the
   file changed on disk.
+
+## Pivot tables and charts
+
+Under a table, a query's result or a Global SQL result, Pivot and Chart are two more views of the same rows.
+
+- **Pivot:** several columns down and across, with one or several values: count, count of distinct, sum, average,
+  lowest and highest. Dates group by day, month, quarter or year, a click on a title orders by it, and Colours shades
+  each value by its size.
+- **Chart:** the same summary as bars, lines, areas or a pie.
+- **Drag over a table's chart** to mark a stretch of it and make it the table's filter, or open it as SQL.
+- **Large tables:** Summarise has the server do the GROUP BY over every row, and Open as SQL shows the statement.
+
+![A line chart of a year of orders, with three months marked](docs/img/chart-light.png)
+
+## Schema Map
+
+A map of the tables and the foreign keys between them, for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and
+BigQuery, and of the entities of Business Central, OData and GraphQL connections.
+
+- **Focus or whole:** one table and its neighbours, up to three relations away, or the whole schema.
+- **Relations you can follow:** a chosen table's relations light up and move from key to key, the rest turns grey.
+- **Find Path:** the ways from one table to another, with the JOINs written out for SQL databases.
+- **Export:** PDF, PNG, Mermaid, DBML, PlantUML and SQL.
+
+It draws the foreign keys the database declares and does not guess the others.
+
+![The Schema Map: the orders table, its relations in blue and the rest in grey](docs/img/schema-map-light.png)
 
 ## Structure
 
