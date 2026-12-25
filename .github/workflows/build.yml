@@ -174,10 +174,17 @@ jobs:
         # appcast.xml is uploaded last, after the zip it describes, so it never names a zip that is not there yet. A
         # run without the key removes any appcast.xml an earlier run left, which would no longer match the new zip.
         # The app reads the appcast of the latest release, and only a new version in it is offered.
+        # Only the commit at the head of main is published: re-running the run of an older commit would otherwise put
+        # its version back as the latest release, and in the feed. If the head cannot be read, the step fails.
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          HEAD=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$HEAD" != "$GITHUB_SHA" ]; then
+            echo "::notice title=Not published::$APP_NAME $V was built from ${GITHUB_SHA:0:7}, and main is now at ${HEAD:0:7}."
+            exit 0
+          fi
           TAG="v$V"
           # What the notes say about the first launch follows what this run did (see "Code signing").
           if [ -n "${NOTARY_PROFILE:-}" ]; then

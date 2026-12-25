@@ -3719,6 +3719,9 @@ Sparkle's standard windows. Code: `Sources/Niu/App/Updates.swift`; build: `build
 - A push to main that keeps the version rebuilds the same release (`v<version>`): its zip is replaced and so is its
   appcast, whose `sparkle:version` is still the version already installed. Not newer, not offered. Changing `VERSION`
   makes a new release, which becomes the latest, and its appcast is what every copy reads next.
+- Only the commit at the head of main is published: the Release step of an older run stops with a notice, so re-running
+  it cannot make its version the latest again. A re-run uses the workflow of its own commit, so runs from before this
+  check was added still publish; GitHub allows a re-run for 30 days.
 - The same release's zip is replaced in place (`gh release upload --clobber`, then `appcast.xml`, uploaded last).
   For the few seconds between the two uploads the old appcast describes the new zip: a copy of an older version that
   downloads it then finds the signature does not match, refuses it ("improperly signed") and gets it on a later
