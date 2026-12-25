@@ -750,9 +750,12 @@ struct SummaryChart: View {
                 .cornerRadius(3)
                 .foregroundStyle(by: .value(groupName, p.category))
                 .annotation(position: .overlay) {
-                    if plot.points.count <= 8 { Text(verbatim: short(p.value)).font(.caption).foregroundStyle(.white) }
+                    if plot.points.count <= 8, let i = plot.categories.firstIndex(of: p.category) {
+                        Text(verbatim: short(p.value)).font(.caption).foregroundStyle(SeriesColours.inks[i % SeriesColours.inks.count])
+                    }
                 }
         }
+        .chartForegroundStyleScale(domain: plot.categories, range: SeriesColours.first(plot.categories.count))
         .chartLegend(position: .trailing, alignment: .center)
         .chartOverlay { proxy in
             GeometryReader { g in
@@ -843,6 +846,7 @@ struct SummaryChart: View {
                 }
             }
         }
+        .chartForegroundStyleScale(domain: plot.series.isEmpty ? [""] : plot.series, range: SeriesColours.first(plot.series.count))
         .chartLegend(plot.series.isEmpty ? .hidden : .visible)
         .chartLegend(position: .bottom, alignment: .leading)
         .modifier(Domain(categories: plot.categories, lying: lying))

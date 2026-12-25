@@ -133,6 +133,37 @@ enum HeatColours {
     }
 }
 
+/// The colours of a chart's series, or of a pie's slices: as many as a chart ever draws (`SummaryPlot.maxSeries`, a
+/// pie's `limit`), each apart from all the others and neighbours also with red-green colour blindness, light and dark
+/// (checked by the self-test). Charts' own are seven and start again. In order: the first ones go to the first series.
+@MainActor
+enum SeriesColours {
+    nonisolated static let palette: [(light: UInt32, dark: UInt32)] = [
+        (0x2A5BCA, 0x2478D1),   // blue
+        (0xE47114, 0xFA8D42),   // orange
+        (0x2BC8BE, 0x00EEEA),   // teal
+        (0xCC5F93, 0xEF7AB8),   // pink
+        (0xDCB43C, 0xF5D439),   // yellow
+        (0x957EF9, 0xA17AF1),   // violet
+        (0x329F3E, 0x57CC6D),   // green
+        (0xB91B32, 0xE6444B),   // red
+        (0x3091B1, 0x57AEDC),   // sky
+        (0x703500, 0x975A18),   // brown
+        (0x773D84, 0xFDBDEE),   // plum
+        (0x646A00, 0x8E9300),   // olive
+    ]
+    static let all: [Color] = palette.map { Color(nsColor: Palette.dynamic($0.light, $0.dark)) }
+
+    /// The text over each: black or white, whichever stands out more.
+    static let inks: [Color] = palette.map { Color(nsColor: Palette.dynamic(ink($0.light), ink($0.dark))) }
+    nonisolated static func ink(_ c: UInt32) -> UInt32 {
+        SourceColour.contrast(c, 0x000000) > SourceColour.contrast(c, 0xFFFFFF) ? 0x000000 : 0xFFFFFF
+    }
+
+    /// The colours of `n` series, in order.
+    static func first(_ n: Int) -> [Color] { (0..<max(1, n)).map { all[$0 % all.count] } }
+}
+
 /// The system's colour panel for a source's own colour. The app holds what the panel changes, not the popover it was
 /// opened from: a click on the panel closes the popover.
 @MainActor

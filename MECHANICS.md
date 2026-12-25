@@ -3250,6 +3250,8 @@ them: Grid, Pivot and Chart (`ResultView`, `SummaryModel`, kept by the tab).
   lines, areas or a pie; it keeps the largest groups (`SummaryPlot.limit`) and says how many it left out.
   Resting the pointer on a group shows its values in a card; on a pie's slice (`SummaryChart.sector`), its value
   and its percentage of what is drawn.
+- A chart's series and a pie's slices have twelve colours of their own (`SeriesColours`), as many as are ever drawn, so
+  none comes twice; Charts' own seven started again at the eighth. Any two are at least 14 apart (OKLab, times 100).
 - Bars that lie down: a line of 30 points per group (`SummaryChart.line`), the plot with a height of its own, so a
   legend of any height takes none from the bars. The names are drawn beside the bars by the chart's overlay, in a
   column as wide as the longest (`namesWidth`, up to a third of the pane, then cut in the middle): the axis's own
