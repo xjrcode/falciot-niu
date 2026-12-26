@@ -2,10 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+  // Language: the visitor's saved choice, else the first of the browser's that the site speaks. Only the English page
+  // decides, and not for someone who comes from another page of the site, so a language picked by hand always stays.
+  (function () {
+    if (document.documentElement.lang !== 'en') return;
+    var here = location.href.split(/[?#]/)[0].replace(/index\.html$/, ''), lang = null;
+    if (document.referrer.indexOf(here) === 0) return;
+    try { lang = localStorage.getItem('niu-lang'); } catch (e) {}
+    lang = lang || (navigator.languages || [navigator.language]).map(function (l) { return l.slice(0, 2).toLowerCase(); })
+      .filter(function (l) { return ['en', 'ca', 'es'].indexOf(l) >= 0; })[0];
+    if (lang === 'ca' || lang === 'es') location.replace(here + lang + '/' + (location.protocol === 'file:' ? 'index.html' : '') + location.search + location.hash);
+  })();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Niu — a free native macOS database client for PostgreSQL, MySQL, SQL Server, SQLite, DuckDB, MongoDB, Redis and APIs</title>
 <meta name="description" content="Niu is a free, open source database client for macOS: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB, CSV, BigQuery, Redis and MongoDB, and Business Central, OData and GraphQL APIs as tables, in one native Mac app. Review staged row edits before saving. No Niu account or Niu telemetry.">
 <link rel="canonical" href="https://xjrcode.github.io/falciot-niu/">
+<link rel="alternate" hreflang="en" href="https://xjrcode.github.io/falciot-niu/">
+<link rel="alternate" hreflang="ca" href="https://xjrcode.github.io/falciot-niu/ca/">
+<link rel="alternate" hreflang="es" href="https://xjrcode.github.io/falciot-niu/es/">
+<link rel="alternate" hreflang="x-default" href="https://xjrcode.github.io/falciot-niu/">
 <link rel="icon" href="img/icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Niu">
@@ -66,7 +83,10 @@
   header.top { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
   header.top img { width: 36px; height: 36px; }
   header.top strong { font-size: 19px; }
-  header.top nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+  header.top nav { margin-left: auto; display: flex; gap: 14px; font-size: 14px; white-space: nowrap; }
+  header.top nav.langs { margin-left: 4px; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 13px; font-weight: 600; }
+  header.top nav.langs a { padding: 3px 9px; border-radius: 999px; }
+  header.top nav.langs a[aria-current] { background: var(--accent); color: var(--accent-text); }
   header.top nav a { color: var(--muted); }
 
   .hero { text-align: center; padding: 56px 0 24px; }
@@ -106,7 +126,7 @@
   @media (prefers-color-scheme: dark) { :root:not([data-theme]) .pill { color: #ffb469; } }
   /* Screenshots that exist in both appearances follow the page theme. */
   :root[data-theme="dark"] [data-shot="light"], :root[data-theme="light"] [data-shot="dark"], :root:not([data-theme]) [data-shot="dark"] { display: none; }
-  .theme-btn { font: inherit; font-size: 14px; font-weight: 600; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; margin-left: 22px; }
+  .theme-btn { font: inherit; font-size: 14px; font-weight: 600; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
   .grid.three { grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); }
 
   .term { background: #16161c; color: #e8e8ee; border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow); font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; }
@@ -117,11 +137,14 @@
   footer { padding: 40px 0 64px; font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); }
   footer p { margin: 0 0 10px; max-width: 900px; }
 
+  @media (max-width: 1130px) {
+    header.top nav { display: none; }
+    header.top nav.langs { display: flex; margin-left: auto; }
+  }
+  @media (max-width: 360px) { header.top strong { display: none; } }
   @media (max-width: 860px) {
     .feature, .pair { grid-template-columns: 1fr; gap: 28px; }
     .feature.flip > .text { order: 0; }
-    header.top nav { display: none; }
-    .theme-btn { margin-left: auto; }
     section { padding: 52px 0; }
   }
   /* Click a screenshot to see it large. */
@@ -166,7 +189,7 @@
     background: radial-gradient(520px 300px at 22% 30%, rgba(253, 136, 25, .26), transparent 70%),
                 radial-gradient(480px 300px at 78% 20%, rgba(240, 80, 60, .16), transparent 70%),
                 radial-gradient(600px 320px at 50% 70%, rgba(255, 196, 80, .18), transparent 70%); filter: blur(10px); }
-  .hero h1 .grad { background: linear-gradient(100deg, #c2570a, #fd8819 55%, #e0a020); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero h1 .grad { display: block; text-wrap: balance; background: linear-gradient(100deg, #c2570a, #fd8819 55%, #e0a020); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .stage { margin: 44px auto 0; max-width: 1060px; }
   .stage .frame { position: relative; aspect-ratio: 2200 / 1375; border-radius: 14px; box-shadow: var(--shadow), 0 0 0 1px var(--line); overflow: hidden; background: var(--card); }
   .stage .slide { position: absolute; inset: 0; margin: 0; opacity: 0; transition: opacity .6s ease; display: flex; align-items: center; justify-content: center; background: var(--bg-alt); }
@@ -178,6 +201,16 @@
   .steps button.on { color: var(--text); border-color: var(--accent); }
   .steps button i { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); }
   .steps button.on.run i { width: 100%; transition: width 4.2s linear; }
+  /* The film: its own controls, and a large button over the icon of its cover until it starts. */
+  .film { margin: 72px auto 0; max-width: 1060px; scroll-margin-top: 24px; }
+  .film .screen { position: relative; margin-top: 22px; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+  .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #f2f2f6; }
+  .film button { position: absolute; left: 50%; top: 39.6%; width: clamp(38px, 9%, 96px); aspect-ratio: 1; transform: translate(-50%, -50%); border: 0; border-radius: 50%; padding: 0; color: #fff; background: #b85a08; box-shadow: 0 14px 40px -8px rgba(60, 30, 10, .6); cursor: pointer; transition: transform .2s ease; }
+  .film button:hover { transform: translate(-50%, -50%) scale(1.06); }
+  .film button:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  .film button[hidden] { display: none; }
+  .film button svg { width: 52%; height: 52%; display: block; margin: auto; }
+  .film figcaption { max-width: 680px; margin: 16px auto 0; }
   /* Without JavaScript the stage shows its slides one under another. */
   html:not(.js) .stage .frame { aspect-ratio: auto; }
   html:not(.js) .stage .slide { position: static; opacity: 1; margin-bottom: 18px; }
@@ -256,7 +289,7 @@
   .flow .box { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
   .flow .box h4 { margin: 0 0 4px; font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .flow .arrow { font-size: 26px; color: var(--muted); }
-  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 34px auto 0; max-width: 900px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 34px auto 0; max-width: 900px; }
   .fact { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 10px; font-size: 14.5px; color: var(--muted); }
   .fact strong { display: block; color: var(--text); font-size: 16px; }
   details.more { margin-top: 18px; }
@@ -360,7 +393,12 @@
       <a href="https://github.com/xjrcode/falciot-niu">GitHub</a>
       <a href="https://buymeacoffee.com/xjrcode">Donate</a>
     </nav>
-    <button type="button" class="theme-btn" id="theme-btn" aria-label="Switch between light and dark">Dark</button>
+    <nav class="langs" id="langs" aria-label="Language" translate="no">
+      <a href="ca/" hreflang="ca" lang="ca" title="Català">CA</a>
+      <a href="es/" hreflang="es" lang="es" title="Español">ES</a>
+      <a href="./" hreflang="en" lang="en" title="English" aria-current="page">EN</a>
+    </nav>
+    <button type="button" class="theme-btn" id="theme-btn" aria-label="Switch between light and dark" data-light="Light" data-dark="Dark">Dark</button>
   </header>
 
   <div class="hero">
@@ -412,6 +450,15 @@
       <button type="button">Connections<i></i></button>
       </div>
     </div>
+
+    <figure class="film" id="video">
+      <h2>See it in 50 seconds</h2>
+      <div class="screen">
+        <video controls playsinline preload="none" poster="video/niu-en.jpg" width="1920" height="1080" aria-label="A 50-second film of Niu, without sound"><source src="video/niu-en.mp4" type="video/mp4"></video>
+        <button type="button" aria-label="Play the film" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.22.68l11-6.8a.8.8 0 0 0 0-1.36l-11-6.8A.8.8 0 0 0 8 5.2z" fill="currentColor"/></svg></button>
+      </div>
+      <figcaption>The real app with demo data: the path between two tables, a wrong price put right, MongoDB, a GraphQL API and one query over all three. No sound.</figcaption>
+    </figure>
 
     <div class="facts">
       <div class="fact"><strong>15 sources</strong>SQL, documents, keys, files, APIs</div>
@@ -862,7 +909,7 @@
   (function () {
     var root = document.documentElement, btn = document.getElementById('theme-btn');
     var system = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-    function label() { btn.textContent = root.dataset.theme === 'dark' ? 'Light' : 'Dark'; }
+    function label() { btn.textContent = root.dataset.theme === 'dark' ? btn.dataset.light : btn.dataset.dark; }
     function saved() { try { return localStorage.getItem('niu-theme'); } catch (e) { return null; } }
     // The system's appearance decides, and a change of it is followed at once, unless a choice was made by hand.
     function follow() { if (!saved() && system) { root.dataset.theme = system.matches ? 'dark' : 'light'; label(); } }
@@ -877,7 +924,27 @@
     label();
   })();
 </script>
-<dialog class="zoom" id="zoom" aria-label="Screenshot, enlarged">
+<script>
+  // The film starts from the button over its cover, or by itself for a link to it (…/#video).
+  (function () {
+    var film = document.querySelector('.film video'), play = document.querySelector('.film button');
+    play.hidden = false; film.controls = false;
+    function start() { film.muted = true; film.play().catch(function () {}); }
+    play.addEventListener('click', function () { start(); film.focus(); });
+    film.addEventListener('play', function () { play.hidden = true; film.controls = true; });
+    if (location.hash === '#video') start();
+  })();
+</script>
+<script>
+  // A language picked by hand is remembered on this device, and keeps the part of the page being read.
+  document.querySelectorAll('#langs a').forEach(function (a) {
+    a.addEventListener('click', function () {
+      try { localStorage.setItem('niu-lang', a.hreflang); } catch (e) {}
+      a.href = a.href.split('#')[0].replace(/\/$/, location.protocol === 'file:' ? '/index.html' : '/') + location.hash;
+    });
+  });
+</script>
+<dialog class="zoom" id="zoom" aria-label="Screenshot, enlarged" data-enlarge="Click to enlarge">
   <button class="zoom-close" type="button" aria-label="Close">&times;</button>
   <div class="zoom-in"><img alt=""></div>
 </dialog>
@@ -894,7 +961,7 @@
     }
     document.querySelectorAll('img.shot').forEach(function (img) {
       img.tabIndex = 0; img.setAttribute('role', 'button');
-      img.title = 'Click to enlarge';
+      img.title = dlg.dataset.enlarge;
       img.addEventListener('click', function () { open(img); });
       img.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(img); }

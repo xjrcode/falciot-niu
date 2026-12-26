@@ -8,6 +8,10 @@ files in a folder you choose: no Niu account or Niu telemetry.
 
 **[Website](https://xjrcode.github.io/falciot-niu/)** · **[Download](https://github.com/xjrcode/falciot-niu/releases/latest)** · [Buy me a coffee](https://buymeacoffee.com/xjrcode)
 
+[![Niu in 50 seconds: play the film](docs/video/readme.jpg)](https://xjrcode.github.io/falciot-niu/#video)
+
+[Watch Niu in 50 seconds](https://xjrcode.github.io/falciot-niu/#video), without sound.
+
 ![Niu](docs/img/hero-light.png)
 
 ## Contents

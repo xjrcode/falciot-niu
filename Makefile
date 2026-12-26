@@ -29,9 +29,10 @@ test-notes:
 test-appcast: app
 	/usr/bin/python3 -I tools/test-appcast.py
 
-# Every interface string used in the code has its Spanish and Catalan translation.
+# Every interface string used in the code, and every text of the website, has its Spanish and Catalan translation.
 strings:
 	python3 tools/check-strings.py
+	python3 tools/site/build.py --check
 	python3 tools/check-chrome.py
 
 .PHONY: all app run screenshot test strings test-notes test-appcast
