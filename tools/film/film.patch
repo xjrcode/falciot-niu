@@ -1,0 +1,46 @@
+--- a/App/Screenshot.swift
++++ b/App/Screenshot.swift
+@@ -529,8 +529,8 @@
+                     s.run()
+                 }
+                 guard let window = target() else { return false }
+-                window.contentView?.needsDisplay = true
+-                return frame >= frames || finishNow
++                if frame == 10 { Film.record(window, path) }
++                return false
+             }
+             guard due else { return }
+             timer.invalidate()
+--- a/App/ScreenshotFeatures.swift
++++ b/App/ScreenshotFeatures.swift
+@@ -8,7 +8,7 @@
+ extension ScreenshotRunner {
+     static func featureScene(_ view: String, _ ws: WorkspaceModel) {
+         switch view {
+-        case "log": logScene(ws)
++        case "log": Film.scene(ws)
+         case "pending", "pending-failed": pendingScene(ws, fail: view == "pending-failed")
+         case "completion": completionScene(ws)
+         default: break
+--- a/UI/GlobalSQLTab.swift
++++ b/UI/GlobalSQLTab.swift
+@@ -923,7 +923,7 @@
+                                    globalSQL: true, aliasColours: model.aliasColours(), lineNotes: model.lineNotes(now: t.date))
+                     }
+                     .frame(minHeight: 140, idealHeight: 260)
+-                    results.frame(minHeight: 160)
++                    results.frame(minHeight: 355)
+                 }
+             }
+         }
+--- a/Core/Store.swift
++++ b/Core/Store.swift
+@@ -447,7 +447,7 @@
+         }
+         if !connections.contains(where: { $0.kind == .sqlite && $0.filePath == path }) && !seeded {
+             var c = ConnectionConfig()
+-            c.name = "Demo shop"
++            c.name = "ERP"
+             c.kind = .sqlite
+             c.tag = .local
+             c.filePath = path
