@@ -1,7 +1,7 @@
-// Checks both films of the current folder: 1500 frames, 50 seconds, 1920 x 1080, 30 frames a second.
+// Checks the three films of the current folder: 1500 frames, 50 seconds, 1920 x 1080, 30 frames a second.
 import AVFoundation
 
-for lang in ["ca", "en"] {
+for lang in ["ca", "es", "en"] {
     let asset = AVURLAsset(url: URL(fileURLWithPath: "Niu-Global-50s-\(lang).mp4"))
     let track = asset.tracks(withMediaType: .video).first!
     let reader = try AVAssetReader(asset: asset)

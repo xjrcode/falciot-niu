@@ -1,12 +1,12 @@
 // Draws the film: the mosaic of the cover, the take with its captions and a drawn pointer, and the closing card.
-//   film <folder with icon.png> <ca|en> <50|1>     50: Niu-Global-50s-<lang>.mp4; 1: only the cover, Mosaic-<lang>.png
+//   film <folder with icon.png> <ca|es|en> <50|1>     50: Niu-Global-50s-<lang>.mp4; 1: only the cover, Mosaic-<lang>.png
 // Reads take-<lang>.mp4 from the current folder. What to change where is in README.md.
 import AppKit
 import AVFoundation
 import CoreText
 
-let ca = CommandLine.arguments.contains("ca")
-let lang = ca ? "ca" : "en"
+let lang = ["ca","es"].first(where:CommandLine.arguments.contains) ?? "en"
+func tr<T>(_ ca:T,_ es:T,_ en:T)->T {lang=="ca" ? ca : lang=="es" ? es : en}
 let fps = 30, width = 1920, height = 1080
 let folder = CommandLine.arguments[1]
 func pic(_ name:String)->CGImage {
@@ -93,10 +93,10 @@ func overview(_ c:CGContext,_ t:Double){
  tile(1436,561,452,235,0xe2f3ff,0xb7e1ff)
  put(c,icon,854,321,212,212)
  label(960,595,"Niu",ink,94)
- label(960,658,ca ? "Client de bases de dades per a Mac":"A database client for Mac",ink,47,830)
- label(960,716,ca ? "15 orígens de dades, gratuït i de codi obert":"15 data sources, free and open source",0x763915,38,840)
- label(960,762,ca ? "Ni registre ni telemetria":"No sign-up. No telemetry.",0x763915,36,840)
- label(258,253,ca ? "Mapa de l’esquema":"Schema map",white,38,421)
+ label(960,658,tr("Client de bases de dades per a Mac","Cliente de bases de datos para Mac","A database client for Mac"),ink,47,830)
+ label(960,716,tr("15 orígens de dades, gratuït i de codi obert","15 orígenes de datos, gratuito y de código abierto","15 data sources, free and open source"),0x763915,38,840)
+ label(960,762,tr("Ni registre ni telemetria","Sin registro ni telemetría","No sign-up. No telemetry."),0x763915,36,840)
+ label(258,253,tr("Mapa de l’esquema","Mapa del esquema","Schema map"),white,38,421)
  c.saveGState();c.translateBy(x:64,y:383);c.scaleBy(x:0.63,y:0.63)
  let blue=0x75c7ff
  for i in 0..<2 {
@@ -114,40 +114,40 @@ func overview(_ c:CGContext,_ t:Double){
  }
  c.restoreGState()
  label(726,146,"Global SQL",0x252432,66,417)
- label(726,205,ca ? "Una consulta a":"One query across",0x7140cb,34)
- label(726,247,ca ? "diverses bases de dades":"multiple databases",0x7140cb,34,410)
+ label(726,205,tr("Una consulta a","Una consulta a","One query across"),0x7140cb,34)
+ label(726,247,tr("diverses bases de dades","varias bases de datos","multiple databases"),0x7140cb,34,410)
  label(1194,112,"MongoDB",white,52)
  rect(1012,144,364,108,19,0x062b25)
  label(1194,188,"{ order_id: 1006,",0x8fffc6,32)
  label(1194,229,"channel: “App” }",white,32)
- label(1662,254,ca ? "Pivot i gràfics":"Pivots and charts",0x3e276f,40)
+ label(1662,254,tr("Pivot i gràfics","Pivot y gráficos","Pivots and charts"),0x3e276f,40)
  for i in 0..<7 {
  let x=1497+Double(i)*48
  let h=[53.0,98,70,128,88,146,110][i]*smooth((t-0.045*Double(i))/0.59)
  rect(x,196-h,36,h,7,0x6445ca)
  rect(x,196-h,36,h*0.34,6,0x9b85fa)
  }
- label(258,383,ca ? "Cues Bull i BullMQ":"Bull & BullMQ queues",0x19191c,39,410)
+ label(258,383,tr("Cues Bull i BullMQ","Colas Bull y BullMQ","Bull & BullMQ queues"),0x19191c,39,410)
  for i in 0..<9 {
  let k=Double(i), p=(t*2.7).truncatingRemainder(dividingBy:10)
  let col=i==6 ? 0xf98a52 : (k<p ? 0x11a67d:0x9aaabe)
  rect(72+k*42,422,34,46,9,col)
  }
  label(258,512,"Redis",0xaa3138,31)
- label(258,647,ca ? "SQL sobre API":"SQL over APIs",0x9addff,46)
+ label(258,647,tr("SQL sobre API","SQL sobre API","SQL over APIs"),0x9addff,46)
  label(258,707,"GraphQL · OpenAPI",white,32)
  label(258,752,"OData · Business Central",white,31,415)
- label(1662,381,ca ? "Historial de canvis":"Change history",ink,38,414)
+ label(1662,381,tr("Historial de canvis","Historial de cambios","Change history"),ink,38,414)
  rect(1463,420,167,76,15,0xffeeec)
  rect(1694,420,167,76,15,0xdff6eb)
- label(1546,470,ca ? "15,49 €":"€15.49",0xb6282e,32)
+ label(1546,470,tr("15,49 €","15,49 €","€15.49"),0xb6282e,32)
  rect(1483,459,126,3,1,0xb6282e)
  label(1662,468,"→",ink,35)
- label(1777,470,ca ? "154,90 €":"€154.90",0x087544,32)
- label(1662,649,ca ? "Editor SQL":"SQL editor",0x10385e,44)
- label(1662,705,ca ? "Autocompleció":"Autocomplete",0x225579,34)
- label(1662,748,ca ? "Filtres i consultes desades":"Filters and saved queries",0x225579,30,410)
- let bottom=[("CSV",ca ? "Consulta’ls amb SQL":"Query files with SQL",0x087454),("SSH + TLS",ca ? "Connexions segures":"Secure connections",0x1e5ab4),("MCP",ca ? "Assistents d’IA":"AI assistants",0x7047ad),(ca ? "Permisos":"Permissions",ca ? "Usuaris i rols":"Users and roles",0x9f4b24),(ca ? "Còpies de seguretat":"Backups",ca ? "Desa i restaura":"Save and restore",0x116c85)]
+ label(1777,470,tr("154,90 €","154,90 €","€154.90"),0x087544,32)
+ label(1662,649,tr("Editor SQL","Editor SQL","SQL editor"),0x10385e,44)
+ label(1662,705,tr("Autocompleció","Autocompletado","Autocomplete"),0x225579,34)
+ label(1662,748,tr("Filtres i consultes desades","Filtros y consultas guardadas","Filters and saved queries"),0x225579,30,410)
+ let bottom=[("CSV",tr("Consulta’ls amb SQL","Consúltalos con SQL","Query files with SQL"),0x087454),("SSH + TLS",tr("Connexions segures","Conexiones seguras","Secure connections"),0x1e5ab4),("MCP",tr("Assistents d’IA","Asistentes de IA","AI assistants"),0x7047ad),(tr("Permisos","Permisos","Permissions"),tr("Usuaris i rols","Usuarios y roles","Users and roles"),0x9f4b24),(tr("Còpies de seguretat","Copias de seguridad","Backups"),tr("Desa i restaura","Guarda y restaura","Save and restore"),0x116c85)]
  for (j,a) in bottom.enumerated(){
  let x=32+Double(j)*374.4
  tile(x,812,358.4,236,white,white)
@@ -181,7 +181,7 @@ func windowButtons(_ c:CGContext) {
 }
 func pointer(_ c:CGContext,_ t:Double){
  typealias P=(Double,Double,Double)
- let from=ca ? 258.0:246, to=ca ? 333.0:318, run=ca ? 407.0:412, pivot=ca ? 104.6:99.5, chart=ca ? 120.6:116
+ let from=tr(258.0,274,246), to=tr(333.0,348,318), run=tr(407.0,407,412), pivot=tr(104.6,111,99.5), chart=tr(120.6,127.5,116)
  let keys:[P]=[
  // The map: from, to, along the path, its query.
  (4.5,200,150),(6.4,from,41.7),(6.95,from,41.7),(8.2,to,41.7),(8.65,to,41.7),
@@ -261,35 +261,45 @@ func scene(_ c:CGContext,_ t:Double){
   let p=smooth((t-closing)/0.48)
   put(c,icon,830,115+32*(1-p),260,260)
   txt(c,"Niu",960,513,148,ink,.bold,0.5)
-  txt(c,ca ? "Client de bases de dades lliure i gratuït per a Mac" : "Free, open-source database client for Mac",960,614,54,ink,.medium,0.5)
-  txt(c,ca ? "Sense registre ni telemetria. Les dades són teves." : "No sign-up. No telemetry. Your data is yours.",960,697,44,0x684433,.medium,0.5)
+  txt(c,tr("Client de bases de dades lliure i gratuït per a Mac","Cliente de bases de datos libre y gratuito para Mac","Free, open-source database client for Mac"),960,614,54,ink,.medium,0.5)
+  txt(c,tr("Sense registre ni telemetria. Les dades són teves.","Sin registro ni telemetría. Tus datos son tuyos.","No sign-up. No telemetry. Your data is yours."),960,697,44,0x684433,.medium,0.5)
   c.addPath(box(c,534,783,852,108,54));c.setFillColor(rgb(ink));c.fillPath()
   txt(c,"github.com/xjrcode/falciot-niu",960,853,48,0xffffff,.semibold,0.5)
   return
  }
  let im=take.get(t-intro+0.05)
  // One text at a time, under the window: each says what is on screen to someone who has never seen Niu.
- let steps:[(Double,String,String)] = [
- (intro,"Niu dibuixa les taules de la teva base de dades i com s’enllacen.",
- "Niu draws the tables of your database and how they connect."),
- (8.5,"Tria dues taules: Niu troba el camí que les uneix i escriu el SQL.",
- "Pick two tables: Niu finds the path between them and writes the SQL."),
- (13.5,"Vas escriure 15,49 € per error? Ho tens a l’historial de canvis.",
- "Typed €15.49 by mistake? It is in the change history."),
- (17.1,"Revisa el canvi i recupera l’import que hi havia: 154,90 €.",
- "Review the change and bring back the right amount: €154.90."),
- (20.5,"A MongoDB, cada targeta resumeix un document. Obre-la i el veus sencer.",
- "In MongoDB, each card sums up a document. Open it to see it all."),
- (26,"Una API GraphQL s’obre com una taula: factures cobrades i pendents.",
- "A GraphQL API opens like a table: paid and pending invoices."),
- (30,"Combina SQLite, MongoDB i GraphQL en una sola consulta amb Global SQL.",
- "Combine SQLite, MongoDB and GraphQL in one query with Global SQL."),
- (34.3,"El resultat: les cinc factures cobrades, amb ciutat i canal.",
- "The result: the five paid invoices, with city and channel."),
- (37.6,"Pivota els resultats i troba el que busques: on has cobrat més?",
- "Pivot the results to find what you need: where did you earn the most?"),
- (42,"En un gràfic ho veus d’un cop d’ull: a Reus, 154,90 €.",
- "A chart shows it at a glance: in Reus, €154.90.")]
+ let steps:[(Double,String)] = [
+ (intro,tr("Niu dibuixa les taules de la teva base de dades i com s’enllacen.",
+ "Niu dibuja las tablas de tu base de datos y cómo se enlazan.",
+ "Niu draws the tables of your database and how they connect.")),
+ (8.5,tr("Tria dues taules: Niu troba el camí que les uneix i escriu el SQL.",
+ "Elige dos tablas: Niu encuentra el camino que las une y escribe el SQL.",
+ "Pick two tables: Niu finds the path between them and writes the SQL.")),
+ (13.5,tr("Vas escriure 15,49 € per error? Ho tens a l’historial de canvis.",
+ "¿Escribiste 15,49 € por error? Lo tienes en el historial de cambios.",
+ "Typed €15.49 by mistake? It is in the change history.")),
+ (17.1,tr("Revisa el canvi i recupera l’import que hi havia: 154,90 €.",
+ "Revisa el cambio y recupera el importe que había: 154,90 €.",
+ "Review the change and bring back the right amount: €154.90.")),
+ (20.5,tr("A MongoDB, cada targeta resumeix un document. Obre-la i el veus sencer.",
+ "En MongoDB, cada tarjeta resume un documento. Ábrela y lo ves entero.",
+ "In MongoDB, each card sums up a document. Open it to see it all.")),
+ (26,tr("Una API GraphQL s’obre com una taula: factures cobrades i pendents.",
+ "Una API GraphQL se abre como una tabla: facturas cobradas y pendientes.",
+ "A GraphQL API opens like a table: paid and pending invoices.")),
+ (30,tr("Combina SQLite, MongoDB i GraphQL en una sola consulta amb Global SQL.",
+ "Combina SQLite, MongoDB y GraphQL en una sola consulta con Global SQL.",
+ "Combine SQLite, MongoDB and GraphQL in one query with Global SQL.")),
+ (34.3,tr("El resultat: les cinc factures cobrades, amb ciutat i canal.",
+ "El resultado: las cinco facturas cobradas, con ciudad y canal.",
+ "The result: the five paid invoices, with city and channel.")),
+ (37.6,tr("Pivota els resultats i troba el que busques: on has cobrat més?",
+ "Pivota los resultados y encuentra lo que buscas: ¿dónde has cobrado más?",
+ "Pivot the results to find what you need: where did you earn the most?")),
+ (42,tr("En un gràfic ho veus d’un cop d’ull: a Reus, 154,90 €.",
+ "En un gráfico lo ves de un vistazo: en Reus, 154,90 €.",
+ "A chart shows it at a glance: in Reus, €154.90."))]
  let j=steps.lastIndex(where:{$0.0<=t}) ?? 0
  let step=steps[j], until=j+1<steps.count ? steps[j+1].0 : closing
  put(c,icon,232,3,74,74)
@@ -306,7 +316,7 @@ func scene(_ c:CGContext,_ t:Double){
  pointer(c,t)
  c.restoreGState()
  c.saveGState()
- readLine(c,ca ? step.1 : step.2,t-step.0,until-step.0)
+ readLine(c,step.1,t-step.0,until-step.0)
  c.restoreGState()
 }
 if seconds==1 {

@@ -10,7 +10,7 @@ import ScreenCaptureKit
 @MainActor final class Film: NSObject, SCRecordingOutputDelegate {
     /// The seconds of the film the recording covers: from the end of the cover to a little past the closing card.
     static let start = 4.5, end = 47.5
-    /// The MongoDB of this take, given by film.sh: each language has its own, so the database is called "sales" in both.
+    /// The MongoDB of this take, given by film.sh: each language has its own, so the database is called "sales" in all.
     static let mongoPort = Int(ProcessInfo.processInfo.environment["FILM_MONGO"] ?? "") ?? 39872
     /// Called over and over with the time while it records; set once everything is ready.
     static var tick: ((Double) -> Void)?

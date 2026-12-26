@@ -1,21 +1,21 @@
 # The 50-second film
 
-Two films of Niu, one with the interface and captions in Catalan and one in English: 1920 × 1080, 30 frames a second,
-no sound. The middle part is one continuous recording of the real app on invented data; the cover, the captions, the
+Three films of Niu, with the interface and the captions in Catalan, Spanish and English: 1920 × 1080, 30 frames a
+second, no sound. The middle part is one continuous recording of the real app on invented data; the cover, the captions, the
 pointer and the closing card are drawn over it by `film.swift`.
 
 ```bash
 ./build-app.sh                                  # a release build, if there is none
-tools/film/film.sh record build/Niu.app         # both takes, then both films (about three minutes)
+tools/film/film.sh record build/Niu.app         # the takes, then the films (about three minutes)
 tools/film/film.sh render build/film/record.XXXXXX   # the films again, from takes already recorded (about one minute)
 ```
 
-Every run writes to a new folder under `build/film` (not in git) and prints its path: the two `.mp4`, the two covers
-(`Mosaic-*.png`) and a sheet with a frame of every scene (`*-scenes.jpg`). Look at both sheets before using a film.
+Every run writes to a new folder under `build/film` (not in git) and prints its path: the three `.mp4`, their covers
+(`Mosaic-*.png`) and a sheet with a frame of every scene (`*-scenes.jpg`). Look at the sheets before using a film.
 
-`record` needs an Apple silicon Mac with Xcode 26, Python 3 and the ports 39872, 39874 and 38192 free. It starts two
-MongoDB (one per language) and a GraphQL server on 127.0.0.1 and stops them when it ends. It opens two Niu windows in the background, with temporary
-profiles; your connections are not read.
+`record` needs an Apple silicon Mac with Xcode 26, Python 3 and the ports 39872 to 39874 and 38192 free. It starts
+three MongoDB (one per language) and a GraphQL server on 127.0.0.1 and stops them when it ends. It opens three Niu
+windows in the background, with temporary profiles; your connections are not read.
 
 ## What to change where
 
@@ -60,6 +60,6 @@ GIF of the same film weighs as much at half the width and a third of the frames,
 | 42–47 | The bar chart: Reus comes first with 154.90 € |
 | 47–50 | The closing card |
 
-`record` counts the frames of every second of both takes, and records them again when the system delivered too few (it
+`record` counts the frames of every second of the takes, and records them again when the system delivered too few (it
 happens now and then, and the moving dots of the schema look cut). It also checks what the captions say
 (twenty tables, the path, the restored amount, five invoices, Reus with 154.9) and stops if it is not true.
