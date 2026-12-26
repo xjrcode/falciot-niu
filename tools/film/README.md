@@ -35,7 +35,8 @@ Every time in `Story.swift` and in `film.swift` is a second of the film. Move a 
 
 In `film.swift`:
 
-- `steps` has the title and the caption of every step, with the second it starts.
+- `steps` has the caption of every step, with the second it starts. It is the only text around the window, so it names
+  what is on screen (MongoDB, a GraphQL API, Global SQL) and leaves about a second for every 17 letters.
 - `pointer` holds the path of the pointer in a window of 440 × 275. If a control moves, or its name gets longer in one
   language, measure it again on a frame. The history, `checkout` and the payments' `orders` are clicked in the sidebar.
 - `readLine` reveals each caption from left to right in 0.3 to 1.5 seconds, by its length, never word by word.
@@ -50,12 +51,12 @@ GIF of the same film weighs as much at half the width and a third of the frames,
 | Seconds | Scene |
 |---|---|
 | 0–4.5 | The cover: a mosaic of 14 panels, with what Niu is in the middle |
-| 4.5–13.5 | Which city brought in the most revenue? In a schema of twenty tables, Niu finds the path from cities to invoices |
-| 13.5–20.5 | The change history: 154.90 € became 15.49 € by mistake; the change is reviewed and the old amount comes back |
+| 4.5–13.5 | The schema map: among twenty tables, Niu finds the path from cities to invoices and writes the SQL |
+| 13.5–20.5 | The change history: you typed 15.49 € by mistake instead of 154.90 €; the change is reviewed and the old amount comes back |
 | 20.5–26 | The sales channel, in MongoDB: a card sums up its document in two columns, then opens with every nested object |
 | 26–30 | The payments API: INV-1004 is pending and INV-1006 is paid |
 | 30–37.6 | One Global SQL query over SQLite, MongoDB and GraphQL keeps the five paid invoices |
-| 37.6–42 | A pivot table, by city and channel, with colours |
+| 37.6–42 | A pivot table, by city and channel, with colours: where did you earn the most? |
 | 42–47 | The bar chart: Reus comes first with 154.90 € |
 | 47–50 | The closing card |
 

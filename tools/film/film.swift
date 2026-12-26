@@ -93,8 +93,8 @@ func overview(_ c:CGContext,_ t:Double){
  tile(1436,561,452,235,0xe2f3ff,0xb7e1ff)
  put(c,icon,854,321,212,212)
  label(960,595,"Niu",ink,94)
- label(960,658,ca ? "15 orígens de dades al Mac":"15 data sources on Mac",ink,47,830)
- label(960,716,ca ? "Gratuït, nadiu i de codi obert":"Free, native and open source",0x763915,38,840)
+ label(960,658,ca ? "Client de bases de dades per a Mac":"A database client for Mac",ink,47,830)
+ label(960,716,ca ? "15 orígens de dades, gratuït i de codi obert":"15 data sources, free and open source",0x763915,38,840)
  label(960,762,ca ? "Ni registre ni telemetria":"No sign-up. No telemetry.",0x763915,36,840)
  label(258,253,ca ? "Mapa de l’esquema":"Schema map",white,38,421)
  c.saveGState();c.translateBy(x:64,y:383);c.scaleBy(x:0.63,y:0.63)
@@ -268,41 +268,32 @@ func scene(_ c:CGContext,_ t:Double){
   return
  }
  let im=take.get(t-intro+0.05)
- let steps:[(Double,String,String,String,String)] = [
- (intro,"A quina ciutat hem cobrat més?","Which city brought in the most revenue?",
- "Vint taules enllaçades. Tria d’on surts i on vols arribar.","Twenty linked tables. Pick where to start and where to end."),
- (8.5,"Ciutats → Clients → Comandes → Factures","Cities → Customers → Orders → Invoices",
- "Niu troba el camí i n’escriu la consulta amb els JOIN.","Niu finds the path and writes the query with its JOINs."),
- (13.5,"Historial de canvis","Change history",
- "Algú ha escrit 15,49 € en lloc de 154,90 €.","Someone typed €15.49 instead of €154.90."),
- (15.9,"Historial de canvis","Change history",
- "Revisa el canvi i recupera l’import que hi havia abans.","Review the change and bring the old amount back."),
- (20.5,"MongoDB","MongoDB",
- "Cada targeta resumeix el document en dues columnes.","Each card sums up its document in two columns."),
- (23,"MongoDB","MongoDB",
- "Obre-la i veuràs tots els objectes aniuats.","Open it to see every nested object."),
- (26,"API de pagaments · GraphQL","Payments API · GraphQL",
- "Mira quines factures s’han cobrat i quines estan pendents.","See which invoices are paid and which are pending."),
- (30,"Global SQL","Global SQL",
- "Combina SQLite, MongoDB i GraphQL en una sola consulta.","Combine SQLite, MongoDB and GraphQL in one query."),
- (34.3,"Global SQL","Global SQL",
- "Queda’t només amb les cinc factures cobrades.","Keep only the five paid invoices."),
- (37.6,"Taula pivot","Pivot table",
- "Agrupa els cobraments per ciutat i canal de venda.","Group payments by city and sales channel."),
- (42,"Reus · 154,90 €","Reus · €154.90",
- "Compara les barres per veure on has cobrat més.","Compare the bars to see which city earned the most.")]
+ // One text at a time, under the window: each says what is on screen to someone who has never seen Niu.
+ let steps:[(Double,String,String)] = [
+ (intro,"Niu dibuixa les taules de la teva base de dades i com s’enllacen.",
+ "Niu draws the tables of your database and how they connect."),
+ (8.5,"Tria dues taules: Niu troba el camí que les uneix i escriu el SQL.",
+ "Pick two tables: Niu finds the path between them and writes the SQL."),
+ (13.5,"Vas escriure 15,49 € per error? Ho tens a l’historial de canvis.",
+ "Typed €15.49 by mistake? It is in the change history."),
+ (17.1,"Revisa el canvi i recupera l’import que hi havia: 154,90 €.",
+ "Review the change and bring back the right amount: €154.90."),
+ (20.5,"A MongoDB, cada targeta resumeix un document. Obre-la i el veus sencer.",
+ "In MongoDB, each card sums up a document. Open it to see it all."),
+ (26,"Una API GraphQL s’obre com una taula: factures cobrades i pendents.",
+ "A GraphQL API opens like a table: paid and pending invoices."),
+ (30,"Combina SQLite, MongoDB i GraphQL en una sola consulta amb Global SQL.",
+ "Combine SQLite, MongoDB and GraphQL in one query with Global SQL."),
+ (34.3,"El resultat: les cinc factures cobrades, amb ciutat i canal.",
+ "The result: the five paid invoices, with city and channel."),
+ (37.6,"Pivota els resultats i troba el que busques: on has cobrat més?",
+ "Pivot the results to find what you need: where did you earn the most?"),
+ (42,"En un gràfic ho veus d’un cop d’ull: a Reus, 154,90 €.",
+ "A chart shows it at a glance: in Reus, €154.90.")]
  let j=steps.lastIndex(where:{$0.0<=t}) ?? 0
  let step=steps[j], until=j+1<steps.count ? steps[j+1].0 : closing
- let title=ca ? step.1 : step.2
- // A title that stays from one step to the next does not blink.
- let same=(j>0 && steps[j-1].1==step.1, j+1<steps.count && steps[j+1].1==step.1)
  put(c,icon,232,3,74,74)
  txt(c,"Niu",314,56,47,ink,.bold)
- let fade=(j==0 || same.0 ? 1 : smooth((t-step.0)/0.14))*(same.1 ? 1 : smooth((until-t)/0.14))
- c.saveGState()
- c.setAlpha(fade)
- txt(c,title,1675,56,43,ink,.semibold,1,1250)
- c.restoreGState()
  let x=240.0,y=80.0,w=1440.0,h=900.0
  c.saveGState()
  let path=box(c,x,y,w,h,26)
@@ -315,7 +306,7 @@ func scene(_ c:CGContext,_ t:Double){
  pointer(c,t)
  c.restoreGState()
  c.saveGState()
- readLine(c,ca ? step.3 : step.4,t-step.0,until-step.0)
+ readLine(c,ca ? step.1 : step.2,t-step.0,until-step.0)
  c.restoreGState()
 }
 if seconds==1 {
