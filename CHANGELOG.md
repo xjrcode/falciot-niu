@@ -2,6 +2,13 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.7.3
+
+- **Undoing a change no longer stops at 124.90 against 124.9.** The change history took the two as different amounts and showed a conflict when a number came back without its last zero. Dates in the change and query histories now follow the app's language.
+- **The busy mark of a connection stops with its query.** The spinner beside a connection in the sidebar could keep turning after the query had ended.
+- **A path is seen whole.** The Schema Map fits itself again when the list of paths opens or closes, so the list no longer covers the end of the path.
+- **The website speaks Catalan and Spanish too,** and shows Niu in a 50-second film.
+
 ## 0.7.2
 
 - **The names of a bar chart sit beside their bars.** On macOS 27 they were drawn over them, and with a legend under the chart names and bars overlapped. Each group now has a line of its own whatever the legend takes, and a long name is cut in the middle.
