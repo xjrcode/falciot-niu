@@ -61,6 +61,34 @@ enum SelfTestChangeHistory {
               "change history: a row as the change left it is no conflict")
         check(ChangeRevert.conflicts(e, upd, found: ["Vic", "it's new"], columns: ["city", "note"]).count == 1,
               "change history: a value changed since is a conflict")
+        // The number a database gives back is not the text that was typed.
+        let priced = ChangeRow(key: [v("id", "7")], before: [v("total", "84.8")], after: [v("total", "124.90")])
+        let p = entry(.update, [priced])
+        func clash(_ found: String?, number: Bool = true) -> Int {
+            ChangeRevert.conflicts(p, priced, found: [found], columns: ["total"], numbers: number ? ["total"] : []).count
+        }
+        check(clash("124.9") == 0 && clash("124.900") == 0 && clash("1.249e2") == 0,
+              "change history: the same number written another way is no conflict")
+        check(clash("124.91") == 1 && clash(nil) == 1 && clash("124.9 ") == 1, "change history: another number, or none, is a conflict")
+        check(clash("124.9", number: false) == 1, "change history: a text column is compared as it is written")
+        check(!ChangeRevert.sameNumber("0.10000000000000000000000000000000000000001", "0.1") && !ChangeRevert.sameNumber("", "0"),
+              "change history: a number too long to read exactly is not taken for another")
+        // On a real REAL column: what the probe reads after 124.90 was typed.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("niu-history-\(UUID().uuidString).db").path
+        FileManager.default.createFile(atPath: file, contents: nil)
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        let db = SQLiteDriver(path: file), sold = entry(.update, [priced], schema: nil)
+        do {
+            try db.connect()
+            _ = try db.execute("CREATE TABLE members (id INTEGER PRIMARY KEY, total REAL); INSERT INTO members VALUES (7, '124.90')")
+            guard let q = ChangeRevert.probe(sold, priced, dialect: .sqlite) else { check(false, "change history: a probe for an update"); return }
+            let rs = try db.query(q.sql)
+            let numbers = Set(rs.columns.filter { SQLTypeClass.of($0.typeName, dialect: .sqlite).isNumber }.map(\.name))
+            check(rs.rows.first == ["124.9"] && numbers == ["total"]
+                    && ChangeRevert.conflicts(sold, priced, found: rs.rows.first, columns: q.columns, numbers: numbers).isEmpty,
+                  "change history: 124.90 typed in a REAL column, read back as 124.9, can be restored (\(rs.rows), \(numbers))")
+            db.close()
+        } catch { check(false, "change history: the conflict check on SQLite (\(error.localizedDescription))") }
         check(ChangeRevert.conflicts(e, upd, found: nil, columns: ["city", "note"]).count == 1,
               "change history: a row gone since is a conflict")
         check(ChangeRevert.conflicts(entry(.delete, [del]), del, found: ["3"], columns: []).count == 1

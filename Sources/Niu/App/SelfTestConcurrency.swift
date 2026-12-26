@@ -123,6 +123,21 @@ enum SelfTestConcurrency {
             Task.detached { _ = try? await s.perform { if i % 5 == 0 { usleep(1_000) } }; finished.update { $0 += 1 } }
         }
         check(spin(10) { finished.get() == 40 } && spin(2) { s.busy == 0 }, "perform: busy returns to 0 after 40 calls from other threads (\(s.busy))")
+
+        // `slow` (the spinner): only for what takes a while, and off once it ends.
+        var quick = false
+        for _ in 0..<30 {
+            Task { @MainActor in _ = try? await s.perform {} }
+            _ = spin(0.03) { false }
+            quick = quick || s.slow
+        }
+        _ = spin(0.6) { false }
+        check(!quick && !s.slow, "perform: quick calls, one after another, never show the spinner")
+        let hold = DispatchSemaphore(value: 0)
+        Task { @MainActor in _ = try? await s.perform { hold.wait() } }
+        let early = s.slow, shown = spin(3) { s.slow }
+        hold.signal()
+        check(!early && shown && spin(2) { !s.slow } && !spin(0.6) { s.slow }, "perform: a long call shows the spinner, and its end hides it")
     }
 
     // MARK: offMain (was Task.detached)

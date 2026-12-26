@@ -507,22 +507,18 @@ struct ConnectionRow: View {
 /// Every query of the connection turns `busy` on and off, often in a few milliseconds and many times a second (a
 /// Roles tab reads four or five things per role). Swapping the dot for a system spinner each time made the sidebar's
 /// list measure and lay out every row again, which froze the window for a second or more on a long sidebar. So the
-/// dot keeps one fixed size, and the spinner (drawn in SwiftUI, no AppKit view) shows only once a query has run for
-/// `spinnerDelay`: a quick one changes nothing on screen.
+/// dot keeps one fixed size, and the spinner (drawn in SwiftUI, no AppKit view) shows only once a query has run for a
+/// moment (`DBSession.slow`): a quick one changes nothing on screen.
 private struct StatusDot: View {
     let model: WorkspaceModel
-    @State private var spinning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let spinnerDelay: Duration = .milliseconds(400)
-
     var body: some View {
-        let busy = model.session.busy > 0
         ZStack {
             if model.state == .connecting {
                 // Connecting: a spinner on the row itself (it stays in its section until connected).
                 ProgressView().controlSize(.mini).accessibilityLabel(L("Connecting…"))
-            } else if spinning {
+            } else if model.session.slow {
                 BusyArc(still: reduceMotion).accessibilityLabel(L("Busy"))
             } else {
                 Circle().fill(color).frame(width: 7, height: 7)
@@ -530,11 +526,6 @@ private struct StatusDot: View {
             }
         }
         .frame(width: 10, height: 10)
-        .task(id: busy) {
-            guard busy else { spinning = false; return }
-            try? await Task.sleep(for: Self.spinnerDelay)
-            if !Task.isCancelled { spinning = true }
-        }
     }
 
     private var color: Color {

@@ -13,9 +13,9 @@ enum Backend {
 /// One open connection. All database work runs on its own serial queue, one call at a time,
 /// so the window never freezes and the drivers never see two calls at once.
 ///
-/// Observable (the sidebar's status dot reads `busy`) but not main-actor isolated: the queue-side state is
-/// `@ObservationIgnored` (plain stored properties, touched only on `queue`), and the observed properties (`busy`,
-/// `lastError`) are main-actor isolated.
+/// Observable (the sidebar's status dot reads `slow`) but not main-actor isolated: the queue-side state is
+/// `@ObservationIgnored` (plain stored properties, touched only on `queue`), and `busy` and the observed
+/// properties (`slow`, `lastError`) are main-actor isolated.
 ///
 /// Every statement the drivers send is recorded in `recorder`, the connection's query log (see `QueryTap`), with the
 /// origin of the `perform` that sent it.
@@ -37,8 +37,13 @@ final class DBSession: @unchecked Sendable {
     /// Disconnect that lands while Connect is still running can't leave a timer (or a reconnecting Redis) behind.
     @ObservationIgnored private var closed = false
     static let keepAliveSeconds = 30
-    /// Calls of `perform` under way (the sidebar's dot), set from `running` on the main actor (`showBusy`).
-    @MainActor var busy = 0
+    /// Calls of `perform` under way, set from `running` on the main actor (`countBusy`).
+    @MainActor @ObservationIgnored private(set) var busy = 0
+    /// Something has been running for `slowDelay`: the sidebar's dot turns into a spinner. Kept here and not in the row:
+    /// a view that followed `busy` by itself could miss that a quick query had ended, and its spinner never stopped.
+    @MainActor private(set) var slow = false
+    @MainActor @ObservationIgnored private var slowTimer: Task<Void, Never>?
+    static let slowDelay: Duration = .milliseconds(400)
     @MainActor var lastError: String?
     /// The count `busy` shows, kept from any thread: `perform` counts itself in and out here without waiting for the
     /// main actor.
@@ -353,7 +358,26 @@ final class DBSession: @unchecked Sendable {
     /// One `perform` in (+1) or out (-1); `busy` shows the new count.
     private func countBusy(_ delta: Int, _ isolation: (any Actor)?) {
         running.update { $0 += delta }
-        Self.onMain(isolation) { self.busy = self.running.get() }
+        Self.onMain(isolation) {
+            self.busy = self.running.get()
+            self.followBusy()
+        }
+    }
+
+    /// Turns `slow` on once `busy` has stayed above zero for `slowDelay`, and off as soon as nothing runs.
+    @MainActor private func followBusy() {
+        guard busy > 0 else {
+            slowTimer?.cancel()
+            slowTimer = nil
+            if slow { slow = false }
+            return
+        }
+        guard slowTimer == nil else { return }
+        slowTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.slowDelay)
+            guard !Task.isCancelled, let self, self.busy > 0 else { return }
+            self.slow = true
+        }
     }
 
     /// Runs `body` on the main actor without waiting for it: at once when the caller is on the main actor (the

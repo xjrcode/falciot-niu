@@ -388,7 +388,9 @@ enum ChangeRevert {
     }
 
     /// What differs between what the change left and the row read now (`found`: nil, no row). Empty: no conflict.
-    static func conflicts(_ e: ChangeEntry, _ row: ChangeRow, found: [Cell]?, columns: [String]) -> [String] {
+    /// `numbers`: the columns of a number type, compared by value: the history has the text typed ("124.90"), and the
+    /// database writes the number its own way ("124.9" from a REAL, "12.50" from a NUMERIC(10,2) given 12.5).
+    static func conflicts(_ e: ChangeEntry, _ row: ChangeRow, found: [Cell]?, columns: [String], numbers: Set<String> = []) -> [String] {
         switch e.op {
         case .statement: return []
         case .delete:
@@ -399,12 +401,22 @@ enum ChangeRevert {
             let want = expected(e, row)
             for (i, name) in columns.enumerated() where i < found.count {
                 let w = want.first { $0.name == name }?.value
-                if found[i] != w {
+                if found[i] != w, !(numbers.contains(name) && sameNumber(found[i], w)) {
                     out.append(String(format: L("%@ is now %@ (the change left %@)."), name, found[i] ?? "NULL", w ?? "NULL"))
                 }
             }
             return out
         }
+    }
+
+    /// Two texts of the same number. False for one that is not a number, or too long to be read exactly.
+    static func sameNumber(_ a: String?, _ b: String?) -> Bool {
+        func value(_ s: String?) -> Decimal? {
+            guard let s, s.count <= 38, !s.contains(","), CSVFormulaGuard.isNumber(s) else { return nil }
+            return Decimal(string: s, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        guard let x = value(a), let y = value(b) else { return false }
+        return x == y
     }
 
     // MARK: MongoDB

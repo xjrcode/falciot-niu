@@ -244,7 +244,8 @@ final class ChangeHistoryTabModel {
                         let now = try await s.session.perform(origin: .user) { try d.row(db, place: place, key: key) }
                         if let t = now?.etag { etags[i] = t }
                         let cols = ChangeRevert.expected(e, r).map(\.name)
-                        found += ChangeRevert.conflicts(e, r, found: now.map { v in cols.map { v.values[$0] ?? nil } }, columns: cols)
+                        let numbers = Set(cols.filter { BusinessCentralDriver.typeClass(BusinessCentralDriver.typeLabel(place.types[$0] ?? "")).isNumber })
+                        found += ChangeRevert.conflicts(e, r, found: now.map { v in cols.map { v.values[$0] ?? nil } }, columns: cols, numbers: numbers)
                             .map { Self.line(e, i, $0) }
                     }
                     api = (place, etags)
@@ -263,7 +264,8 @@ final class ChangeHistoryTabModel {
                         let sql = p.sql
                         let rs = try await s.session.perform(origin: .user) { try d.query(sql) }
                         if rs.rows.count > 1 { found.append(Self.line(e, i, L("More than one row has this key now."))); continue }
-                        found += ChangeRevert.conflicts(e, r, found: rs.rows.first, columns: p.columns).map { Self.line(e, i, $0) }
+                        let numbers = Set(zip(p.columns, rs.columns).filter { SQLTypeClass.of($0.1.typeName, dialect: d.dialect).isNumber }.map(\.0))
+                        found += ChangeRevert.conflicts(e, r, found: rs.rows.first, columns: p.columns, numbers: numbers).map { Self.line(e, i, $0) }
                     }
                 } else {
                     error = L("This database cannot be changed from here.")
@@ -322,6 +324,11 @@ final class ChangeHistoryTabModel {
         }
         workspace?.reviewing = true
     }
+}
+
+/// A change's date and time in the app's language, which may not be the system's.
+private func dateText(_ d: Date, _ date: Date.FormatStyle.DateStyle = .abbreviated) -> String {
+    d.formatted(Date.FormatStyle(date: date, time: .standard).locale(Localization.locale))
 }
 
 struct ChangeHistoryTabView: View {
@@ -441,9 +448,9 @@ struct ChangeHistoryTabView: View {
     private var list: some View {
         Table(model.entries, selection: Binding(get: { model.selection }, set: { model.select($0) })) {
             TableColumn(L("Date")) { e in
-                Text(verbatim: e.date.formatted(date: Calendar.current.isDateInToday(e.date) ? .omitted : .abbreviated, time: .standard))
+                Text(verbatim: dateText(e.date, Calendar.current.isDateInToday(e.date) ? .omitted : .abbreviated))
                     .monospacedDigit()
-                    .help(e.date.formatted(date: .complete, time: .standard))
+                    .help(dateText(e.date, .complete))
             }
             .width(min: 70, ideal: 120)
             TableColumn(L("Connection")) { e in Text(verbatim: e.connection).lineLimit(1) }.width(min: 70, ideal: 110)
@@ -509,7 +516,7 @@ struct ChangeHistoryTabView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
                     Label { Text(verbatim: e.table.isEmpty ? e.op.title : e.tableLabel).font(.headline) } icon: { Image(systemName: e.op.icon).foregroundStyle(color(e.op)) }
-                    Text(verbatim: [opTitle(e), e.connection, e.database, e.date.formatted(date: .abbreviated, time: .standard)]
+                    Text(verbatim: [opTitle(e), e.connection, e.database, dateText(e.date)]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                     if model.isLinked(e) && model.related == nil {
@@ -613,7 +620,7 @@ struct ChangeHistoryTabView: View {
     private func restoredBadge(_ date: Date?, partial: Bool) -> some View {
         Label(partial ? L("Partly restored") : L("Restored"), systemImage: "arrow.uturn.backward")
             .font(.caption).foregroundStyle(.secondary).labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
-            .help(date.map { String(format: L("Restored on %@"), $0.formatted(date: .abbreviated, time: .standard)) } ?? "")
+            .help(date.map { String(format: L("Restored on %@"), dateText($0)) } ?? "")
     }
 
     /// A value as the diff compares it: nil when the side has none (an insert's before, a delete's after, a field

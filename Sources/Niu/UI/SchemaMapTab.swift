@@ -72,7 +72,7 @@ final class SchemaMapModel {
     private(set) var paths: [SchemaPath] = []
     private(set) var pathsTruncated = false
     var pathIndex: Int? { didSet { if pathIndex != oldValue { rebuild() } } }
-    var showPaths = false { didSet { if showPaths != oldValue { revision += 1 } } }
+    var showPaths = false { didSet { if showPaths != oldValue { revision += 1; panelMoved = true } } }
 
     /// The canvas draws again when this changes.
     private(set) var revision = 0
@@ -80,6 +80,9 @@ final class SchemaMapModel {
     @ObservationIgnored var offset = CGPoint.zero
     @ObservationIgnored var viewSize = CGSize.zero
     @ObservationIgnored private var fitPending = true
+    /// The list of paths opened or closed: the canvas is about to take another width, and the map is fitted to it then
+    /// (fitted to the old one, the end of the path was left behind the list).
+    @ObservationIgnored private var panelMoved = false
 
     /// Tables moved by hand: they stay where they were put until the focus, the reach or the view changes.
     @ObservationIgnored private var pinned = Set<String>()
@@ -462,7 +465,14 @@ final class SchemaMapModel {
         revision += 1
     }
 
-    /// The canvas calls this once it has a size.
+    /// The canvas tells its size at every layout.
+    func canvasSized(_ size: CGSize) {
+        if panelMoved, viewSize.width > 0, size.width != viewSize.width { panelMoved = false; fitPending = true }
+        viewSize = size
+        fitIfPending()
+    }
+
+    /// Fits the map if it is waiting for that and the canvas has a size.
     func fitIfPending() {
         guard fitPending, viewSize.width > 40, viewSize.height > 40 else { return }
         let margin: CGFloat = 36

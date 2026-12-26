@@ -144,7 +144,7 @@ private struct HistoryList: View {
 private struct HistoryRow: View {
     let entry: HistoryEntry
     let showConnection: Bool
-    private static let time: DateFormatter = { let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .medium; return f }()
+    private static let time: DateFormatter = { let f = DateFormatter(); f.locale = Localization.locale; f.dateStyle = .short; f.timeStyle = .medium; return f }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {

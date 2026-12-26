@@ -409,6 +409,14 @@ enum SelfTestSchemaGraph {
         m.closePaths()
         check(!m.showPaths && m.shownPath == nil && m.pathTables == [m.pathFrom, m.pathTo].compactMap { $0 }, "schema map model: the paths close, the two ends stay first in the Focus list")
         m.setPath(from: "customers"); m.setPath(to: "products")
+        // The list of paths takes its width from the canvas: the whole path is still in sight.
+        m.canvasSized(CGSize(width: 660, height: 700))
+        let edges = m.visible.compactMap { m.frame(of: $0) }.map { ($0.minX * m.scale + m.offset.x, $0.maxX * m.scale + m.offset.x) }
+        check(!edges.isEmpty && edges.allSatisfy { $0.0 >= 0 && $0.1 <= 660 }, "schema map model: a path fits beside its list (\(edges))")
+        let kept = m.scale
+        m.canvasSized(CGSize(width: 600, height: 700))
+        check(m.scale == kept, "schema map model: another width later leaves the zoom alone")
+        m.viewSize = CGSize(width: 1000, height: 700)
         m.clearPath()
         check(m.pathFrom == nil && m.pathTo == nil && m.paths.isEmpty && !m.showPaths && m.shownPath == nil, "schema map model: the path is cleared, both ends with it")
         m.setFocus("categories")

@@ -66,8 +66,7 @@ final class SchemaMapCanvas: NSView {
     override func layout() {
         super.layout()
         guard let m = model, fixed == nil else { return }
-        m.viewSize = bounds.size
-        m.fitIfPending()
+        m.canvasSized(bounds.size)
     }
 
     override func viewDidMoveToWindow() {
