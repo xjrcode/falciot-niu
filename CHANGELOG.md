@@ -2,6 +2,13 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.7.4
+
+- **CSV numbers are read as they are written.** A column of amounts such as `-1.346,20`, `+275,00` or `615,40 EUR` is now a column of numbers: it sorts, adds up and draws charts. The table holds the plain number, and the file keeps its commas, thousands separators, signs and currency when a change is saved.
+- **Say how a CSV is read.** The editor of a CSV connection has the decimal and thousands separators, and what each column is: detected, text, a number, or a date (day/month/year or month/day/year), with its first value and what it becomes. A column chosen as a number takes the number of each cell and lets the text around it through.
+- **1.234 in a file with decimal commas is 1234.** It was read as 1.234 before.
+- **Connect applies the changes to an open CSV.** The file is read again when its settings or its path changed; unsaved changes are asked about first.
+
 ## 0.7.3
 
 - **Undoing a change no longer stops at 124.90 against 124.9.** The change history took the two as different amounts and showed a conflict when a number came back without its last zero. Dates in the change and query histories now follow the app's language.
