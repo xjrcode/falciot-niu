@@ -658,7 +658,7 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   suggestions), tag. Server: host, port (the kind's default port follows a kind change while it was untouched),
   user, password ("Asked when connecting if empty"), database, "Use TLS" and, with TLS on, "Don't check the
   certificate (insecure)" (off by default; see TLS certificates). Kind-specific cards for SQLite (file), CSV (path,
-  delimiter, header row), BigQuery (project, key file, default dataset, location as a fallback), MongoDB (connection string, auth database, and a
+  delimiter, header row, the separators of its numbers, what each column is read as: see CSV), BigQuery (project, key file, default dataset, location as a fallback), MongoDB (connection string, auth database, and a
   "TLS certificate" card: CA certificate file with Choose…, and the same "Don't check the certificate (insecure)",
   which applies to the server fields and to the connection string, see MongoDB › Connecting), Redis (database index,
   queue prefixes). Options: `mongo.authSource`, `mongo.tlsCAFile`. The former `mongo.tlsInsecure: 'true'` option is
@@ -2671,8 +2671,41 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   the same number of decimals, "84.80" and "59.00", which are written with that many decimals again, unless a value
   has more, which is never rounded) or NUMERIC (whole numbers beside decimals that are not whole, "3" and "4.5").
   "007", "+5", "1e3", "4.0" beside "5", or decimals of different lengths leave the column TEXT, so the file keeps them
-  as they were (they sort as text). A REAL column renamed loses its number of decimals. Before, a column was INTEGER
-  or REAL when its first 5,000 values parsed as numbers, and a saved file got "84.8" for "84.80".
+  as they were (they sort as text). Before, a column was INTEGER or REAL when its first 5,000 values parsed as numbers,
+  and a saved file got "84.8" for "84.80".
+- Numbers written another way ("1.234,50", "1,234.50", "1 234,5", "1'234.5", "+275,00") are numbers too: the table holds
+  them plain (1234.50), so they sort, add up and chart, and the file gets them back with the column's separators, signs
+  and decimals, new ones included (`CSVNumberStyle`; `Core/CSVColumns.swift`). The rule is the same: every value of the
+  column must be written back as it was. "1,234" or "1.234.567" alone may be read two ways or be a code, so such a
+  column takes the decimal separator from the columns of its file that leave no doubt ("12,50"); when they do not
+  agree, or there is none, it stays text ("1.234" stays a decimal, as ever). In a file with decimal commas "1.234" is
+  1234. Always text when detected: whole numbers parted by spaces, and whole numbers with a plus sign and no negative
+  value in the column (telephones).
+- Text beside the numbers: a currency (a symbol, or an ISO code in capitals) or a percent sign that is the same in every
+  value ("615,40 EUR", "-€5", "12,5 %") is let through when detected, and written again around each number. Any other
+  word ("3 kg", "A1"), or two currencies in one column, leaves it text. A column chosen as Number takes the number of
+  each cell whatever the text around it; a cell changed keeps its own text ("10 USD" stays in dollars) and a new one
+  gets the most common. Not read, since the sign could be lost: brackets or a sign after the number ("(5,00)", "5,00-"),
+  nor a cell with two numbers in it.
+- The editor's Numbers card sets the separators for every file of the connection: `csv.decimal` (Detect, comma, point)
+  and `csv.thousands` (Detect, none, point, comma, space, apostrophe). With one set, a value written another way is not
+  a number. The same character for both counts as the decimal one; a point or a comma set for the thousands leaves the
+  other for the decimals.
+- Its Columns card lists the file's columns (a menu chooses the file of a folder), each with its first value, how the
+  table holds it ("-1.346,20 → -1346.20"), and what it is read as: Detect (it says number or text, when the file is
+  under 4 MB; of a longer one only the start is read here), Text, Number, or Date with the day or the month first.
+  Saved in `csv.columns` as JSON, file name → column → kind; for a connection to one file the name is empty, so
+  choosing next month's file keeps them. Columns are known by name. Connect in the editor of an open CSV connection
+  whose settings or path changed connects again, so they apply at once (unsaved changes are asked about first); Save
+  alone leaves it as it is until it is connected again.
+- A column chosen as Number or Date takes what reads so and leaves the other cells as they are ("n/a", 29/2/2027).
+  Dates are held as 2026-12-14 (type DATE), with their time after them, so they sort and chart by date; the file gets
+  them back in its order, separator, padding and two- or four-digit year. Dates are never detected: the table would show
+  them otherwise than the file. Cells the column's format would write another way ("007", " 3 ") are kept by row id
+  (`CSVColumnFormat.originals`) and go back as they were unless their value changes.
+- A column renamed keeps how it is written, and so do the others when one is added or removed
+  (`CSVFileFormat.columns(for:)`). A number typed in SQL or in the grid with the file's own comma ("12,50") is stored as
+  typed: right in the file, text in the table until it is read again. Tested by `SelfTestCSVColumns` (with csvwrite).
 - A change to a table that came from a file reaches the file in the same operation, whatever made it: Save Changes in
   a table tab (edits, inserted and deleted rows), Structure (columns added, renamed or removed), Truncate, and any
   statement in a query tab. Which tables a statement writes is told by SQLite as it prepares it (an authorizer: INSERT,

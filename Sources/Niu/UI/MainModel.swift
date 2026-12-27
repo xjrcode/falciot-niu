@@ -420,6 +420,7 @@ final class MainModel {
     }
 
     func save(_ c: ConnectionConfig, connect: Bool) {
+        let before = config(c.id)
         store.upsert(c)
         // A session that failed (or is still trying) holds the connection as it was: it makes way, so the next
         // Connect uses what was just saved. A connected one stays as it is (Reconnect applies the edit).
@@ -427,7 +428,12 @@ final class MainModel {
         resort()
         selectedConnection = c.id
         sidebarSelection = .connection(c.id)
-        if connect { self.connect(c.id) }
+        // Connect after changing how an open CSV file is read reads it again (unsaved changes are asked about first).
+        if connect, c.kind == .csv, workspaces[c.id] != nil, let before, before.options != c.options || before.filePath != c.filePath {
+            reconnect(c.id)
+        } else if connect {
+            self.connect(c.id)
+        }
     }
 
     func duplicate(_ id: UUID) {

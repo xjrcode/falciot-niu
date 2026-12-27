@@ -125,7 +125,7 @@ struct ConnectionConfig: Identifiable, Hashable {
     var group: String = ""
     var ssh = SSHConfig()
     /// Free-form options: bigquery.project, bigquery.keyFile, bigquery.location,
-    /// mongo.uri, mongo.authSource, redis.queuePrefixes, csv.delimiter, csv.header ...
+    /// mongo.uri, mongo.authSource, redis.queuePrefixes, csv.delimiter, csv.header, csv.decimal, csv.thousands, csv.columns ...
     var options: [String: String] = [:]
 
     func opt(_ key: String, _ fallback: String = "") -> String {

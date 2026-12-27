@@ -15,12 +15,17 @@ struct ConnectionEditor: View {
     @State private var sshEffective: SSHConfigFile.Effective?
     /// Screenshots: scroll to the SSH card when the sheet opens.
     static var screenshotShowsSSH = false
+    /// Screenshots: scroll to the CSV Columns card once the file is read.
+    static var screenshotShowsColumns = false
 
     enum TestState: Equatable { case idle, running, ok(String), failed(String) }
     /// Business Central: the APIs the environment has, offered in the API field (read by Test, or when an existing
     /// connection with its secret opens).
     @State private var apiFamilies: [String] = []
     @State private var readingFamilies = false
+    /// CSV: the columns of the file (of `csvFile`, in a folder), each with what it is read as.
+    @State private var csvPreview: CSVFilePreview?
+    @State private var csvFile = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -51,6 +56,7 @@ struct ConnectionEditor: View {
                 .padding(20)
             }
             .onAppear { if Self.screenshotShowsSSH { DispatchQueue.main.async { proxy.scrollTo("ssh", anchor: .bottom) } } }
+            .onChange(of: csvPreview) { if Self.screenshotShowsColumns { DispatchQueue.main.async { proxy.scrollTo("csv-columns", anchor: .bottom) } } }
             }
             .frame(minHeight: 300, idealHeight: 560, maxHeight: 640)
             Divider()
@@ -282,6 +288,8 @@ struct ConnectionEditor: View {
                     Spacer()
                 }
             }
+            csvNumbersCard
+            csvColumnsCard.id("csv-columns")
         case .bigquery:
             EditorCard(title: L("Google Cloud")) {
                 FieldRow(L("Project ID")) { TextField("", text: option("bigquery.project"), prompt: Text(verbatim: "my-project")).textFieldStyle(.roundedBorder) }
@@ -415,6 +423,83 @@ struct ConnectionEditor: View {
             serverCard(databaseLabel: L("Database"),
                        databasePrompt: config.kind == .postgres ? "postgres" : (config.kind == .sqlserver ? "master" : L("optional"))) { EmptyView() }
         }
+    }
+
+    private var csvNumbersCard: some View {
+        EditorCard(title: L("Numbers")) {
+            FieldRow(L("Decimals")) {
+                Picker("", selection: option(CSVReadOptions.decimalOption, "auto")) {
+                    Text("Detect").tag("auto"); Text("Comma ,").tag(","); Text("Point .").tag(".")
+                }.valuePopUp()
+                .labelsHidden().fixedSize()
+                Text("Thousands").foregroundStyle(.secondary).padding(.leading, 12)
+                Picker("", selection: option(CSVReadOptions.thousandsOption, "auto")) {
+                    Text("Detect").tag("auto"); Text("No separator").tag("none"); Text("Point .").tag("."); Text("Comma ,").tag(",")
+                    Text("Space").tag("space"); Text("Apostrophe '").tag("'")
+                }.valuePopUp()
+                .labelsHidden().fixedSize()
+                Spacer()
+            }
+            Text("The table holds plain numbers (1234.50), so they sort and add up; the file keeps its own way of writing them.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .task(id: "\(config.filePath)|\(csvFile)|" + ["csv.delimiter", "csv.header", CSVReadOptions.decimalOption, CSVReadOptions.thousandsOption,
+                                                      CSVReadOptions.columnsOption].map { config.opt($0) }.joined(separator: "|")) {
+            // A path still being typed is not read at every key.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let c = config, file = csvFile
+            let read = await onBlockingThread { CSVFilePreview.read(c, file: file) }
+            if !Task.isCancelled { csvPreview = read }
+        }
+    }
+
+    /// Each column of the file with its first value and what it is read as.
+    @ViewBuilder private var csvColumnsCard: some View {
+        if let p = csvPreview, !p.columns.isEmpty {
+            EditorCard(title: L("Columns")) {
+                if p.files.count > 1 {
+                    FieldRow(L("File")) {
+                        Picker("", selection: Binding(get: { p.file }, set: { csvFile = $0 })) {
+                            ForEach(p.files, id: \.self) { Text(verbatim: $0).tag($0) }
+                        }.valuePopUp()
+                        .labelsHidden().fixedSize()
+                        Spacer()
+                    }
+                }
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(p.columns) { c in
+                        HStack(spacing: 8) {
+                            Text(verbatim: c.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                .frame(width: 110, alignment: .trailing).help(c.name)
+                            Picker("", selection: csvKind(p.file, c.name)) {
+                                Text(verbatim: c.detectsNumber.map { $0 ? L("Detect (number)") : L("Detect (text)") } ?? L("Detect")).tag(CSVColumnKind.detect)
+                                Divider()
+                                Text("Text").tag(CSVColumnKind.text)
+                                Text("Number").tag(CSVColumnKind.number)
+                                Text("Date, day/month/year").tag(CSVColumnKind.dayFirst)
+                                Text("Date, month/day/year").tag(CSVColumnKind.monthFirst)
+                            }.valuePopUp()
+                            .labelsHidden().frame(width: 190, alignment: .leading)
+                            .accessibilityLabel(Text(verbatim: c.name))
+                            Text(verbatim: c.value == c.sample ? c.sample : "\(c.sample)  →  \(c.value)")
+                                .font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                Text("Beside each column, its first value and how the table holds it. A value that does not read as chosen stays as it is.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func csvKind(_ file: String, _ column: String) -> Binding<CSVColumnKind> {
+        Binding(get: { CSVReadOptions.kinds(config.opt(CSVReadOptions.columnsOption))[file]?[column] ?? .detect }, set: { kind in
+            var all = CSVReadOptions.kinds(config.opt(CSVReadOptions.columnsOption))
+            all[file, default: [:]][column] = kind
+            config.options[CSVReadOptions.columnsOption] = CSVReadOptions.json(all)
+        })
     }
 
     private func serverCard<Extra: View>(databaseLabel: String, databasePrompt: String, @ViewBuilder extra: () -> Extra) -> some View {

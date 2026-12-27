@@ -195,6 +195,7 @@ enum SelfTestCSVWrite {
             check(still && text(target) == "id,name\n1,Nora Pons\n", "csv write: a symbolic link stays one, the file it points to is written")
         }
 
+        SelfTestCSVColumns.run(dir, check)
         tableTab(dir, check)
         window(dir, check)
     }
@@ -287,6 +288,14 @@ enum SelfTestCSVWrite {
         _ = spin(10, until: { content().contains("Olot") && !m.hasChanges })
         check(content() == "id,city\n1,Vic\n2,Olot\n" && !m.hasChanges,
               "csv write: Overwrite writes the table with the edit over the file (\(content().debugDescription))")
+
+        guard var c = store.connections.first(where: { $0.id == id }) else { return }
+        c.options[CSVReadOptions.columnsOption] = CSVReadOptions.json(["": ["id": .text]])
+        main.save(c, connect: true)
+        _ = spin(30, until: { main.workspaces[id] !== ws && main.workspaces[id]?.state == .ready })
+        check(main.workspaces[id] !== ws && main.workspaces[id]?.state == .ready
+              && (main.workspaces[id]?.session.sql as? CSVDriver)?.readOptions.columns == ["": ["id": .text]],
+              "csv write: Connect after changing how an open file is read reads it again")
     }
 
     @MainActor

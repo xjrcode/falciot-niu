@@ -106,6 +106,8 @@ Business Central, OData and GraphQL APIs have their own section: [SQL over API](
 - **Foreign keys you can follow:** jump to the referenced row, or see the rows that point at this one.
 - **Your columns:** choose which columns a table reads, drag titles to reorder them; both are remembered per table.
 - **Export and import:** CSV, JSON and SQL INSERT out; CSV in, with a dry run before anything is written.
+- **CSV numbers and dates as they are written:** `1.346,20`, `+275,00` or `615,40 EUR` are read as numbers, and each
+  column can be set to text, number or date.
 - **CSV files are saved in place,** keeping their delimiter, encoding, line breaks and header; Niu asks first if the
   file changed on disk.
 

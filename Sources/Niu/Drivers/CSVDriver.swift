@@ -18,6 +18,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
     let path: String
     let delimiterOption: String
     let hasHeader: Bool
+    let readOptions: CSVReadOptions
     private(set) var files: [String: URL] = [:]
     /// How each file is written, as it was read.
     private(set) var formats: [String: CSVFileFormat] = [:]
@@ -26,12 +27,14 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
     private var overwrite: Set<String> = []
     /// The table whose file had changed on disk, when the last write was refused for that (see `takeConflict`).
     private var conflict: String?
+    private var isFolder = false
     var currentDatabase: String { (path as NSString).lastPathComponent }
 
     init(config: ConnectionConfig) {
         path = (config.filePath as NSString).expandingTildeInPath
         delimiterOption = config.opt("csv.delimiter", "auto")
         hasHeader = config.opt("csv.header", "yes") != "no"
+        readOptions = CSVReadOptions(config.options)
         engine = SQLiteDriver(path: ":memory:", tap: tap)
     }
 
@@ -44,14 +47,9 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
             throw DBError("The file \(path) doesn't exist")
         }
-        var urls: [URL] = []
-        if isDir.boolValue {
-            let items = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil)
-            urls = items.filter { ["csv", "tsv", "txt"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-            if urls.isEmpty { throw DBError("The folder has no CSV files") }
-        } else {
-            urls = [URL(fileURLWithPath: path)]
-        }
+        isFolder = isDir.boolValue
+        let urls = isFolder ? try Self.files(inFolder: path) : [URL(fileURLWithPath: path)]
+        if urls.isEmpty { throw DBError("The folder has no CSV files") }
         for url in urls { try load(url) }
         guard let db = engine.db else { throw DBError("The connection is closed") }
         let ctx = Unmanaged.passUnretained(log).toOpaque()
@@ -83,6 +81,12 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
         conflict = nil
     }
 
+    static func files(inFolder path: String) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil)
+            .filter { ["csv", "tsv", "txt"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     private func tableName(for url: URL) -> String {
         var base = url.deletingPathExtension().lastPathComponent
         base = base.replacingOccurrences(of: " ", with: "_")
@@ -108,11 +112,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
         format.bom = data.starts(with: [0xEF, 0xBB, 0xBF])
         if let lf = data.firstIndex(of: 0x0A) { format.crlf = lf > data.startIndex && data[data.index(before: lf)] == 0x0D }
         format.finalLineBreak = data.isEmpty || data.last == 0x0A
-        switch delimiterOption {
-        case "tab", "\\t": format.delimiter = "\t"
-        case "auto", "": format.delimiter = CSVParser.detectDelimiter(text, fileExtension: url.pathExtension)
-        default: format.delimiter = delimiterOption.first ?? ","
-        }
+        format.delimiter = CSVParser.delimiter(delimiterOption, text, fileExtension: url.pathExtension)
         let name = fixedName ?? tableName(for: url)
         var rows = CSVParser.parse(text, delimiter: format.delimiter)
         if rows.isEmpty {
@@ -123,17 +123,32 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
             let header = hasHeader ? rows.removeFirst() : []
             format.names = CSVParser.uniqueNames(header, width: width)
             if hasHeader { format.header = header }
-            let inferred = CSVParser.inferTypes(rows, width: width)
-            let types = inferred.map(\.type)
-            for (name, column) in zip(format.names, inferred) { format.decimals[name] = column.decimals }
-            let cols = zip(format.names, types).map { "\(dialect.quoteIdent($0)) \($1)" }.joined(separator: ", ")
+            let kinds = readOptions.columns[isFolder ? url.lastPathComponent : ""] ?? [:]
+            let read = CSVColumnReader.read(rows, names: format.names, options: readOptions, kinds: kinds)
+            let cols = zip(format.names, read).map { "\(dialect.quoteIdent($0)) \($1.type)" }.joined(separator: ", ")
             _ = try engine.execute("CREATE TABLE \(dialect.quoteIdent(name)) (\(cols))")
-            let cells: [[String?]] = rows.map { r in (0..<width).map { i in i < r.count ? (r[i].isEmpty ? nil : r[i]) : nil } }
-            try engine.insertRows(table: name, columns: format.names, rows: cells, types: types)
+            let cells: [[String?]] = rows.map { r in
+                read.indices.map { i in i < r.count && !r[i].isEmpty ? read[i].value(r[i]) : nil }
+            }
+            try engine.insertRows(table: name, columns: format.names, rows: cells, types: read.map(\.type))
+            format.columns = read.map(\.format)
+            for i in read.indices where read[i].chosen { try keepOriginals(&format.columns[i], of: i, rows, table: name, names: format.names) }
+            format.current = format.names
         }
         format.stamp = CSVFileStamp.of(url.resolvingSymlinksInPath())
         files[name] = url
         formats[name] = format
+    }
+
+    /// Notes the cells of a column read as the person chose that `format` would write another way, with the value the
+    /// table gives back for them (the row ids of a table just filled are its rows' numbers).
+    private func keepOriginals(_ format: inout CSVColumnFormat, of i: Int, _ rows: [[String]], table: String, names: [String]) throws {
+        let column = dialect.quoteIdent(names[i])
+        guard let rs = try engine.send("SELECT \(column) FROM \(dialect.quoteIdent(table)) NOT INDEXED").last else { return }
+        for (n, r) in rs.rows.enumerated() where n < rows.count && i < rows[n].count {
+            guard let value = r.first ?? nil, format.text(value) != rows[n][i] else { continue }
+            format.originals[Int64(n + 1)] = CSVColumnFormat.Original(value: value, text: rows[n][i])
+        }
     }
 
     func databases() throws -> [String] { [currentDatabase] }
@@ -239,13 +254,21 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
     /// The file's bytes for what `table` holds now, written as the file was.
     func render(_ table: String) throws -> Data {
         guard let f = formats[table] else { throw DBError(String(format: L("%@ has no file to read."), table)) }
-        guard let rs = try engine.send("SELECT * FROM \(dialect.quoteIdent(table)) NOT INDEXED").last else { return Data() }
+        guard var rs = try engine.send("SELECT * FROM \(dialect.quoteIdent(table)) NOT INDEXED").last else { return Data() }
         let names = rs.columns.map(\.name)
+        let columns = f.columns(for: names)
+        // The row ids, for the cells kept as they were (none when the table no longer has them, or hides them).
+        var ids: [Int64?] = []
+        if columns.contains(where: { !$0.originals.isEmpty }), !names.contains(where: { $0.lowercased() == "_rowid_" }),
+           let with = try? engine.send("SELECT _rowid_, * FROM \(dialect.quoteIdent(table)) NOT INDEXED").last {
+            ids = with.rows.map { $0.first.flatMap { $0 }.flatMap { Int64($0) } }
+            rs.rows = with.rows.map { Array($0.dropFirst()) }
+        }
         var lines: [String] = []
         if hasHeader { lines.append(CSVParser.record(names == f.names ? (f.header ?? names) : names, delimiter: f.delimiter)) }
-        let places = names.map { f.decimals[$0] }
-        for r in rs.rows {
-            let values = r.enumerated().map { i, v in i < places.count ? CSVParser.fixed(v ?? "", places[i]) : (v ?? "") }
+        for (n, r) in rs.rows.enumerated() {
+            let id = n < ids.count ? ids[n] : nil
+            let values = r.enumerated().map { i, v in v.map { i < columns.count ? columns[i].text($0, row: id) : $0 } ?? "" }
             lines.append(CSVParser.record(values, delimiter: f.delimiter))
         }
         let eol = f.crlf ? "\r\n" : "\n"
@@ -260,6 +283,13 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
             return d
         }
         return (f.bom ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data(text.utf8)
+    }
+
+    /// A column renamed, added or removed: the ones that stay keep how they are written.
+    private func followColumns(_ table: String) {
+        guard let f = formats[table], let names = (try? engine.columns(of: TableRef(schema: nil, name: table)))?.map(\.name), names != f.current else { return }
+        formats[table]?.columns = f.columns(for: names)
+        formats[table]?.current = names
     }
 
     /// Writes the files of `tables` (those still there and tied to one), all or none: every file is checked and its
@@ -278,6 +308,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
             // Already what it would become: nothing to write (whoever changed it on disk changed it the same way).
             if (try? Data(contentsOf: target)) == data {
                 formats[t]?.stamp = now
+                followColumns(t)
                 overwrite.remove(t)
                 continue
             }
@@ -321,6 +352,7 @@ final class CSVDriver: SQLDriver, @unchecked Sendable {   // @unchecked: confine
             }
             done.append(p.target.lastPathComponent)
             formats[p.table]?.stamp = CSVFileStamp.of(p.target)
+            followColumns(p.table)
             overwrite.remove(p.table)
         }
     }
@@ -341,10 +373,23 @@ struct CSVFileFormat: Equatable, Sendable {
     var header: [String]?
     /// The column names made from it; while the table's columns are these, the header row is written as it was.
     var names: [String] = []
-    /// REAL columns whose every value had this many decimals ("84.80"): written with them again (`CSVParser.fixed`).
-    var decimals: [String: Int] = [:]
+    /// How each column of `current` is written: its decimals, separators, sign or date order.
+    var columns: [CSVColumnFormat] = []
+    /// The table's columns when the file was last read or written (`names` until one is added, renamed or removed).
+    var current: [String] = []
     /// The file as last read or written: a different one on disk means another program changed it.
     var stamp: CSVFileStamp?
+
+    /// The formats of `columns` for the table's columns as they are now: by name, or by place for one renamed (its old
+    /// name gone and its new one unknown).
+    func columns(for names: [String]) -> [CSVColumnFormat] {
+        if names == current { return columns }
+        let known = Dictionary(zip(current, columns), uniquingKeysWith: { a, _ in a }), now = Set(names)
+        return names.enumerated().map { i, n in
+            if let f = known[n] { return f }
+            return i < current.count && !now.contains(current[i]) ? columns[i] : CSVColumnFormat()
+        }
+    }
 }
 
 struct CSVFileStamp: Equatable, Sendable {
@@ -414,6 +459,15 @@ enum CSVParser {
             if score > bestScore { bestScore = score; best = cand }
         }
         return best
+    }
+
+    /// The delimiter an option names ("auto": detected).
+    static func delimiter(_ option: String, _ text: String, fileExtension: String) -> Character {
+        switch option {
+        case "tab", "\\t": return "\t"
+        case "auto", "": return detectDelimiter(text, fileExtension: fileExtension)
+        default: return option.first ?? ","
+        }
     }
 
     /// RFC 4180 parsing: quoted fields, doubled quotes, newlines inside quotes, CRLF.
@@ -541,32 +595,31 @@ enum CSVParser {
     /// table gives them back ("12.5", "3.0"), or all with the same number of decimals ("84.80", "59.00": `decimals`,
     /// written with them again); NUMERIC: whole numbers with decimals that are not whole ("3" and "4.5"; not "4.0",
     /// which NUMERIC would keep as 4).
-    static func inferTypes(_ rows: [[String]], width: Int) -> [(type: String, decimals: Int?)] {
-        (0..<width).map { i in
-            var allInt = true, allReal = true, allNumeric = true, any = false
-            var places: Int?? = .none   // not seen yet; .some(nil): not the same for every value
-            for r in rows where i < r.count {
-                let v = r[i]
-                if v.isEmpty { continue }
-                any = true
-                let n = Double(v).flatMap { $0.isFinite ? $0 : nil }
-                let int = Int64(v).map { String($0) == v } ?? false
-                let real = n.map { String($0) == v } ?? false
-                if !int { allInt = false }
-                if !real { allReal = false }
-                if !(int || (real && n.map { $0 != $0.rounded() } ?? false)) { allNumeric = false }
-                if places != .some(nil) {
-                    let d = v.split(separator: ".", omittingEmptySubsequences: false)
-                    let fits = d.count == 2 && !d[1].isEmpty && n.map { fixed(String($0), d[1].count) == v } ?? false
-                    places = fits && (places == .none || places == .some(d[1].count)) ? .some(d[1].count) : .some(nil)
-                }
-                if !allInt && !allReal && !allNumeric && places == .some(nil) { break }
+    /// Numbers written another way ("1.234,50") come here plain (`CSVColumnReader`).
+    static func inferType(_ rows: [[String]], column i: Int) -> (type: String, decimals: Int?) {
+        var allInt = true, allReal = true, allNumeric = true, any = false
+        var places: Int?? = .none   // not seen yet; .some(nil): not the same for every value
+        for r in rows where i < r.count {
+            let v = r[i]
+            if v.isEmpty { continue }
+            any = true
+            let n = Double(v).flatMap { $0.isFinite ? $0 : nil }
+            let int = Int64(v).map { String($0) == v } ?? false
+            let real = n.map { String($0) == v } ?? false
+            if !int { allInt = false }
+            if !real { allReal = false }
+            if !(int || (real && n.map { $0 != $0.rounded() } ?? false)) { allNumeric = false }
+            if places != .some(nil) {
+                let d = v.split(separator: ".", omittingEmptySubsequences: false)
+                let fits = d.count == 2 && !d[1].isEmpty && n.map { fixed(String($0), d[1].count) == v } ?? false
+                places = fits && (places == .none || places == .some(d[1].count)) ? .some(d[1].count) : .some(nil)
             }
-            if !any { return ("TEXT", nil) }
-            if allInt { return ("INTEGER", nil) }
-            if case .some(.some(let d)) = places { return ("REAL", d) }
-            return (allReal ? "REAL" : (allNumeric ? "NUMERIC" : "TEXT"), nil)
+            if !allInt && !allReal && !allNumeric && places == .some(nil) { break }
         }
+        if !any { return ("TEXT", nil) }
+        if allInt { return ("INTEGER", nil) }
+        if case .some(.some(let d)) = places { return ("REAL", d) }
+        return (allReal ? "REAL" : (allNumeric ? "NUMERIC" : "TEXT"), nil)
     }
 
     /// A number written with `places` decimals, when that reads back as the same number ("84.8" → "84.80"); anything

@@ -176,7 +176,15 @@ enum ScreenshotRunner {
             c.port = kind.defaultPort
             switch kind {
             case .sqlite: c.filePath = "~/Documents/shop.sqlite"; c.host = ""
-            case .csv: c.filePath = "~/Documents/exports"; c.host = ""
+            case .csv:
+                // An invented bank export, in the run's own folder: the editor reads it to show its columns.
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent("niu-shot-\(getpid())/account.csv")
+                try? Data(("Item;Day;Amount;Balance\nRent;14/12/2025;-1.346,20;615,40 EUR\nRefund;02/11/2025;+275,00;2.408,60 EUR\n"
+                           + "Water;27/10/2025;-38,75;1.702,90 EUR\n").utf8).write(to: file)
+                c.filePath = file.path
+                c.host = ""
+                c.options[CSVReadOptions.columnsOption] = CSVReadOptions.json(["": ["Day": .dayFirst]])
+                ConnectionEditor.screenshotShowsColumns = true
             case .bigquery:
                 c.host = ""
                 c.options["bigquery.project"] = "shop-analytics"
