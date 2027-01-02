@@ -2,6 +2,12 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.8.1
+
+- **Global SQL says what each JOIN did.** When one row matched several, a note beside the JOIN says so: "1 orders → up to 2 payments". The Joins button, under the result, lists the keys and how many rows each one matched.
+- **A warning when a sum counts a row twice.** An order of 100 with payments of 60 and 40 is two rows after the JOIN, and `SUM(orders.total)` gives 200. Niu now says which sum, which rows and because of which block. It looks at the statement's own conditions and groups, so a sum that is right gets no warning.
+- **Keys that differ only in case or accents.** Many databases take `Anna@example.com` and `anna@example.com` as equal, and the local join does not, so those rows were lost without a word. Now they are counted and shown, and Match Them makes them match, with `COLLATE AI_CI`, without reading the sources again.
+
 ## 0.8.0
 
 - **Read only the rows that match.** In Global SQL a block can filter by another one's values: `WHERE id IN (signups.user_id)`, `{ $in: [signups.user_id] }` in MongoDB, `$filter=id in (signups.user_id)` in OData and Business Central, and `[signups.gid]` in GraphQL. Two hundred sign-ups bring two hundred customers instead of the whole table.
