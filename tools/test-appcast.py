@@ -125,6 +125,9 @@ def main():
         universal = sample_zip(tmp, "u.zip", info("1.3.0", key=pub1), cpus=(make_appcast.CPU_X86_64, make_appcast.CPU_ARM64))
         check(ET.fromstring(run(universal, key1, sign_tool)).find("./channel/item/sparkle:hardwareRequirements", NS) is None,
               "appcast: a universal executable requires no architecture")
+        intel = sample_zip(tmp, "i.zip", info("1.3.0", key=pub1), cpus=(make_appcast.CPU_X86_64,))
+        check(ET.fromstring(run(intel, key1, sign_tool)).find("./channel/item/sparkle:hardwareRequirements", NS) is None,
+              "appcast: nor does an Intel one (Sparkle has no such value; it has a feed of its own)")
 
         check(fails(lambda: run(z, key2, sign_tool), "does not verify with the app's own public key"),
               "refused: signed with a private key that is not the app's pair")

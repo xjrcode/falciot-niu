@@ -1,17 +1,28 @@
 #!/bin/sh
 # Builds the optimised program and wraps it as build/Niu.app (or as $APP when set).
+# ARCH=arm64 or ARCH=x86_64 builds for Apple silicon or for Intel, this Mac's own when unset: one app for each, never a
+# universal one. The other Mac's is built apart (.build/<arch>, build/<arch>/Niu.app).
 set -e
 cd "$(dirname "$0")"
 # No Keychain or netrc lookups: every package, Sparkle's binary included, is public (SwiftPM otherwise asks the
 # Keychain for credentials before it downloads a binary artifact).
+HOST_ARCH=$(uname -m)
+ARCH="${ARCH:-$HOST_ARCH}"
+case "$ARCH" in arm64|x86_64) ;; *) echo "build-app.sh: ARCH must be arm64 or x86_64, not '$ARCH'" >&2; exit 1 ;; esac
+export ARCH
+if [ "$ARCH" = "$HOST_ARCH" ]; then
+  SCRATCH=.build; DUCKDB=.build/duckdb; DEFAULT_APP=build/Niu.app; TRIPLE=()
+else
+  SCRATCH=".build/$ARCH"; DUCKDB=".build/duckdb-$ARCH"; DEFAULT_APP="build/$ARCH/Niu.app"; TRIPLE=(--triple "$ARCH-apple-macosx26.0")
+fi
 sh tools/duckdb.sh
-swift build -c release --disable-keychain --disable-netrc
+swift build -c release --disable-keychain --disable-netrc --scratch-path "$SCRATCH" ${TRIPLE[@]+"${TRIPLE[@]}"}
 # The version: shown in About, and the one updates compare (MECHANICS.md, "Updates"): change it to publish an update.
 # BUILD, the build number (the release workflow's run number), is shown in About and is never offered as an update.
 VERSION="${VERSION:-0.7.4}"
 BUILD="${BUILD:-2}"
 # The bundle to write; override it (APP=build/dev/Niu.app) to build beside a copy that is running.
-APP="${APP:-build/Niu.app}"
+APP="${APP:-$DEFAULT_APP}"
 # Sparkle compares CFBundleVersion, which is VERSION: numbers only (1.2 or 1.2.3), never text.
 echo "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}$' || { echo "build-app.sh: VERSION must be like 1.2 or 1.2.3, not '$VERSION'" >&2; exit 1; }
 echo "$BUILD" | grep -Eq '^[0-9]+$' || { echo "build-app.sh: BUILD must be a number, not '$BUILD'" >&2; exit 1; }
@@ -20,7 +31,10 @@ echo "$BUILD" | grep -Eq '^[0-9]+$' || { echo "build-app.sh: BUILD must be a num
 # while it holds the placeholder (or anything that is not a key) the copy is built with updates off. UPDATES_RELEASE=1
 # (set by the release workflow when it can sign the appcast) refuses to build without a key, and refuses the test
 # overrides below.
+# Each architecture has a feed of its own, so an update is always the same one (appcast.xml is Apple silicon's: the
+# copies published before there was an Intel app read it).
 FEED_URL="https://github.com/xjrcode/falciot-niu/releases/latest/download/appcast.xml"
+[ "$ARCH" = arm64 ] || FEED_URL="https://github.com/xjrcode/falciot-niu/releases/latest/download/appcast-$ARCH.xml"
 KEY_FILE="Resources/sparkle-public-key.txt"
 BUNDLE_ID="xjrcode.niu"
 UPDATE_TEST_PLIST=""
@@ -48,7 +62,7 @@ else
 fi
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp -f .build/release/Niu "$APP/Contents/MacOS/Niu"
+cp -f "$SCRATCH/release/Niu" "$APP/Contents/MacOS/Niu"
 # No debug map in the shipped binary: it names every object file by the absolute path of the build. The linker's
 # signature goes first (strip would warn that it invalidates it); the bundle is signed again at the end.
 codesign --remove-signature "$APP/Contents/MacOS/Niu"
@@ -65,12 +79,12 @@ done
 # required. No accent colour is compiled or named (no NSAccentColorName): the app follows the system accent.
 xcrun --find actool >/dev/null 2>&1 || { echo "build-app.sh: actool (Xcode) is needed to compile Resources/AppIcon.icon; install Xcode." >&2; exit 1; }
 rm -f "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.png"
-mkdir -p .build/icon
+mkdir -p "$SCRATCH/icon"
 # Absolute paths only: actool's helper process resolves relative ones against a working directory of its own.
 case "$APP" in /*) ABS_APP="$APP" ;; *) ABS_APP="$(pwd)/$APP" ;; esac
 if ! xcrun actool "$(pwd)/Resources/AppIcon.icon" --app-icon AppIcon --compile "$ABS_APP/Contents/Resources" --platform macosx --minimum-deployment-target 26.0 \
-    --output-partial-info-plist "$(pwd)/.build/icon/partial.plist" > .build/icon/actool.log 2>&1; then
-  echo "build-app.sh: actool failed compiling the icon; see .build/icon/actool.log" >&2; exit 1
+    --output-partial-info-plist "$(pwd)/$SCRATCH/icon/partial.plist" > "$SCRATCH/icon/actool.log" 2>&1; then
+  echo "build-app.sh: actool failed compiling the icon; see $SCRATCH/icon/actool.log" >&2; exit 1
 fi
 
 # CFBundleDocumentTypes offers Niu in Finder's Open With for SQLite files (.sqlite, .sqlite3, .db, .db3: the system has
@@ -145,12 +159,15 @@ plutil -lint -s "$APP/Contents/Info.plist"
 
 # Sparkle.framework, from the binary artifact SwiftPM resolved (Package.swift pins its version), copied with ditto so
 # its symlinks stay symlinks. Its XPC services are only needed by sandboxed apps (Sparkle's documentation): left out.
-SPARKLE=$(find .build/artifacts -type d -path '*/Sparkle.xcframework/macos-*/Sparkle.framework' -not -path '*/extract/*' -prune 2>/dev/null | head -n 1)
-[ -n "$SPARKLE" ] || { echo "build-app.sh: Sparkle.framework not found under .build/artifacts (swift build resolves it)" >&2; exit 1; }
+SPARKLE=$(find "$SCRATCH/artifacts" -type d -path '*/Sparkle.xcframework/macos-*/Sparkle.framework' -not -path '*/extract/*' -prune 2>/dev/null | head -n 1)
+[ -n "$SPARKLE" ] || { echo "build-app.sh: Sparkle.framework not found under $SCRATCH/artifacts (swift build resolves it)" >&2; exit 1; }
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$APP/Contents/Frameworks"
 mkdir -p "$APP/Contents/Frameworks"
-cp -f .build/duckdb/libduckdb.dylib "$APP/Contents/Frameworks/libduckdb.dylib"
+cp -f "$DUCKDB/libduckdb.dylib" "$APP/Contents/Frameworks/libduckdb.dylib"
+for f in MacOS/Niu Frameworks/libduckdb.dylib; do
+  [ "$(lipo -archs "$APP/Contents/$f")" = "$ARCH" ] || { echo "build-app.sh: $f is not $ARCH only: $(lipo -archs "$APP/Contents/$f")" >&2; exit 1; }
+done
 ditto "$SPARKLE" "$FW"
 # Include the project licence and third-party notices before code signing.
 cp LICENSE NOTICE "$APP/Contents/Resources/"

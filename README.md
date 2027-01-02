@@ -321,8 +321,9 @@ data and another for code, and optional **Liquid Glass** panels (Settings › Ap
 
 ## Install
 
-Download the `.dmg` (or the `.zip`) from the [latest release](https://github.com/xjrcode/falciot-niu/releases/latest),
-open it and drag Niu to Applications. Requires macOS 26 or later on Apple silicon.
+Download the `.dmg` (or the `.zip`) for your Mac from the [latest release](https://github.com/xjrcode/falciot-niu/releases/latest),
+open it and drag Niu to Applications: `arm64` is for Apple silicon (M1 or later), `x86_64` for Intel. Requires macOS 26
+or later.
 
 Niu is signed with a Developer ID and notarised by Apple, so macOS opens it without a warning. Builds you make
 yourself are signed ad hoc unless you pass a signing identity ([MECHANICS.md](MECHANICS.md), "Signing and notarization").
@@ -343,7 +344,10 @@ You need macOS 26 with Xcode 26 or later.
 ./build-app.sh
 ```
 
-The build downloads DuckDB's pinned source release, verifies its SHA-256, compiles a small arm64 library from it, with OpenSSL
+It builds for your own Mac's processor. `ARCH=x86_64 ./build-app.sh` builds the Intel app on an Apple silicon Mac, in
+`build/x86_64/Niu.app`.
+
+The build downloads DuckDB's pinned source release, verifies its SHA-256, compiles a small library from it, with OpenSSL
 and curl built from their pinned releases for httpfs (about five minutes the first time, then reused), and signs it inside `build/Niu.app`.
 For a standalone `swift build`, run `sh tools/duckdb.sh` first to enable DuckDB. Run the checks with
 

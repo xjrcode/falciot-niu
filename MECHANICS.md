@@ -2834,7 +2834,8 @@ of another block), `UI/GlobalSQLTab.swift`.
   same cast, or left empty when it can't be done.
 - tools/duckdb.sh compiles the library from DuckDB's pinned source tarball (SHA-256 checked) without CMake:
   DuckDB's package_build.py lists the sources and unity files, as its language packages use it, and clang builds
-  them in parallel. arm64 only, -Os, with core_functions, parquet, json and httpfs linked in and
+  them in parallel. One architecture (`ARCH`: this Mac's own, in `.build/duckdb`, or the other one, in
+  `.build/duckdb-<arch>`), -Os, with core_functions, parquet, json and httpfs linked in and
   DUCKDB_DISABLE_EXTENSION_LOAD, so INSTALL, LOAD and autoloading fail and nothing is downloaded. httpfs comes from
   duckdb-httpfs at the commit DuckDB 1.5.3 pins (its httpfs.cmake), described to package_build.py by a config the
   script writes (the repository's own lacks the curl client). Its TLS is OpenSSL 3.5 LTS and libcurl (HTTP only),
@@ -3776,6 +3777,20 @@ code it replaced on thousands of random inputs before that code was removed:
 - The id is a UUID made from the name, the user and the stored string: the same file imported again updates; the same
   connection twice in one file is one.
 
+## Apple silicon and Intel
+
+Two apps, one for each processor, never a universal one (it would be about twice the size: 70 MB for each processor).
+
+- `ARCH=arm64` or `ARCH=x86_64` tells `build-app.sh` and `tools/duckdb.sh` which; unset, it is this Mac's own. The other
+  one is cross-compiled in folders of its own (`.build/<arch>`, `.build/duckdb-<arch>`, `build/<arch>/Niu.app`), so the
+  two never mix, and the build stops if the program or DuckDB's library holds any other architecture. Sparkle's
+  framework is copied as published, with both.
+- The release workflow builds the two at once, both on Apple silicon runners, and publishes them together only when both
+  built: `Niu-<version>-macos-arm64` and `Niu-<version>-macos-x86_64`, `.dmg` and `.zip`.
+- The code is the same. The one difference: on Intel the report of a stall of the main thread (`StallSampler`) names no
+  functions, as reading the thread's frames is written for arm64 only.
+- On Apple silicon the Intel app runs through Rosetta, its self-tests too (`build/x86_64/Niu.app/Contents/MacOS/Niu --selftest`).
+
 ## Updates
 
 Niu updates itself with [Sparkle](https://sparkle-project.org) 2.10.1 (SwiftPM, pinned exactly in `Package.swift`) and
@@ -3789,6 +3804,10 @@ Sparkle's standard windows. Code: `Sources/Niu/App/Updates.swift`; build: `build
   with a 302 to a signed, short-lived address on `release-assets.githubusercontent.com`; the zip of an update comes
   the same way. Checked with `curl -IL` (December 2026): those are the only hosts. While the latest release has no
   `appcast.xml`, the first address answers 404 and no update is found.
+- The Intel app has a feed of its own, `appcast-x86_64.xml` in the same release, so each copy only ever finds the app of
+  its own architecture. `appcast.xml` stayed Apple silicon's: the copies published before the Intel app read it, and its
+  item also carries `sparkle:hardwareRequirements` `arm64` (Sparkle has no such value for Intel). An Intel copy run on
+  Apple silicon through Rosetta keeps updating to the Intel app.
 - Each check starts with a `GET` of the feed and follows redirects. The request carries `User-Agent: Niu/<version> Sparkle/2.10.1` and the
   system's `Accept-Language` (seen in the end-to-end test below); GitHub also sees the address it comes
   from. `SUEnableSystemProfiling` is false: no system profile, no query string.

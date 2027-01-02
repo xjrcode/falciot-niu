@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds .build/duckdb/libduckdb.dylib from pinned source releases, only with what Niu uses: arm64 (Niu is arm64
-# only), DuckDB's core with the core_functions, parquet, json and httpfs extensions built in (httpfs reads https://,
+# Builds .build/duckdb/libduckdb.dylib from pinned source releases, only with what Niu uses: one architecture
+# (ARCH=arm64 or x86_64, this Mac's own when unset; another Mac's goes to .build/duckdb-<arch>), DuckDB's core with the core_functions, parquet, json and httpfs extensions built in (httpfs reads https://,
 # s3:// and other remote URLs through libcurl and OpenSSL, both compiled here and linked statically), no loading or
 # installing of other extensions (DUCKDB_DISABLE_EXTENSION_LOAD), and only the C functions NiuDuck binds exported, so
 # the linker drops the rest. About 30 MB instead of the 107 MB of the official universal library, which also had to
@@ -20,13 +20,19 @@ openssl_sha=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 curl=8.24.0
 curl_sha=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
 extensions="core_functions parquet json httpfs"
-dir=.build/duckdb
-out="$dir/libduckdb.dylib"
+host=$(uname -m)
+ARCH="${ARCH:-$host}"
+case "$ARCH" in arm64|x86_64) ;; *) echo "duckdb.sh: ARCH must be arm64 or x86_64, not '$ARCH'" >&2; exit 1 ;; esac
+dir=.build/duckdb      # the downloads, for both architectures
+lib="$dir"
+cross=""
+if [ "$ARCH" != "$host" ]; then lib=".build/duckdb-$ARCH"; cross="--host=$ARCH-apple-darwin"; fi
+out="$lib/libduckdb.dylib"
 stamp=$( (cat "$0" Sources/NiuDuck/load.c; xcrun clang++ --version) | shasum -a 256 | cut -c1-16)
-if test -f "$out" && test "$(cat "$dir/stamp" 2>/dev/null)" = "$stamp"; then exit 0; fi
+if test -f "$out" && test "$(cat "$lib/stamp" 2>/dev/null)" = "$stamp"; then exit 0; fi
 
 # fetch <file> <sha256> <url>: downloads into $dir unless a file with that checksum is already there.
-mkdir -p "$dir"
+mkdir -p "$dir" "$lib"
 fetch() {
     if ! test -f "$dir/$1" || ! echo "$2  $dir/$1" | shasum -a 256 -c - >/dev/null 2>&1; then
         curl -fsSL --retry 2 "$3" -o "$dir/$1"
@@ -40,24 +46,24 @@ fetch "openssl-$openssl.tar.gz" "$openssl_sha" \
 fetch "curl-$curl.tar.xz" "$curl_sha" \
     "https://github.com/curl/curl/releases/download/curl-$(echo "$curl" | tr . _)/curl-$curl.tar.xz"
 
-echo "duckdb.sh: building DuckDB $version (arm64, $extensions) with OpenSSL $openssl and curl $curl"
-work="$PWD/$dir/work"
+echo "duckdb.sh: building DuckDB $version ($ARCH, $extensions) with OpenSSL $openssl and curl $curl"
+work="$PWD/$lib/work"
 rm -rf "$work"
 mkdir -p "$work/obj" "$work/deps"
 deps="$work/deps"
 jobs=$(sysctl -n hw.ncpu)
-cflags="-Os -arch arm64 -mmacosx-version-min=26.0 -ffunction-sections -fdata-sections"
+cflags="-Os -arch $ARCH -mmacosx-version-min=26.0 -ffunction-sections -fdata-sections"
 
 # OpenSSL and curl as static libraries in $deps: only what HTTPS needs. curl verifies servers against the system's
 # /etc/ssl/cert.pem (httpfs picks the same file).
 tar xzf "$dir/openssl-$openssl.tar.gz" -C "$work"
 (cd "$work/openssl-$openssl" &&
-    ./Configure darwin64-arm64-cc no-shared no-tests no-apps no-docs no-module no-legacy no-engine no-dso \
-        no-ui-console $(echo "$cflags" | sed 's/-arch arm64 //') --prefix="$deps" --libdir=lib >/dev/null &&
+    ./Configure "darwin64-$ARCH-cc" no-shared no-tests no-apps no-docs no-module no-legacy no-engine no-dso \
+        no-ui-console $(echo "$cflags" | sed "s/-arch $ARCH //") --prefix="$deps" --libdir=lib >/dev/null &&
     make -j"$jobs" build_libs >/dev/null 2>&1 && make install_dev >/dev/null)
 tar xJf "$dir/curl-$curl.tar.xz" -C "$work"
 (cd "$work/curl-$curl" &&
-    CFLAGS="$cflags" ./configure --prefix="$deps" --disable-shared --enable-static --with-openssl="$deps" \
+    CFLAGS="$cflags" ./configure $cross --prefix="$deps" --disable-shared --enable-static --with-openssl="$deps" \
         --with-ca-bundle=/etc/ssl/cert.pem --enable-http --disable-ftp --disable-file --disable-ldap --disable-ldaps \
         --disable-rtsp --disable-dict --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smtp \
         --disable-gopher --disable-mqtt --disable-ipfs --disable-websockets --disable-manual --disable-docs \
@@ -112,12 +118,12 @@ xargs -P "$jobs" -n 1 sh -c '
 
 # Exported: the duckdb_* functions load.c binds (BIND(name)), nothing else.
 sed -n 's/^ *BIND(\([a-z_]*\)).*/_duckdb_\1/p' Sources/NiuDuck/load.c > "$work/exports.txt"
-xcrun clang++ -dynamiclib -arch arm64 -mmacosx-version-min=26.0 -Wl,-dead_strip \
+xcrun clang++ -dynamiclib -arch "$ARCH" -mmacosx-version-min=26.0 -Wl,-dead_strip \
     -Wl,-exported_symbols_list,"$work/exports.txt" -install_name @rpath/libduckdb.dylib \
     -o "$work/libduckdb.dylib" "$OBJ"/*.o "$deps/lib/libcurl.a" "$deps/lib/libssl.a" "$deps/lib/libcrypto.a" \
     -framework CoreFoundation -framework SystemConfiguration -framework Security
 xcrun strip -x "$work/libduckdb.dylib"
 mv -f "$work/libduckdb.dylib" "$out"
-echo "$stamp" > "$dir/stamp"
+echo "$stamp" > "$lib/stamp"
 rm -rf "$work"
 echo "duckdb.sh: $out, $(du -h "$out" | cut -f1)"
