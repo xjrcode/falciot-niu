@@ -30,6 +30,7 @@ final class GlobalSQLStore: @unchecked Sendable {   // @unchecked: `driver` and 
         spillLimit = spillBytes
         driver = SQLiteDriver(path: ":memory:")
         try driver.connect()
+        GlobalSQLCollation.add(to: driver.db)
         handle.set(driver.db)
     }
 
@@ -134,6 +135,7 @@ final class GlobalSQLStore: @unchecked Sendable {   // @unchecked: `driver` and 
         }
         let next = SQLiteDriver(path: url.path)
         try next.connect()
+        GlobalSQLCollation.add(to: next.db)
         driver.close()
         driver = next
         file = url

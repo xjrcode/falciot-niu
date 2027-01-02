@@ -20,11 +20,29 @@ enum GlobalSQLOrigins {
         return columns(final, local: local, tables: tables, db: db, depth: 0).map(\.blocks)
     }
 
-    private struct Local {
+    /// A local block, or one of a statement's own WITH (also read by `GlobalSQLJoins`).
+    struct Local {
         var name: String
         var columns: [String]
         var body: String
         var definition: String
+        /// Where its body starts in the text of the WITH it was read from.
+        var bodyStart = 0
+    }
+
+    /// One of the things a FROM reads.
+    struct FromItem {
+        /// The name the statement knows it by, and the table's (empty: a subquery's), lowercased.
+        var alias: String
+        var table: String
+        /// A subquery's text and where it starts.
+        var body: String?
+        var bodyStart = 0
+        /// A table-valued function: `json_each(o.items)`.
+        var isFunction = false
+        /// The table's name or the subquery with its parentheses, and that with its alias.
+        var source: Range<Int>
+        var whole: Range<Int>
     }
 
     private struct Column {
@@ -127,7 +145,7 @@ enum GlobalSQLOrigins {
     // MARK: asking SQLite
 
     /// A statement's columns: their names and the table each is a column of (lowercased; nil: an expression).
-    private static func describe(_ sql: String, _ db: OpaquePointer) -> [(name: String, table: String?)]? {
+    static func describe(_ sql: String, _ db: OpaquePointer) -> [(name: String, table: String?)]? {
         var s: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK, let s else { sqlite3_finalize(s); return nil }
         defer { sqlite3_finalize(s) }
@@ -170,7 +188,7 @@ enum GlobalSQLOrigins {
 
     // MARK: reading the text
 
-    private struct Token {
+    struct Token {
         /// An unquoted word, lowercased.
         var word: String?
         /// A word or a quoted name, as SQLite compares them.
@@ -182,7 +200,7 @@ enum GlobalSQLOrigins {
     }
 
     /// The text without its comments; strings are kept as tokens with no name. A parenthesis has the depth outside it.
-    private static func tokens(_ u: [UInt16]) -> [Token] {
+    static func tokens(_ u: [UInt16]) -> [Token] {
         var out: [Token] = []
         var i = 0, depth = 0
         while i < u.count {
@@ -220,26 +238,26 @@ enum GlobalSQLOrigins {
     }
 
     /// The parts between the top-level commas.
-    private static func split(_ t: ArraySlice<Token>) -> [ArraySlice<Token>] {
+    static func split(_ t: ArraySlice<Token>) -> [ArraySlice<Token>] {
         guard let base = t.first?.depth else { return [] }
         return t.split(whereSeparator: { $0.symbol == 44 && $0.depth == base })
     }
 
     /// The SELECTs a UNION, INTERSECT or EXCEPT joins.
-    private static func branches(_ t: [Token]) -> [ArraySlice<Token>] {
+    static func branches(_ t: [Token]) -> [ArraySlice<Token>] {
         guard let base = t.first?.depth else { return [] }
         return t[...].split(whereSeparator: { $0.depth == base && ["union", "intersect", "except"].contains($0.word ?? "") })
             .map { $0.first?.word == "all" ? $0.dropFirst() : $0 }
     }
 
     /// An item without the name it is given (`… AS x`).
-    private static func expression(_ t: ArraySlice<Token>) -> ArraySlice<Token> {
+    static func expression(_ t: ArraySlice<Token>) -> ArraySlice<Token> {
         guard let base = t.first?.depth, t.count > 2, let last = t.last, last.name != nil, last.depth == base else { return t }
         return t[t.endIndex - 2].word == "as" && t[t.endIndex - 2].depth == base ? t.dropLast(2) : t
     }
 
     /// The blocks of a statement's own WITH, and where what follows them starts.
-    private static func blocks(_ t: [Token], _ u: [UInt16]) -> ([Local], Int) {
+    static func blocks(_ t: [Token], _ u: [UInt16]) -> ([Local], Int) {
         var out: [Local] = []
         var i = t.count > 1 && t[1].word == "recursive" ? 2 : 1
         while i < t.count, let name = t[i].name {
@@ -259,7 +277,7 @@ enum GlobalSQLOrigins {
             while i < t.count, !(t[i].symbol == 41 && t[i].depth == d) { i += 1 }
             guard i < t.count else { return (out, t.count) }
             out.append(Local(name: name, columns: names, body: String(decoding: u[t[open].end..<t[i].start], as: UTF16.self),
-                             definition: String(decoding: u[t[start].start..<t[i].end], as: UTF16.self)))
+                             definition: String(decoding: u[t[start].start..<t[i].end], as: UTF16.self), bodyStart: t[open].end))
             i += 1
             guard i < t.count, t[i].symbol == 44 else { break }
             i += 1
@@ -267,31 +285,43 @@ enum GlobalSQLOrigins {
         return (out, min(i, t.count))
     }
 
-    /// What a FROM reads: each table with the name the statement knows it by, and a subquery's text.
-    private static func names(_ t: ArraySlice<Token>, _ u: [UInt16]) -> [(alias: String, table: String, body: String?)] {
+    /// What a FROM reads, in order.
+    static func names(_ t: ArraySlice<Token>, _ u: [UInt16]) -> [FromItem] {
         guard let base = t.first?.depth else { return [] }
         let words: Set<String> = ["left", "right", "full", "inner", "outer", "cross", "natural", "join", "on", "using", "indexed", "not"]
-        var out: [(String, String, String?)] = []
+        var out: [FromItem] = []
         let a = Array(t)
         var i = 0
         while i < a.count {
             defer { i += 1 }
             guard a[i].depth == base, a[i].word == "from" || a[i].word == "join" || a[i].symbol == 44, i + 1 < a.count else { continue }
             var k = i + 1
-            var table = "", body: String?
+            let start = a[k].start
+            var item = FromItem(alias: "", table: "", source: start..<start, whole: start..<start)
+            /// The `)` of the `(` at `k`.
+            func close() -> Int? { a[k...].dropFirst().firstIndex { $0.symbol == 41 && $0.depth == base } }
             if a[k].symbol == 40 {
                 let open = k
-                while k < a.count, !(a[k].symbol == 41 && a[k].depth == base) { k += 1 }
-                guard k < a.count else { break }
-                body = String(decoding: u[a[open].end..<a[k].start], as: UTF16.self)
+                guard let c = close() else { break }
+                k = c
+                item.body = String(decoding: u[a[open].end..<a[k].start], as: UTF16.self)
+                item.bodyStart = a[open].end
             } else if let n = a[k].name {
-                table = n
-                while k + 2 < a.count, a[k + 1].symbol == 46, let n = a[k + 2].name { table = n; k += 2 }
+                item.table = n
+                while k + 2 < a.count, a[k + 1].symbol == 46, let n = a[k + 2].name { item.table = n; k += 2 }
+                if k + 1 < a.count, a[k + 1].symbol == 40 {
+                    k += 1
+                    guard let c = close() else { break }
+                    k = c
+                    item.isFunction = true
+                }
             } else { continue }
-            var alias = table
+            item.source = start..<a[k].end
+            item.alias = item.table
             if k + 1 < a.count, a[k + 1].word == "as" { k += 1 }
-            if k + 1 < a.count, a[k + 1].depth == base, let n = a[k + 1].name, a[k + 1].word.map(words.contains) != true { alias = n; k += 1 }
-            out.append((alias, table, body))
+            if k + 1 < a.count, a[k + 1].depth == base, let n = a[k + 1].name, a[k + 1].word.map(words.contains) != true { item.alias = n; k += 1 }
+            item.whole = start..<a[k].end
+            out.append(item)
             i = k
         }
         return out

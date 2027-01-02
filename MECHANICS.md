@@ -2221,6 +2221,22 @@ of another block), `UI/GlobalSQLTab.swift`.
   fields of the first list its selection reads, `field.sub` for an object as `GraphQLAPI.flatten` does; a MongoDB
   `db.<c>.find(…)`, the top-level fields of the collection's sample). A column list after
   the block's name wins over both.
+- **Joins** (`Core/GlobalSQLJoins.swift`, `UI/GlobalSQLJoinsView.swift`). With the result on screen, the local database
+  is asked what each JOIN did, in the final statement, the local blocks and the subqueries of a FROM:
+  - *Rows per row.* "1 orders → up to 2 payments", beside the JOIN's table, when a row of one matched several of the
+    other. It counts over the statement's own FROM and WHERE, so a condition that leaves one payment says nothing.
+  - *Sums that count a row more than once.* `SUM`, `TOTAL`, `AVG`, `COUNT`, `GROUP_CONCAT` and `STRING_AGG`: the rows
+    whose columns they read, when one is in a group more than once. `SUM(o.total)` with two payments an order, yes;
+    `SUM(p.amount)`, or `SUM(l.qty * p.price)` with a product in many lines, no. `DISTINCT`, windows and `FILTER` are
+    left out.
+  - *Keys left apart by case, accents or trailing spaces.* SQLite compares text exactly, and many databases do not
+    (MySQL's `_ai_ci`): for each `a.x = b.y` between columns, and USING, the values that would match without them. It
+    compares the values, so it needs to know nothing of the sources' collations. Match Them adds `COLLATE AI_CI`, a
+    collation of the local database (`GlobalSQLCollation`) that can also be written by hand, and runs again without
+    reading the blocks.
+  - The warnings are also above the result, and the Joins button under it lists everything with examples. At most 3
+    seconds, then it says that not every join was looked at; a new run stops it. A FROM of more than 8 tables, or with
+    joins in parentheses, is not looked at.
 - **Colours.** Each database has a colour (`SourceColour`), given on the first run that reads it (one no other source
   of that query has, from a palette of eight) and kept for the connection and its database, whatever its alias
   (`globalSQL.colours` in the settings). Above the result, "Read from" lists the databases it was read from in their

@@ -223,6 +223,9 @@ ORDER BY i.spent DESC
 - **Only the rows that match.** A block can filter by another one's values: with
   `WHERE id IN (signups.user_id)` in `clients`, the 200 people who signed up bring 200 customers, not the 5 million
   in the table. It is `{ $in: [signups.user_id] }` in MongoDB and `$filter=id in (signups.user_id)` in OData.
+- **Joins that explain themselves.** Each JOIN says when one row matched several ("1 orders → up to 2 payments"), a
+  `SUM` that counts a row twice because of it gets a warning, and so do keys that differ only in case or accents, which
+  one click makes match.
 - **Read once.** Each block's rows are kept until its text changes, so the final `SELECT` can be reworked without
   asking the sources again.
 

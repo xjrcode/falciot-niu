@@ -24,6 +24,7 @@ enum SelfTestGlobalSQL {
         totals(check)
         endToEnd(check)
         SelfTestGlobalSQLLinks.run(check)
+        SelfTestGlobalSQLJoins.run(check)
     }
 
     /// Which blocks each result column comes from (`GlobalSQLOrigins`): plain columns, expressions, local blocks,

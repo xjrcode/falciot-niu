@@ -11,7 +11,8 @@ import FalciotBusinessCentral
 /// MongoDB database `niu_test_shot_events` (signups) and the store's orders. The databases are dropped before the
 /// process exits.
 extension ScreenshotRunner {
-    static let globalSQLViews: Set<String> = ["global-sql", "global-sql-files", "global-sql-colour", "global-sql-values"]
+    static let globalSQLViews: Set<String> = ["global-sql", "global-sql-files", "global-sql-colour", "global-sql-values",
+                                             "global-sql-joins", "global-sql-joins-list"]
 
     static let globalSQLShotQuery = """
     WITH
@@ -41,21 +42,24 @@ extension ScreenshotRunner {
 
     /// global-sql-files: the same query without servers, over four SQLite files of invented rows (their blocks in
     /// SQL); global-sql-colour: that, with the colours of the first source open. global-sql-values: blocks that use
-    /// another's values, and the guide.
-    private static func globalSQLFiles(app: AppDelegate, choose: Bool, values: Bool) {
+    /// another's values, and the guide. global-sql-joins: a sum that counts rows twice and emails that differ only in
+    /// their capitals, with their warnings; global-sql-joins-list: that, with the Joins popover open.
+    private static func globalSQLFiles(app: AppDelegate, view: String) {
+        let choose = view == "global-sql-colour", values = view == "global-sql-values", joins = view.hasPrefix("global-sql-joins")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("niu-shot-gsql-\(getpid())", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         cleanups.append { try? FileManager.default.removeItem(at: dir) }
         let people = ["Ada Vidal", "Bruno Costa", "Clara Riba", "Dario Conti", "Elsa Lind", "Felix Moreau", "Greta Holm", "Hugo Serra", "Ines Prat", "Jonas Beck", "Karin Dahl", "Leo Fabre"]
         let ids = Array(people.indices)
         let channels = ["newsletter", "search", "friend", "podcast"]
+        func email(_ name: String) -> String { name.lowercased().replacingOccurrences(of: " ", with: ".") + "@example.com" }
         let made: [(String, EnvTag, String)] = [
-            ("Shop", .production, "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, country TEXT); INSERT INTO customers VALUES "
-                + ids.map { "(\($0 + 1),'\(people[$0])','\(globalSQLCountries[$0])')" }.joined(separator: ",")),
+            ("Shop", .production, "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, country TEXT, email TEXT); INSERT INTO customers VALUES "
+                + ids.map { "(\($0 + 1),'\(people[$0])','\(globalSQLCountries[$0])','\(email(people[$0]))')" }.joined(separator: ",")),
             ("Billing", .staging, "CREATE TABLE invoices(customer_id INTEGER, total NUMERIC); INSERT INTO invoices VALUES "
                 + ids.map { "(\($0 + 1),\(($0 * 137) % 480 + 60).9)" }.joined(separator: ",")),
-            ("Events", .development, "CREATE TABLE signups(customer_id INTEGER, channel TEXT); INSERT INTO signups VALUES "
-                + ids.filter { $0 % 5 != 4 }.map { "(\($0 + 1),'\(channels[$0 % 4])')" }.joined(separator: ",")),
+            ("Events", .development, "CREATE TABLE signups(customer_id INTEGER, channel TEXT, email TEXT); INSERT INTO signups VALUES "
+                + ids.filter { $0 % 5 != 4 }.map { "(\($0 + 1),'\(channels[$0 % 4])','\($0 % 4 == 1 ? email(people[$0]).capitalized : email(people[$0]))')" }.joined(separator: ",")),
             ("Store", .testing, "CREATE TABLE orders(customer_id INTEGER, name TEXT); INSERT INTO orders VALUES "
                 + ids.flatMap { i in (0..<(i * 5 % 4)).map { "(\(i + 1),'#\(1000 + i * 10 + $0)')" } }.joined(separator: ",")),
         ]
@@ -76,7 +80,27 @@ extension ScreenshotRunner {
         guard let first else { return }
         main.resort()
         connections.settings.globalSQL.guideHidden = !values
-        let query = values ? """
+        let query = joins ? """
+            WITH
+              customers AT @shop AS (
+                SELECT id, country, email FROM customers
+              ),
+              invoices AT @billing AS (
+                SELECT customer_id, total FROM invoices
+              ),
+              signups AT @events AS (
+                SELECT email, channel FROM signups
+              ),
+              web AT @store AS (
+                SELECT customer_id, name FROM orders
+              )
+            SELECT c.country, SUM(i.total) AS spent, count(w.name) AS web_orders
+            FROM customers c
+            JOIN invoices i ON i.customer_id = c.id
+            JOIN signups s ON s.email = c.email
+            LEFT JOIN web w ON w.customer_id = c.id
+            GROUP BY c.country
+            """ : values ? """
             WITH
               signups AT @events AS (
                 SELECT customer_id, channel FROM signups WHERE channel = 'search'
@@ -113,6 +137,12 @@ extension ScreenshotRunner {
                 m.run(at: 0)
                 after({ if case .done? = m.finalState { return true }; return m.error != nil }) {
                     print("screenshot: marks \(m.columnMarks().sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.note) \($0.value.colour?.id ?? "-")" }) \(m.error ?? "")")
+                    if joins {
+                        after({ m.joins != nil }) {
+                            print("screenshot: joins \(m.lineNotes(now: Date()).map { $0.text }) \(m.joins?.warnings ?? 0)")
+                            m.showJoins = view == "global-sql-joins-list"
+                        }
+                    }
                     if choose { m.choosing = m.readFrom.first?.colourKey }
                 }
             }
@@ -120,7 +150,7 @@ extension ScreenshotRunner {
     }
 
     static func globalSQLScene(app: AppDelegate, view: String) {
-        if view != "global-sql" { globalSQLFiles(app: app, choose: view == "global-sql-colour", values: view == "global-sql-values"); return }
+        if view != "global-sql" { globalSQLFiles(app: app, view: view); return }
         let env = ProcessInfo.processInfo.environment
         func server(_ key: String, _ kind: DBKind) -> (ConnectionConfig, String)? {
             guard let text = env[key], let u = URLComponents(string: text), let host = u.host else { return nil }

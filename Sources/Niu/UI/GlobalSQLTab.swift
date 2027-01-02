@@ -177,6 +177,14 @@ final class GlobalSQLModel {
     /// The source whose colours are open (its `colourKey`).
     var choosing: String?
     @ObservationIgnored private var ranBlocks: [String: String] = [:]
+    /// What the joins of the last run did with its rows (`GlobalSQLJoins`), once looked at.
+    var joins: GlobalSQLJoins.Report?
+    /// The Joins popover is open; its warnings above the result were closed.
+    var showJoins = false
+    var joinWarningsHidden = false
+    @ObservationIgnored private var joinsStop = LockedValue(false)
+    /// The blocks and the final statement the check was of: its places are in their texts.
+    @ObservationIgnored private var joinsQuery: GlobalSQLQuery?
     /// The note above the editor after Format left a part as it was.
     var formatNote: String?
     /// A session that is never connected, for the Row panel's model (it reads nothing: the rows are given to it).
@@ -330,6 +338,7 @@ final class GlobalSQLModel {
         stopFlag = stop
         running = true
         error = nil
+        forgetJoins()
         let start = Date()
         blocks = plan.map { p in
             let l = loaded[p.block.name.lowercased()]
@@ -453,12 +462,70 @@ final class GlobalSQLModel {
                 QueryHistoryStore.shared.record(sql: target.history, connection: L("Global SQL"), connectionID: nil, database: "",
                                                 millis: Int(elapsed * 1000), rows: r.rows.count, error: nil)
                 if !toRead.isEmpty { countRun() }
+                if let f = finals.last { checkJoins(f, q, local: local) }
             } catch {
                 guard id == runID else { return }
                 finalState = .failed
                 fail(String(format: L("Final statement: %@"), error.localizedDescription))
             }
         }
+    }
+
+    // MARK: joins
+
+    /// Looks at what the joins did, with the result already on screen; the next run stops it.
+    private func checkJoins(_ final: String, _ q: GlobalSQLQuery, local: GlobalSQLStore) {
+        let stop = LockedValue(false), id = runID
+        joinsStop = stop
+        Task {
+            let report = try? await local.perform { d in GlobalSQLJoins.check(final, query: q, driver: d, stopped: { stop.get() }) }
+            guard id == runID, !stop.get(), let report else { return }
+            joinsQuery = q
+            joins = report
+        }
+    }
+
+    private func forgetJoins() {
+        joinsStop.set(true)
+        joins = nil
+        joinsQuery = nil
+        showJoins = false
+        joinWarningsHidden = false
+    }
+
+    /// Where a place of the check is in the text now; nil: that statement or block changed.
+    private func offset(_ p: GlobalSQLJoins.Place, in sc: GlobalSQLScript) -> Int? {
+        guard let name = p.block else { return sc.statements.first { $0.final == ranFinal }.map { $0.finalStart + p.offset } }
+        guard let b = joinsQuery?.blocks.first(where: { $0.name == name }) else { return nil }
+        for g in sc.statements { if let now = g.blocks.first(where: { $0.name == name && $0.body == b.body }) { return now.bodyStart + p.offset } }
+        return nil
+    }
+
+    /// Puts the collation that ignores case and accents in a comparison and runs again (the blocks are not read again).
+    func matchKeys(_ fix: GlobalSQLJoins.Fix) {
+        guard !running else { return }
+        let open = byAlias()
+        let sc = GlobalSQLParser.script(text, rules: { open[$0.lowercased()]?.rules })
+        guard let at = offset(fix.at, in: sc), at + fix.length <= (text as NSString).length else {
+            note = L("The query was not changed: the statement that gave this result is not known."); return
+        }
+        // The statement that ran, not the one the place is in: a local block's comparison is before it.
+        let final = sc.statements.first { $0.final == ranFinal }.map(\.finalStart) ?? at
+        let range = NSRange(location: at, length: fix.length)
+        if !editor.replace(range, with: fix.text, action: L("Change Query")) {
+            text = (text as NSString).replacingCharacters(in: range, with: fix.text)
+        }
+        note = nil
+        run(at: fix.at.block == nil ? final : final + (fix.text as NSString).length - fix.length)
+    }
+
+    /// The check's notes, each at the table its JOIN adds.
+    private func joinNotes(_ sc: GlobalSQLScript) -> [(offset: Int, text: String, warns: Bool)] {
+        guard let joins else { return [] }
+        var out: [(GlobalSQLJoins.Place, String, Bool)] = joins.repeats.map { ($0.place, GlobalSQLJoinText.short($0), false) }
+        out += joins.sums.map { ($0.place, String(format: L("%@ counts rows more than once"), $0.expression), true) }
+        out += joins.nears.map { ($0.place, String(format: L("%@ keys differ only in case or accents"), $0.count.formatted()), true) }
+        return out.compactMap { p, text, warns in offset(p, in: sc).map { ($0, text, warns) } }
     }
 
     /// The values the uses of `link` take, from the local database (the blocks they come from are in it).
@@ -609,6 +676,18 @@ final class GlobalSQLModel {
                 out.append(CompletingTextView.LineNote(offset: f.finalStart, text: note.1, symbol: note.0, color: note.2))
             }
         }
+        // One note a line: those of the joins go on after the one its line has.
+        let whole = text as NSString
+        func line(_ at: Int) -> Int { whole.lineRange(for: NSRange(location: min(max(0, at), whole.length), length: 0)).location }
+        for n in joinNotes(sc) {
+            if let i = out.firstIndex(where: { line($0.offset) == line(n.offset) }) {
+                out[i].text += " · " + n.text
+                if n.warns { out[i].color = orange; out[i].symbol = "exclamationmark.triangle.fill" }
+            } else {
+                out.append(CompletingTextView.LineNote(offset: n.offset, text: n.text, symbol: n.warns ? "exclamationmark.triangle.fill" : "arrow.triangle.branch",
+                                                       color: n.warns ? orange : grey))
+            }
+        }
         return out
     }
 
@@ -696,6 +775,7 @@ final class GlobalSQLModel {
 
     func clearData() {
         guard !running else { return }
+        forgetJoins()
         local?.close()
         local = nil
         loaded = [:]
@@ -1137,6 +1217,10 @@ struct GlobalSQLTabView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     Divider()
                 }
+                if let j = model.joins, j.warnings > 0, !model.joinWarningsHidden {
+                    GlobalSQLJoinWarnings(model: model, report: j)
+                    Divider()
+                }
                 let ed = model.rows
                 if model.summary.view != .grid {
                     SummaryPane(model: model.summary, data: ed?.grid ?? GridData(columns: r.columns, rows: r.rows, version: model.gridVersion),
@@ -1183,6 +1267,11 @@ struct GlobalSQLTabView: View {
                 if model.onDisk {
                     Label("On disk", systemImage: "internaldrive").foregroundStyle(.secondary)
                         .help("The rows read grew past 256 MB and were moved to a temporary file, removed when the tab closes")
+                }
+                if let j = model.joins, j.joins > 0 {
+                    Button { model.showJoins.toggle() } label: { Label("Joins", systemImage: "arrow.triangle.branch") }
+                        .help("How many rows each row matched in the JOINs, and the keys that did not match only for their case or accents")
+                        .appPopover(isPresented: $model.showJoins) { GlobalSQLJoinList(model: model, report: j) }
                 }
                 Spacer()
                 if !model.blocks.isEmpty && !model.running {
