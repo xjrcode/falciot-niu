@@ -7,7 +7,7 @@ import AppKit
 ///
 /// Views: mongo-tree, mongo-tree-open (two documents opened down to nested fields and an array), mongo-cards (the Cards view, the first order open), mongo-cards-date (the same with the card of a date shown), mongo-table, mongo-drill (the Table view drilled into an order's items), mongo-json, mongo-paste, mongo-export, mongo-import, mongo-report.
 extension ScreenshotRunner {
-    static let mongoViews: Set<String> = ["mongo-tree", "mongo-tree-open", "mongo-cards", "mongo-cards-date", "mongo-tree-optclick", "mongo-tree-large", "mongo-edit-cell", "mongo-table", "mongo-drill", "mongo-drill-deep", "mongo-drill-clicks", "mongo-tree-pending", "mongo-table-pending", "mongo-review-columns", "mongo-review-inline", "mongo-json", "mongo-json-open", "mongo-paste", "mongo-export", "mongo-import", "mongo-report", "mongo-shell", "mongo-shell-error", "mongo-info"]
+    static let mongoViews: Set<String> = ["mongo-tree", "mongo-tree-open", "mongo-cards", "mongo-cards-date", "mongo-tree-optclick", "mongo-tree-large", "mongo-edit-cell", "mongo-table", "mongo-drill", "mongo-drill-deep", "mongo-drill-clicks", "mongo-tree-pending", "mongo-table-pending", "mongo-review-columns", "mongo-review-inline", "mongo-json", "mongo-json-open", "mongo-paste", "mongo-export", "mongo-import", "mongo-report", "mongo-shell", "mongo-shell-error", "mongo-info", "mongo-no-match", "mongo-show-all"]
     static let mongoShopDB = "niu_test_shop"
     /// mongo-drill-deep: one order gets a nested `meta` to drill through.
     static var seedMeta = false
@@ -337,6 +337,18 @@ extension ScreenshotRunner {
             m.viewMode = .json
         case "mongo-paste":
             m.paste(pasteSample)
+        case "mongo-no-match", "mongo-show-all":
+            // A filter that matches nothing, with its two Show All buttons; mongo-show-all then uses them.
+            m.filterText = "{ status: 'lost' }"
+            m.find(resetPage: true)
+            after({ !m.running && !m.counting }) {
+                print("screenshot: no match, \(m.docs.count) documents, \(m.error ?? "no error")")
+                guard view == "mongo-show-all" else { return }
+                m.showAll()
+                after({ !m.running && !m.counting }) {
+                    print("screenshot: show all, \(m.docs.count) documents, total \(m.total ?? -1), filter \(m.filterText), \(m.canShowAll ? "on" : "off")")
+                }
+            }
         case "mongo-export":
             m.filterText = "{ status: 'paid' }"
             m.find(resetPage: true)

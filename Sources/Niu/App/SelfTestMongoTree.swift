@@ -255,6 +255,12 @@ enum SelfTestMongoTree {
         guard m.docs.isEmpty, m.error == nil, m.hasFilter, m.total == 0 else {
             return "no match: \(m.docs.count) documents, total \(m.total.map(String.init) ?? "nil"), error \(m.error ?? "none")"
         }
+        // Show All: the filter goes and every document is back.
+        guard m.canShowAll else { return "Show All is off with a filter applied" }
+        m.showAll()
+        guard await wait(60, { !m.running && !m.counting }), m.filterText == "{}", !m.hasFilter, !m.canShowAll, m.total == all, m.docs.count == 50 else {
+            return "Show All: \(m.docs.count) documents, total \(m.total.map(String.init) ?? "nil"), filter \(m.filterText)"
+        }
         // A broken filter: an error, not an empty result.
         m.notice = nil
         m.filterText = #"{ "$where": "this.(" }"#

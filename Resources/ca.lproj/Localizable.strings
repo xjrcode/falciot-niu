@@ -1762,6 +1762,7 @@
 /* Mongo: running, empty and failed results */
 "%d min %02d s" = "%d min %02d s";
 "%d s" = "%d s";
+"Take the filter out and show every document" = "Treu el filtre i mostra tots els documents";
 "No documents match" = "Cap document no coincideix";
 "Reading the documents…" = "Llegint els documents…";
 "Running the pipeline…" = "Executant el pipeline…";

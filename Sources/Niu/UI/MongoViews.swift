@@ -261,6 +261,20 @@ final class MongoCollectionModel: PendingSource {
     /// Find (the button, ⌘↩, Return in a query field): asks first when there are staged edits.
     func userFind(resetPage: Bool = false) { guarded { [weak self] in self?.find(resetPage: resetPage) } }
 
+    /// A filter is applied, or one is written that was not run yet: there is something for `showAll` to take out.
+    var canShowAll: Bool {
+        let t = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hasFilter || !(t.isEmpty || t == "{}")
+    }
+
+    /// Takes the filter out and reads the collection from its first document; the projection, the sort and the limit stay.
+    func showAll() {
+        guarded { [weak self] in
+            self?.filterText = "{}"
+            self?.find(resetPage: true)
+        }
+    }
+
     /// The query builder's conditions, fields and sort, kept while the tab lives (`MongoQueryBuilderView`).
     var builder = MongoQueryBuilder.State()
 
@@ -1645,7 +1659,8 @@ struct MongoCollectionView: View {
                 if model.running {
                     RunningOverlay(started: model.runStarted, what: L("Reading the documents…"), received: { model.runReceived() }) { model.cancelRun() }
                 } else if model.docs.isEmpty, model.version > 0 || model.error != nil {
-                    ResultEmptyState(failed: model.error != nil, filtered: model.hasFilter)
+                    ResultEmptyState(failed: model.error != nil, filtered: model.hasFilter,
+                                     showAll: model.hasFilter ? { model.showAll() } : nil)
                 }
             }
             if let t = model.transfer { Divider(); MongoTransferStrip(progress: t) }
@@ -1806,6 +1821,11 @@ private struct QueryFields: View {
                     .appPopover(isPresented: $building, arrowEdge: .bottom) {
                         MongoQueryBuilderView(model: model) { building = false }
                     }
+                // As in a table's filter bar: Show All, then the button that applies.
+                Button("Show All") { model.showAll() }
+                    .fixedSize()
+                    .disabled(!model.canShowAll)
+                    .help(L("Take the filter out and show every document"))
                 Button("Find", action: submit).keyboardShortcut(.return, modifiers: .command).primaryButton()
                     .help(L("Find (⌘↩). Return in the fields makes a new line."))
             }
@@ -2517,8 +2537,17 @@ struct RunningOverlay: View {
 struct ResultEmptyState: View {
     let failed: Bool
     let filtered: Bool
+    /// Takes the filter out (a button under the text), where there is one to take out.
+    var showAll: (() -> Void)?
 
     var body: some View {
+        VStack(spacing: 6) {
+            texts
+            if let showAll { Button("Show All", action: showAll).help(L("Take the filter out and show every document")).padding(.top, 4) }
+        }
+    }
+
+    private var texts: some View {
         VStack(spacing: 6) {
             Image(systemName: failed ? "exclamationmark.triangle" : "tray").font(.title2).foregroundStyle(Color.paletteIcon)
             Text(verbatim: failed ? L("The request failed") : filtered ? L("No documents match") : L("The collection has no documents"))

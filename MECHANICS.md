@@ -396,6 +396,8 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   lines, growing with its text); ⌘↩ finds, Return is a new line. The count of what a filter matches has a server
   time limit (`countLimitMS`, 4 s): a filter no index serves reads the whole collection to count, and the session
   sends one command at a time, so a long count held the next find back. Past the limit there is no total.
+- MongoDB Show All (beside Find, as in a table's filter bar; off without a filter; also a button under "No documents match"): the
+  find goes back to `{}` and the first page is read; projection, sort and limit stay.
 - MongoDB find: the row under the find field (projection, sort) also has skip and limit; Find applies them (a new
   limit starts from the first document unless a skip was typed). The query builder has a Limit too, and its fields
   are picked from a list that typing filters (`FieldPicker`).
