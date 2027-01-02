@@ -1,12 +1,13 @@
 import SwiftUI
 import AppKit
 
-/// The content area for one connected connection: its tabs in the top row, the active tab below.
-/// The model lives as long as the connection is open; this view is rebuilt when another connection is shown.
+/// The content area: the tabs in the top row (or a column), what is on screen below. The tabs stay as they are (their
+/// scrolling included) when another connection is shown; only the content under them is made again.
 struct WorkspaceView: View {
     @Environment(MainModel.self) var main
     @Environment(ConnectionStore.self) var store
-    @Bindable var model: WorkspaceModel
+    /// The connection on screen; nil when it is not connected (or there is none) and other connections' tabs are shown.
+    let model: WorkspaceModel?
     var leadingInset: CGFloat = 0
     /// The top band: the tab strip, or with vertical tabs the row of the title and the buttons.
     static let bandHeight: CGFloat = 46
@@ -19,11 +20,11 @@ struct WorkspaceView: View {
             if store.settings.verticalTabs {
                 // The top band keeps the buttons (and room for the traffic lights); the tabs are a column below it.
                 HStack(spacing: 0) {
-                    Text(verbatim: model.activeTab.map { t in (model.databaseLabel(of: t).map { $0 + " · " } ?? "") + t.title } ?? "")
+                    Text(verbatim: bandTitle)
                         .font(.callout.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .padding(.leading, 12)
                     Spacer(minLength: 8)
-                    TabStripButtons(model: model)
+                    if let model { TabStripButtons(model: model) }
                 }
                 .padding(.leading, leadingInset)
                 .frame(height: Self.bandHeight)
@@ -43,8 +44,8 @@ struct WorkspaceView: View {
                 }
             } else {
                 HStack(spacing: 0) {
-                    TabStrip(model: model)
-                    TabStripButtons(model: model).fixedSize()
+                    TabStrip()
+                    if let model { TabStripButtons(model: model).fixedSize() }
                 }
                 .padding(.leading, leadingInset)
                 .frame(height: 52)
@@ -65,32 +66,31 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .appSheet(isPresented: $model.reviewing) {
-            PendingChangesSheet(model: model).environment(\.locale, Localization.locale)
+    }
+
+    /// The active tab's name with its connection's and database's, over the column's content.
+    private var bandTitle: String {
+        guard let model, let t = model.activeTab else { return "" }
+        return (main.origin(of: t, in: model).map { $0 + " · " } ?? "") + t.title
+    }
+
+    @ViewBuilder private var content: some View {
+        Group {
+            if let model {
+                WorkspaceContent(model: model).id(ObjectIdentifier(model))
+            } else if let c = main.selectedConnection.flatMap(main.config) {
+                ConnectionSummary(config: c)
+            } else {
+                EmptyState()
+            }
         }
-        .alert(L("Remove missing OpenAPI tables?"), isPresented: $model.reviewingOpenAPI, presenting: model.openAPIRemoval) { snapshot in
-            Button("Remove", role: .destructive) { Task { await model.updateOpenAPI(removing: snapshot.revision) } }
-            Button("Keep", role: .cancel) {}
-        } message: { snapshot in
-            Text(verbatim: snapshot.removed.prefix(12).map(\.key).joined(separator: "\n"))
-        }
-        .alert(L("Your changes are in Change History"), isPresented: $model.historyTip) {
-            Button(L("Show Change History")) { model.openChangeHistory() }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Every save from the grids and document editors is kept in Change History, at the end of the sidebar: what each row was and what it became, to restore all of it or some fields.")
-        }
-        .onChange(of: model.selectedTab, initial: true) { _, _ in main.mirror(model) }
-        .onChange(of: model.message) { _, m in
-            guard let m else { return }
-            main.banner = m
-            model.message = nil
-        }
+        // The tab strip must stay above backgrounds that reach up into the band.
+        .zIndex(-1)
     }
 
     /// Whether the vertical layout shows its tab column.
     private var showsColumn: Bool {
-        !model.tabs.isEmpty || (store.settings.tabsOfAllConnections && main.workspaces.values.contains { !$0.tabs.isEmpty })
+        model?.tabs.isEmpty == false || main.keepsOtherTabs
     }
 
     /// The column width is written to settings once the drag stops (not on every frame of it).
@@ -101,7 +101,15 @@ struct WorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
+}
+
+/// One connected connection's content: its active tab, and the query log. The model lives as long as the connection is
+/// open; this view is made again when another connection is shown.
+private struct WorkspaceContent: View {
+    @Environment(MainModel.self) var main
+    @Bindable var model: WorkspaceModel
+
+    var body: some View {
         VStack(spacing: 0) {
             Group {
                 switch model.state {
@@ -135,6 +143,27 @@ struct WorkspaceView: View {
             // The tab strip must stay above backgrounds that reach up into the band.
             .zIndex(-1)
             if model.showLog { QueryLogPanel(workspace: model) }
+        }
+        .appSheet(isPresented: $model.reviewing) {
+            PendingChangesSheet(model: model).environment(\.locale, Localization.locale)
+        }
+        .alert(L("Remove missing OpenAPI tables?"), isPresented: $model.reviewingOpenAPI, presenting: model.openAPIRemoval) { snapshot in
+            Button("Remove", role: .destructive) { Task { await model.updateOpenAPI(removing: snapshot.revision) } }
+            Button("Keep", role: .cancel) {}
+        } message: { snapshot in
+            Text(verbatim: snapshot.removed.prefix(12).map(\.key).joined(separator: "\n"))
+        }
+        .alert(L("Your changes are in Change History"), isPresented: $model.historyTip) {
+            Button(L("Show Change History")) { model.openChangeHistory() }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Every save from the grids and document editors is kept in Change History, at the end of the sidebar: what each row was and what it became, to restore all of it or some fields.")
+        }
+        .onChange(of: model.selectedTab, initial: true) { _, _ in main.mirror(model) }
+        .onChange(of: model.message) { _, m in
+            guard let m else { return }
+            main.banner = m
+            model.message = nil
         }
     }
 

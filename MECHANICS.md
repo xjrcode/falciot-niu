@@ -603,21 +603,29 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
 - Context menu of a connection: Connect / Disconnect / Reconnect, New Query Tab, Edit…, Duplicate (name + " copy",
   passwords included), Move to Group (No Group, existing groups, New Group…), Rename Group…, Show File in Finder,
   Delete… (asks first).
-- Each connected connection keeps its own tabs while it stays connected; switching connections keeps them. Tabs:
+- The tabs of every connected connection stay in view, whichever connection is on screen, one that is not connected
+  included (`MainModel.shownTabs`, `keepsOtherTabs`). In the row they are in the order they were opened or dragged to
+  (`WorkspaceTab.place`, one count for the window), each with its connection after the title when several are
+  connected and there is room for it whole (the tooltip always has it; two connections with one name also say their
+  group or environment). A click brings the tab's connection to the front. Closing the active tab shows the next one in
+  the row, whichever connection it is from. Close Other Tabs closes every other tab shown, asking once. Settings ›
+  Appearance › Tabs › Tabs shown, a tab's menu and the column's foot choose between All Connections (the default) and
+  This Connection (`tabsShown`; the `tabScope` of 0.7.4 and before, saved by every version whether chosen or not, is
+  not read). Each connection still owns its tabs (`WorkspaceModel.tabs`), which close with it. Tabs:
   middle-click or × closes, the context menu closes the others, the new-query button opens a query (SQL), a
   shell (MongoDB) or the console (Redis). At the right of the tab row: "N unsaved" (orange, only while something
   waits in Review Changes; it opens it), the new-query button, Reload, and the query log button. The new-query button
   is a terminal symbol and the console's name in a light outline — "SQL", "Shell" (MongoDB), "Console" (Redis) — so
   it does not read as "add a record"; its tooltip and ⌘T are as before. A tab with unsaved changes has an orange
   dot. Tabs are dragged to reorder them. Window menu: Show Next Tab (⇧⌘]), Show Previous Tab (⇧⌘[), positional;
-  ⌘1…⌘9 show the first nine (⌘9 the last), in the order shown (vertical: group by group; All Connections:
-  connection by connection).
+  ⌘1…⌘9 show the first nine (⌘9 the last), in the order shown (vertical: group by group, connection by
+  connection).
 - ⌃Tab goes by use, not by position: to the tab used before; each further Tab while ⌃ is held goes one step further
   back in use order; releasing ⌃ commits and puts the tab reached first. ⌃⇧Tab walks the other way (on its own: the
   least recently used tab). Visited 1, 3, 5 (on 5): ⌃Tab → 3; Tab again → 1; release; ⌃Tab → 5. During the walk
   the use order does not move; tabs never shown come after the used ones, in shown order. The walk goes through the
-  tabs shown (the connection's, or every connection's with the vertical column on All Connections, switching
-  connection when it reaches another's). Only in the main window with no sheet on it; elsewhere ⌃Tab keeps its
+  tabs shown (every connection's, or the connection's with This Connection, switching connection when it reaches
+  another's). Only in the main window with no sheet on it; elsewhere ⌃Tab keeps its
   usual meaning. Leaving the app also commits. A local key monitor reads the key and the ⌃ release (flagsChanged);
   the order is `TabMRU` (pure, tested) and the `tabs-mru` scene posts real key and flagsChanged events.
 - Tab layout (Settings > Appearance): Horizontal, the row above the content; or Vertical, a column between the
@@ -627,11 +635,12 @@ the decisions behind its interface. The numbers are also in `mechanics.json`.
   database (and "Server"). Its width is dragged at its right edge (140–480 pt, kept in the settings): the grip is
   9 pt of layout with the 1 pt line in its middle, so the mouse takes it ±4 pt around the line (an overlay over the
   neighbouring lists only took the line's own pixel; `tab-divider` hit-tests it). The change
-  applies at once; tabs, their order and their state are the same in both. At the column's foot a menu: This
-  Connection (the tabs of the connection on screen) or All Connections (every open tab, under a header per connected
-  connection in the sidebar's order, the one on screen marked with a tinted dot, bold name and "Current"; the others
-  show their tab count). Clicking another connection's header or tab brings that connection to the front (with that
-  tab). Only the connection on screen shows an active tab. Kept in the settings (`tabScope`).
+  applies at once; tabs, their order and their state are the same in both. In the column
+  the tabs are under a header per connection that has any, in the sidebar's order, the one on screen marked with a
+  tinted dot, bold name and "Current", the others with their tab count; no header when all of them come from the one on
+  screen. Global SQL tabs are a group of their own, first. Clicking another connection's header or tab brings that
+  connection to the front (with that tab). Only the connection on screen shows an active tab. The column's foot has the
+  choice of This Connection or All Connections.
 - Anything that would drop unsaved table changes asks first, once, with "Review Changes…" as the other answer:
   closing a table tab or several (Close Other Tabs), closing a database, Disconnect, Reconnect, deleting a connected
   connection, choosing another data folder, quitting. Reloading a table, sorting, paging, changing the page size and
@@ -2051,10 +2060,10 @@ of another block), `UI/GlobalSQLTab.swift`.
 - **Tabs belong to no connection.** The window's tabs are kept per connection (`WorkspaceModel.tabs`), so a Global SQL
   tab is kept in the tabs of the connection on screen: when another connected connection comes to the screen (a
   click on it or on anything of it in the sidebar, ⌃Tab, a tab of it chosen), the Global SQL tabs of every other
-  connection move to the end of its tabs (`MainModel.gatherGlobalTabs`). The tab each connection had selected stays
+  connection move to the end of its tabs (`MainModel.gatherGlobalTabs`); in the row they keep their place. The tab each connection had selected stays
   selected; one with no tab selects the Global SQL tab. A connection that disconnects hands them to the one on screen
   (or the first connected one); with none left they close. In the tab column they are a group of their own, "Global
-  SQL", first. A connection not connected has no tabs to show, so choosing one shows none.
+  SQL", first. With This Connection, choosing a connection that is not connected shows none.
 - **Syntax.** A `WITH` whose blocks name the database they run on:
 
   ```sql

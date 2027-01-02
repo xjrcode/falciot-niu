@@ -86,6 +86,7 @@ enum SelfTestTabs {
             spaces.append((c.id, ws))
         }
         let (aID, a) = spaces[0], (bID, b) = spaces[1]
+        store.settings.tabsShown = "connection"
         main.selectedConnection = bID
         b.openQueryTab(); b.openQueryTab()
         main.selectedConnection = aID
@@ -102,7 +103,7 @@ enum SelfTestTabs {
         check(a.selectedTab == t[0], "tabs: ⇧⌘] stays positional (the next tab in the row, round the end)")
 
         store.settings.tabLayout = "vertical"
-        store.settings.tabScope = "all"
+        store.settings.tabsShown = "all"
         let shown = main.shownTabs()
         check(shown.map(\.connection) == [aID, aID, aID, bID, bID], "tabs: All Connections lists every connection's tabs, in the sidebar's order")
         // b's tab was shown before a's: walking by use reaches it and brings its connection to the front.
@@ -113,12 +114,54 @@ enum SelfTestTabs {
         check(main.selectedConnection == bID && main.tabMRU.order.first == b.selectedTab, "tabs: a walk reaches another connection's tab and switches to it (\(steps) steps)")
         main.showTab(t[2])
         check(main.selectedConnection == aID && a.selectedTab == t[2], "tabs: a click on another connection's tab (All Connections) shows it in its connection")
-        store.settings.tabScope = "connection"
+        store.settings.tabsShown = "connection"
         check(main.shownTabs().count == 3, "tabs: back to This Connection, the walk keeps to the connection on screen")
         var decoded = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.settings))
-        check(decoded?.tabScope == "connection", "tabs: the column's choice is a saved setting")
-        decoded?.tabScope = "all"
-        check(decoded?.tabsOfAllConnections == true, "tabs: All Connections applies to the vertical column")
+        check(decoded?.tabsShown == "connection" && decoded?.tabsOfAllConnections == false, "tabs: the column's choice is a saved setting")
+        // The key of before, saved by every version whether chosen or not, is not read: every connection's by default.
+        decoded = try? JSONDecoder().decode(AppSettings.self, from: Data(#"{"tabScope":"connection"}"#.utf8))
+        check(decoded?.tabsOfAllConnections == true, "tabs: every connection's tabs are shown by default")
+        row(check, main, store, a: (aID, a), b: (bID, b))
+    }
+
+    /// The row with every connection's tabs: the order they were opened in, whichever connection is on screen.
+    @MainActor
+    private static func row(_ check: (Bool, String) -> Void, _ main: MainModel, _ store: ConnectionStore,
+                            a: (id: UUID, ws: WorkspaceModel), b: (id: UUID, ws: WorkspaceModel)) {
+        store.settings.tabLayout = "horizontal"
+        store.settings.tabsShown = "all"
+        func ids() -> [UUID] { main.shownTabs().map(\.tab.id) }
+        let opened = b.ws.tabs.map(\.id) + a.ws.tabs.map(\.id)
+        main.selectedConnection = a.id
+        let first = ids()
+        main.selectedConnection = b.id
+        check(first == opened && ids() == opened, "tabs: the row has every connection's tabs, in the order they were opened, the same with another connection on screen")
+        main.selectedConnection = nil
+        check(ids() == opened && main.keepsOtherTabs, "tabs: and with no connected connection on screen")
+        check(main.origin(of: a.ws.tabs[0], in: a.ws) == "tabs A" && main.origin(of: b.ws.tabs[0], in: b.ws) == "tabs B", "tabs: each says which connection it is from")
+        main.moveTab(opened[4], before: opened[1])
+        let moved = [opened[0], opened[4], opened[1], opened[2], opened[3]]
+        check(ids() == moved && a.ws.tabs.map(\.id) == [opened[4], opened[2], opened[3]], "tabs: a tab is dragged among those of another connection")
+        main.showTab(opened[0])
+        b.ws.openQueryTab()
+        check(ids() == moved + [b.ws.tabs.last!.id], "tabs: a new tab goes at the end")
+        b.ws.closeTab(b.ws.tabs.last!.id)
+        check(main.selectedConnection == a.id && a.ws.selectedTab == opened[3], "tabs: closing the last tab shows the one before it, of another connection")
+        main.showTab(opened[1])
+        b.ws.closeTab(opened[1])
+        check(main.selectedConnection == a.id && a.ws.selectedTab == opened[2], "tabs: closing a tab shows the next one in the row")
+        b.ws.closeTab(opened[0])
+        check(main.selectedConnection == a.id && a.ws.selectedTab == opened[2] && b.ws.tabs.isEmpty, "tabs: closing a tab that is not on screen changes nothing else")
+        main.selectedConnection = b.id
+        b.ws.openGlobalSQL(main: main, store: store)
+        let g = b.ws.selectedTab, before = ids()
+        main.selectedConnection = a.id
+        check(ids() == before && before.last == g && a.ws.tabs.contains { $0.id == g }, "tabs: a Global SQL tab keeps its place when another connection is shown")
+        store.settings.tabLayout = "vertical"
+        check(main.shownTabs().first?.tab.id == g, "tabs: in the column the Global SQL tabs are a group of their own, first")
+        store.settings.tabLayout = "horizontal"
+        main.closeOtherTabs(opened[3])
+        check(ids() == [opened[3]] && main.selectedConnection == a.id && a.ws.selectedTab == opened[3], "tabs: Close Other Tabs closes every other tab shown")
     }
 
     /// The sidebar search: scope, and the place before it, put back when it is cleared.

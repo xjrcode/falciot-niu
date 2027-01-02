@@ -6,7 +6,7 @@ import AppKit
 /// Connection and All (pictures `-results.png`, `-results-all.png`), cleared: the place comes back. Prints
 /// `tabs: PASS|FAIL <what>` lines and `tabs: done, <n> failure(s)`.
 extension ScreenshotRunner {
-    static let tabViews: Set<String> = ["tabs-mru", "tabs-all", "sidebar-search"]
+    static let tabViews: Set<String> = ["tabs-mru", "tabs-all", "tabs-all-row", "tabs-all-other", "sidebar-search"]
 
     static func tabsScene(app: AppDelegate, view: String, path: String) {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -76,9 +76,8 @@ extension ScreenshotRunner {
                 later(0.8) { step(0) }
             }
 
-        case "tabs-all":
-            app.store.settings.tabLayout = "vertical"
-            app.store.settings.tabScope = "all"
+        case "tabs-all", "tabs-all-row", "tabs-all-other":
+            app.store.settings.tabLayout = view == "tabs-all" ? "vertical" : "horizontal"
             main.connect(csv.id)
             main.connect(demo.id)
             main.sidebarSelection = .connection(demo.id)
@@ -88,7 +87,17 @@ extension ScreenshotRunner {
                 if let o = d.items.first(where: { $0.name == "orders" }) { d.openTable(o) }
                 d.openQueryTab("SELECT status, count(*) FROM orders GROUP BY status")
                 if let o = d.items.first(where: { $0.name == "customers" }) { d.openTable(o) }
+                d.openGlobalSQL(main: main, store: app.store)
                 main.selectedConnection = demo.id
+                if let t = d.tabs.first(where: { $0.title == "orders" }) { main.showTab(t.id) }
+                if view == "tabs-all-other" {
+                    // A connection that is not connected: the others' tabs stay.
+                    var c = ConnectionConfig()
+                    c.kind = .postgres; c.name = "Warehouse"; c.host = "db.example.test"
+                    app.store.upsert(c)
+                    main.sidebarSelection = .connection(c.id)
+                    main.selectedConnection = c.id
+                }
                 later(1.0) {
                     let shown = main.shownTabs()
                     check(Set(shown.map(\.connection)) == [demo.id, csv.id] && shown.count == d.tabs.count + c.tabs.count,

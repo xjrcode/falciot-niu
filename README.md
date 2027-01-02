@@ -70,7 +70,7 @@ Niu includes DuckDB. Steampipe and Pawrly use an existing installation or servic
 | Steampipe | The PostgreSQL endpoint of a Steampipe service and its plugin schemas |
 | Pawrly | A local `pawrly.yaml` workspace or a server with the JSON v1 API |
 
-Several databases of one server open side by side, each with its own tabs.
+Several databases of one server open side by side, and the tabs of every open connection stay in view together.
 
 ### Read-only sources
 

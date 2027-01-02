@@ -4,18 +4,19 @@ import AppKit
 
 // MARK: - Tab strip
 
-/// The first row of the content area, at the very top of the window: the open tabs of the connection on screen, of
-/// equal width until they need scrolling (falciot-core's `WorkspaceTabs`), without its "+": the band's console button
-/// after it (`TabStripButtons`) says what it opens, as in the vertical layout.
+/// The first row of the content area, at the very top of the window: the open tabs (every connection's, or those of the
+/// connection on screen), of equal width until they need scrolling (falciot-core's `WorkspaceTabs`), without its "+":
+/// the band's console button after it (`TabStripButtons`) says what it opens, as in the vertical layout.
 struct TabStrip: View {
-    let model: WorkspaceModel
+    @Environment(MainModel.self) private var main
 
     var body: some View {
         let _ = MainStallWatch.count("tabs: strip body")
-        WorkspaceTabs(model.tabs, id: \.id, selection: model.selectedTab,
-                      addLabel: TabStripButtons(model: model).newTabHelp,
-                      add: nil) { tab in
-            TabChipView(model: model, tab: tab)
+        let shown = main.shownTabs(), onScreen = main.selectedConnection
+        WorkspaceTabs(shown, id: \.tab.id, selection: main.selectedWorkspace?.selectedTab, addLabel: "", add: nil) { t in
+            if let ws = main.workspaces[t.connection] {
+                TabChipView(model: ws, tab: t.tab, current: t.connection == onScreen)
+            }
         }
     }
 }
@@ -88,10 +89,11 @@ struct TabStripButtons: View {
     }
 }
 
-/// The connection's header in the vertical column's All Connections view: its name, and a clear mark when it is the
+/// A connection's header in the vertical column: its name, and a clear mark when it is the
 /// one on screen. A click brings it to the front.
 struct ConnectionTabsHeader: View {
     let ws: WorkspaceModel
+    let name: String
     let current: Bool
     let select: () -> Void
 
@@ -99,37 +101,32 @@ struct ConnectionTabsHeader: View {
         HStack(spacing: 5) {
             Image(systemName: current ? "smallcircle.filled.circle.fill" : "circle")
                 .font(.system(size: 8)).foregroundStyle(current ? Color.paletteTint : Color.secondary)
-            Text(verbatim: ws.session.config.name).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: name).lineLimit(1).truncationMode(.middle)
                 .font(.caption.weight(current ? .bold : .semibold))
                 .foregroundStyle(current ? Color.paletteText : Color.secondary)
             Spacer(minLength: 4)
             if current {
                 Text("Current").font(.caption2.weight(.medium)).foregroundStyle(Color.paletteTint)
             } else {
-                Text(verbatim: "\(ws.tabs.count)").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                Text(verbatim: "\(ws.tabs.count { !$0.isGlobalSQL })").font(.caption2).monospacedDigit().foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
         .contentShape(Rectangle())
         .onTapGesture { select() }
-        .help(current ? L("The connection on screen") : String(format: L("Show %@"), ws.session.config.name))
+        .help(current ? L("The connection on screen") : String(format: L("Show %@"), name))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(current ? [.isHeader, .isSelected] : [.isHeader, .isButton])
     }
 }
 
-/// The bottom of the vertical tab column: the tabs of the connection on screen, or of every connection. Remembered.
+/// Which tabs are shown, every connection's or those of the connection on screen: at the bottom of the vertical tab
+/// column, in a tab's menu and in Settings › Appearance › Tabs. Remembered.
 struct TabScopePicker: View {
     @Environment(ConnectionStore.self) private var store
 
     var body: some View {
-        Picker(selection: Binding(get: { store.settings.tabScope }, set: { v in
-            store.settings.tabScope = v
-            store.settings.save()
-        })) {
-            Text("This Connection").tag("connection")
-            Text("All Connections").tag("all")
-        } label: { EmptyView() }
+        Picker(selection: Self.choice(store)) { Self.options } label: { EmptyView() }
         .pickerStyle(.menu)
         .valuePopUp()
         .labelsHidden()
@@ -138,6 +135,18 @@ struct TabScopePicker: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8).padding(.vertical, 5)
         .help(L("Which tabs the column lists"))
+    }
+
+    static func choice(_ store: ConnectionStore) -> Binding<String> {
+        Binding(get: { store.settings.tabsOfAllConnections ? "all" : "connection" }, set: { v in
+            store.settings.tabsShown = v
+            store.settings.save()
+        })
+    }
+
+    @ViewBuilder static var options: some View {
+        Text("All Connections").tag("all")
+        Text("This Connection").tag("connection")
     }
 }
 
@@ -170,12 +179,14 @@ struct RoundButtonLabel: View {
     }
 }
 
-/// The tabs as a column beside the sidebar (Settings › Appearance › Tabs: Vertical). With several databases open, the
-/// tabs are grouped under their database (the server's tabs, Roles and Replication Slots, under "Server").
+/// The tabs as a column beside the sidebar (Settings › Appearance › Tabs: Vertical), grouped under their connection
+/// when they come from more than one. With several databases open, a connection's tabs are grouped under their database
+/// (the server's tabs, Roles and Replication Slots, under "Server"). Global SQL tabs are a group of their own.
 struct VerticalTabList: View {
     @Environment(MainModel.self) private var main
     @Environment(ConnectionStore.self) private var store
-    let model: WorkspaceModel
+    /// The connection on screen; nil when it is not connected.
+    let model: WorkspaceModel?
 
     var body: some View {
         let _ = MainStallWatch.count("tabs: vertical list body")
@@ -185,21 +196,31 @@ struct VerticalTabList: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 2) {
                         if all {
-                            ForEach(Array(main.connectedInOrder.enumerated()), id: \.element.id) { i, c in
-                                if i > 0 { Divider().padding(.vertical, 6) }
-                                ConnectionTabsHeader(ws: c.ws, current: c.ws === model) {
-                                    main.selectedConnection = c.id
-                                    main.sidebarSelection = .connection(c.id)
-                                }
-                                groupList(c.ws, current: c.ws === model)
+                            let connected = main.connectedInOrder
+                            let global = connected.flatMap { c in c.ws.tabs.filter(\.isGlobalSQL).map { (ws: c.ws, tab: $0) } }
+                            let from = connected.filter { c in c.ws.tabs.contains { !$0.isGlobalSQL } }
+                            if !global.isEmpty {
+                                caption(L("Global SQL"), "sparkles", first: true)
+                                ForEach(global, id: \.tab.id) { g in chip(g.ws, g.tab) }
                             }
-                        } else {
-                            groupList(model, current: true)
+                            ForEach(Array(from.enumerated()), id: \.element.id) { i, c in
+                                if i > 0 || !global.isEmpty { Divider().padding(.vertical, 6) }
+                                // Named only when the tabs come from more than one place.
+                                if from.count > 1 || !global.isEmpty || c.ws !== model {
+                                    ConnectionTabsHeader(ws: c.ws, name: main.connectionLabel(c.ws), current: c.ws === model) {
+                                        main.selectedConnection = c.id
+                                        main.sidebarSelection = .connection(c.id)
+                                    }
+                                }
+                                groupList(c.ws, Self.groups(c.ws, global: false))
+                            }
+                        } else if let model {
+                            groupList(model, Self.groups(model))
                         }
                     }
                     .padding(8)
                 }
-                .onChange(of: model.selectedTab) { _, new in
+                .onChange(of: model?.selectedTab) { _, new in
                     if let new { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(new) } }
                 }
             }
@@ -208,34 +229,40 @@ struct VerticalTabList: View {
         }
     }
 
-    @ViewBuilder private func groupList(_ ws: WorkspaceModel, current: Bool) -> some View {
-        let groups = Self.groups(ws)
+    @ViewBuilder private func groupList(_ ws: WorkspaceModel, _ groups: [Group]) -> some View {
         ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
-            // Named only when the tabs come from more than one place.
             if groups.count > 1 {
                 if i > 0 { Divider().padding(.top, 6) }
-                Label { Text(verbatim: g.title).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: g.icon) }
-                    .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8).padding(.top, i > 0 ? 4 : 0).padding(.bottom, 2)
+                caption(g.title, g.icon, first: i == 0)
             }
-            ForEach(g.tabs) { t in
-                TabChipView(model: ws, tab: t, vertical: true, current: current, onSelect: current ? nil : { main.showTab(t.id) }).id(t.id)
-            }
+            ForEach(g.tabs) { t in chip(ws, t) }
         }
+    }
+
+    private func caption(_ title: String, _ icon: String, first: Bool) -> some View {
+        Label { Text(verbatim: title).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: icon) }
+            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8).padding(.top, first ? 0 : 4).padding(.bottom, 2)
+    }
+
+    private func chip(_ ws: WorkspaceModel, _ t: WorkspaceTab) -> some View {
+        TabChipView(model: ws, tab: t, vertical: true, current: ws === model).id(t.id)
     }
 
     struct Group: Identifiable { var id: String; var title: String; var icon: String; var tabs: [WorkspaceTab] }
 
     /// One group per open database, in the sidebar's order, then the server's tabs; a single group when only one
-    /// database is open. Tested.
-    static func groups(_ model: WorkspaceModel) -> [Group] {
-        guard model.showsDatabaseNames else { return [Group(id: "all", title: "", icon: "", tabs: model.tabs)] }
+    /// database is open. `global` false: without its Global SQL tabs. Tested.
+    static func groups(_ model: WorkspaceModel, global withGlobal: Bool = true) -> [Group] {
+        guard model.showsDatabaseNames else {
+            return [Group(id: "all", title: "", icon: "", tabs: withGlobal ? model.tabs : model.tabs.filter { !$0.isGlobalSQL })]
+        }
         var out: [Group] = model.openSpaces.map { s in
             Group(id: s.id.uuidString, title: s.name, icon: "cylinder", tabs: model.tabs.filter { $0.spaceID == s.id })
         }
         // Global SQL tabs belong to no database (nor to this connection): a group of their own, first.
-        let global = model.tabs.filter(\.isGlobalSQL)
+        let global = withGlobal ? model.tabs.filter(\.isGlobalSQL) : []
         if !global.isEmpty { out.insert(Group(id: "global", title: L("Global SQL"), icon: "sparkles", tabs: global), at: 0) }
         let server = model.tabs.filter { t in !t.isGlobalSQL && (t.spaceID == nil || !model.openSpaces.contains { $0.id == t.spaceID }) }
         if !server.isEmpty { out.append(Group(id: "server", title: L("Server"), icon: "server.rack", tabs: server)) }
@@ -262,25 +289,23 @@ struct TabChipView: View {
         SidebarObjectKind.allCases.first { $0.symbol == icon }
     }
 
+    @Environment(MainModel.self) private var main
     @Environment(ConnectionStore.self) private var store
     let model: WorkspaceModel
     let tab: WorkspaceTab
     var vertical = false
-    /// The tab's connection is the one on screen (the column can list every connection's tabs): only then is its
-    /// selected tab shown as active.
+    /// The tab's connection is the one on screen: only then is its selected tab shown as active.
     var current = true
-    /// Instead of selecting the tab in its own workspace: brings its connection to the front too.
-    var onSelect: (() -> Void)? = nil
     @State private var dropTarget = false
     @State private var hovering = false
 
     var body: some View {
         let _ = MainStallWatch.count("tabs: chip body")
         let active = current && model.selectedTab == tab.id
-        let database = model.databaseLabel(of: tab)
-        // The column groups tabs under their database; the strip shows it after the title, quieter. The close button
-        // and the tooltip name both.
-        let title = (database.map { $0 + " · " } ?? "").appending(tab.title)
+        let origin = main.origin(of: tab, in: model)
+        // The column groups tabs under their connection and database; the strip shows them after the title, quieter.
+        // The close button and the tooltip name them all.
+        let title = (origin.map { $0 + " · " } ?? "").appending(tab.title)
         let unsaved = tab.unsaved
         Group {
             if vertical {
@@ -310,9 +335,9 @@ struct TabChipView: View {
                             in: RoundedRectangle(cornerRadius: 6))
                 .onHover { hovering = $0 }
             } else {
-                // The tab's symbol (table, query, view…) before its title, as in the vertical column; its database
-                // after the title when several are open and there is room for it whole (falciot-core's `detail`).
-                WorkspaceTabLabel(tab.title, detail: database, active: active, modified: unsaved > 0,
+                // The tab's symbol (table, query, view…) before its title, as in the vertical column; where it
+                // comes from after the title when there is room for it whole (falciot-core's `detail`).
+                WorkspaceTabLabel(tab.title, detail: origin, active: active, modified: unsaved > 0,
                                   closeLabel: String(format: L("Close %@"), title), close: { model.closeTab(tab.id) }) {
                     Image(systemName: tab.icon).font(.caption).foregroundStyle(Self.iconStyle(tab.icon, active: active, inColor: store.settings.tabIconsInColor))
                 }
@@ -326,17 +351,21 @@ struct TabChipView: View {
         .background(MiddleClickCatcher { model.closeTab(tab.id) })
         .contentShape(vertical ? AnyShape(RoundedRectangle(cornerRadius: 6)) : AnyShape(Rectangle()))
         .help(unsaved > 0 ? title + " — " + String(format: L("%d unsaved"), unsaved) : title)
-        .onTapGesture { if let onSelect { onSelect() } else { model.selectedTab = tab.id } }
+        .onTapGesture { main.showTab(tab.id) }
         .draggable(tab.id.uuidString)
         .dropDestination(for: String.self) { items, _ in
-            guard let s = items.first, let id = UUID(uuidString: s), id != tab.id,
-                  let to = model.tabs.firstIndex(where: { $0.id == tab.id }) else { return false }
-            model.moveTab(id, to: to)
+            guard let s = items.first, let id = UUID(uuidString: s), id != tab.id else { return false }
+            main.moveTab(id, before: tab.id)
             return true
         } isTargeted: { dropTarget = $0 }
         .contextMenu {
             Button("Close Tab") { model.closeTab(tab.id) }
-            Button("Close Other Tabs") { model.closeTabs(model.tabs.filter { $0.id != tab.id }.map(\.id)) }
+            Button("Close Other Tabs") { main.closeOtherTabs(tab.id) }
+            if main.namesConnections, !tab.isGlobalSQL {
+                Button(String(format: L("Close the Tabs of %@"), main.connectionLabel(model))) {
+                    model.closeTabs(model.tabs.filter { !$0.isGlobalSQL }.map(\.id))
+                }
+            }
             if model.showsDatabaseNames, let s = model.space(tab.spaceID) {
                 Button(String(format: L("Close the Tabs of %@"), s.name)) { model.closeTabs(model.tabs(of: s).map(\.id)) }
             }
@@ -350,6 +379,8 @@ struct TabChipView: View {
                 Text("Vertical Tabs").tag("vertical")
             }
             .pickerStyle(.inline)
+            Picker("Tabs shown", selection: TabScopePicker.choice(store)) { TabScopePicker.options }
+                .pickerStyle(.inline)
         }
     }
 }

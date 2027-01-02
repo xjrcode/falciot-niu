@@ -221,6 +221,17 @@ final class MainModel {
             guard let self, let ws, self.selectedWorkspace === ws else { return }
             self.tabMRU.touch(tab)
         }
+        // As in the row: the next tab, or the one before the last, whichever connection it is from.
+        ws.tabAfter = { [weak self] id in
+            guard let self, self.store.settings.tabsOfAllConnections else { return nil }
+            let list = self.shownTabs().map(\.tab.id)
+            guard let i = list.firstIndex(of: id) else { return nil }
+            return list.indices.contains(i + 1) ? list[i + 1] : i > 0 ? list[i - 1] : nil
+        }
+        ws.showOtherTab = { [weak self, weak ws] id in
+            guard let self, let ws, self.selectedWorkspace === ws else { return }
+            self.showTab(id)
+        }
         workspaces[id] = ws
     }
 
@@ -241,24 +252,95 @@ final class MainModel {
         store.connections.compactMap { c in workspaces[c.id].map { (c.id, $0) } }
     }
 
-    /// The tabs ⌃Tab, ⇧⌘] / ⇧⌘[ and ⌘1…⌘9 go through, in the order they are shown: the connection's (the vertical
-    /// column groups them by database), or every connection's when the column shows All Connections.
+    /// The tabs shown, in the order they are shown; ⌃Tab, ⇧⌘] / ⇧⌘[ and ⌘1…⌘9 go through them. Every connection's
+    /// (the default): in the row, in the order they were opened; in the column, the Global SQL tabs, then connection by
+    /// connection, each with its databases' groups. Or only the connection's on screen.
     func shownTabs() -> [(connection: UUID, tab: WorkspaceTab)] {
         let s = store.settings
-        func of(_ ws: WorkspaceModel) -> [WorkspaceTab] { s.verticalTabs ? VerticalTabList.groups(ws).flatMap(\.tabs) : ws.tabs }
-        if s.tabsOfAllConnections { return connectedInOrder.flatMap { c in of(c.ws).map { (c.id, $0) } } }
+        if s.tabsOfAllConnections {
+            let all = connectedInOrder
+            guard s.verticalTabs else {
+                return all.flatMap { c in c.ws.tabs.map { (connection: c.id, tab: $0) } }.sorted { $0.tab.place < $1.tab.place }
+            }
+            return all.flatMap { c in c.ws.tabs.filter(\.isGlobalSQL).map { (c.id, $0) } }
+                + all.flatMap { c in VerticalTabList.groups(c.ws, global: false).flatMap(\.tabs).map { (c.id, $0) } }
+        }
         guard let id = selectedConnection, let ws = workspaces[id] else { return [] }
-        return of(ws).map { (id, $0) }
+        return (s.verticalTabs ? VerticalTabList.groups(ws).flatMap(\.tabs) : ws.tabs).map { (id, $0) }
+    }
+
+    /// Whether there are tabs to show with no connected connection on screen (one chosen in the sidebar that is not
+    /// connected, or none): those of the others stay.
+    var keepsOtherTabs: Bool { store.settings.tabsOfAllConnections && workspaces.values.contains { !$0.tabs.isEmpty } }
+
+    /// Whether each tab says which connection it is from.
+    var namesConnections: Bool { store.settings.tabsOfAllConnections && workspaces.count > 1 }
+
+    /// Where a tab comes from, after its title in the row: its connection when several are connected, its database
+    /// when its connection has several open. Nil for Global SQL, which belongs to none.
+    func origin(of tab: WorkspaceTab, in ws: WorkspaceModel) -> String? {
+        guard !tab.isGlobalSQL else { return nil }
+        let parts = [namesConnections ? connectionLabel(ws) : nil, ws.databaseLabel(of: tab)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A connected connection's name, with its group (or its environment) when another connected one has the same.
+    func connectionLabel(_ ws: WorkspaceModel) -> String {
+        let c = ws.session.config, name = c.name.isEmpty ? c.kind.title : c.name
+        guard workspaces.values.contains(where: { $0 !== ws && $0.session.config.name == c.name }) else { return name }
+        return name + " (" + (c.group.isEmpty ? c.tag.title : c.group) + ")"
     }
 
     /// Shows a tab of any connection: its connection comes to the front.
     func showTab(_ id: UUID) {
         guard let (cid, ws) = workspaces.first(where: { $0.value.tabs.contains { $0.id == id } }).map({ ($0.key, $0.value) }) else { return }
-        if selectedConnection != cid {
-            selectedConnection = cid
-            sidebarSelection = .connection(cid)
-        }
+        let other = selectedConnection != cid
+        if other { selectedConnection = cid }
         ws.selectedTab = id
+        guard other else { return }
+        if let t = ws.activeTab, ws.rowExists(t.key) { sidebarSelection = .item(cid, t.key) } else { sidebarSelection = .connection(cid) }
+    }
+
+    /// Drag among the shown tabs: `id` goes before `target`. Between connections only where they share the row.
+    func moveTab(_ id: UUID, before target: UUID) {
+        guard id != target, let ws = workspaces.values.first(where: { $0.tabs.contains { $0.id == target } }) else { return }
+        guard store.settings.tabsOfAllConnections, !store.settings.verticalTabs else {
+            if let to = ws.tabs.firstIndex(where: { $0.id == target }) { ws.moveTab(id, to: to) }
+            return
+        }
+        var order = shownTabs().map(\.tab)
+        guard let from = order.firstIndex(where: { $0.id == id }), let to = order.firstIndex(where: { $0.id == target }) else { return }
+        let places = order.map(\.place)
+        let t = order.remove(at: from)
+        order.insert(t, at: to > from ? to - 1 : to)
+        let new = Dictionary(uniqueKeysWithValues: zip(order.map(\.id), places))
+        for w in workspaces.values {
+            w.tabs = w.tabs.map { t in var t = t; t.place = new[t.id] ?? t.place; return t }.sorted { $0.place < $1.place }
+        }
+    }
+
+    /// Close Other Tabs: every other tab shown.
+    func closeOtherTabs(_ id: UUID) {
+        let others = shownTabs().filter { $0.tab.id != id }
+        showTab(id)
+        closeTabs(others.map { ($0.connection, $0.tab) })
+    }
+
+    /// Closes tabs of any connections, asking once when any of them has unsaved changes.
+    private func closeTabs(_ closing: [(connection: UUID, tab: WorkspaceTab)]) {
+        let close = { [weak self] in
+            for c in closing { self?.workspaces[c.connection]?.forceCloseTab(c.tab.id) }
+        }
+        let unsaved = closing.reduce(0) { $0 + $1.tab.unsaved }
+        guard unsaved > 0, let first = closing.first(where: { $0.tab.unsaved > 0 }) else { close(); return }
+        confirmation = Confirmation(title: closing.count == 1 ? String(format: L("Close %@ and discard %d unsaved changes?"), closing[0].tab.title, unsaved)
+                                                              : String(format: L("Close %d tabs and discard %d unsaved changes?"), closing.count, unsaved),
+                                    message: L("The changes that are not saved yet are lost when the tab closes."),
+                                    button: L("Close and Discard"),
+                                    secondary: (L("Review Changes…"), { [weak self] in
+            self?.showTab(first.tab.id)
+            self?.workspaces[first.connection]?.reviewing = true
+        }), action: close)
     }
 
     /// ⌃Tab (+1) / ⌃⇧Tab (-1): one step of a walk by use through the shown tabs. False when there is nowhere to go.

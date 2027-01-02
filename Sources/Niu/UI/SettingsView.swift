@@ -392,6 +392,11 @@ struct AppearanceSettings: View {
             }
             SettingCard(title: L("Tabs")) {
                 TabLayoutPicker(layout: Binding(get: { store.settings.tabLayout }, set: { store.settings.tabLayout = $0; store.settings.save() }))
+                SettingRow(title: L("Tabs shown"),
+                           detail: L("The tabs of every connected connection stay in view whichever is on screen, each with its connection's name; in the column, grouped under it. Or only those of the connection on screen.")) {
+                    Picker(selection: TabScopePicker.choice(store)) { TabScopePicker.options } label: { EmptyView() }
+                        .pickerStyle(.menu).valuePopUp().labelsHidden().fixedSize()
+                }
                 SettingRow(title: L("Icons in colour"),
                            detail: L("Each tab's icon in the colour its kind has in the sidebar: tables blue, views purple, queues pink… Off, every icon is grey.")) {
                     Toggle("", isOn: Binding(get: { store.settings.tabIconsInColor },

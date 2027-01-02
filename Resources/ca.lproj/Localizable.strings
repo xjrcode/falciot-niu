@@ -1843,6 +1843,8 @@
 "Show %@" = "Mostra %@";
 "The connection on screen" = "La connexió en pantalla";
 "This Connection" = "Aquesta connexió";
+"Tabs shown" = "Pestanyes que es mostren";
+"The tabs of every connected connection stay in view whichever is on screen, each with its connection's name; in the column, grouped under it. Or only those of the connection on screen." = "Les pestanyes de totes les connexions connectades es mantenen a la vista, sigui quina sigui la que hi ha en pantalla, cadascuna amb el nom de la seva connexió; a la columna, agrupades a sota. O només les de la connexió en pantalla.";
 "Which tabs the column lists" = "Quines pestanyes mostra la columna";
 "%d spaces" = "%d espais";
 "Format (⌘I in a query tab) indents clauses, the select list, joins and conditions by this much per level." = "Formata (⌘I en una pestanya de consulta) sagna les clàusules, la llista del SELECT, els JOIN i les condicions aquesta quantitat per nivell.";

@@ -116,6 +116,11 @@ enum SelfTest {
             return failures
         }
         // NIU_SELFTEST_ONLY=strings: the lookups of SwiftUI texts alone.
+        if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "tabs" {
+            SelfTestTabs.run(check)
+            print(failures == 0 ? "all passed" : "\(failures) failed")
+            return failures
+        }
         if ProcessInfo.processInfo.environment["NIU_SELFTEST_ONLY"] == "strings" {
             SelfTestLocalization.run(check)
             print(failures == 0 ? "all passed" : "\(failures) failed")

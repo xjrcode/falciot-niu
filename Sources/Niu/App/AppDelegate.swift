@@ -304,9 +304,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.settings.save()
     }
     /// Positional: the tabs in the order they are shown (`MainModel.shownTabs`).
-    @objc func nextTab() { if workspace != nil { main.selectTab(offset: 1) } }
-    @objc func previousTab() { if workspace != nil { main.selectTab(offset: -1) } }
-    @objc func numberedTab(_ sender: NSMenuItem) { if workspace != nil { main.selectTab(number: sender.tag) } }
+    /// Tabs are in view, those of other connections included, and the main window has the keys.
+    private var showsTabs: Bool { (NSApp.keyWindow == nil || NSApp.keyWindow === window) && (main.selectedWorkspace != nil || main.keepsOtherTabs) }
+    @objc func nextTab() { if showsTabs { main.selectTab(offset: 1) } }
+    @objc func previousTab() { if showsTabs { main.selectTab(offset: -1) } }
+    @objc func numberedTab(_ sender: NSMenuItem) { if showsTabs { main.selectTab(number: sender.tag) } }
 
     /// ⌃Tab / ⌃⇧Tab go by use (`MainModel.walkTabs`): a step on each press while ⌃ is held, the walk committed when ⌃
     /// is released (flagsChanged) or the app is left. Only in the main window with no sheet on it; elsewhere the keys
@@ -331,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return false
         }
         guard type == .keyDown, keyCode == 48, mods == .control || mods == [.control, .shift],
-              let w = window, number == w.windowNumber, w.attachedSheet == nil, workspace != nil else { return false }
+              let w = window, number == w.windowNumber, w.attachedSheet == nil, showsTabs else { return false }
         main.walkTabs(mods.contains(.shift) ? -1 : 1)
         return true
     }

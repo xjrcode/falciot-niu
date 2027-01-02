@@ -43,13 +43,19 @@ struct WorkspaceTab: Identifiable {
     var spaceID: UUID?
     /// Identity within its database, used to reuse a tab instead of opening the same thing twice ("table:public.orders").
     var localKey: String
+    /// Its place among the tabs of every connection, in the order they were opened (or dragged to).
+    var place: Int
 
-    init(title: String, icon: String, content: TabContent, key: String, spaceID: UUID? = nil) {
+    @MainActor private static var places = 0
+
+    @MainActor init(title: String, icon: String, content: TabContent, key: String, spaceID: UUID? = nil) {
         self.title = title
         self.icon = icon
         self.content = content
         self.localKey = key
         self.spaceID = spaceID
+        Self.places += 1
+        place = Self.places
     }
 
     /// Identity across the window: `<space id>|<local key>` (the sidebar row of the same thing has the same key).
@@ -123,6 +129,11 @@ final class WorkspaceModel {
     }
     /// A tab was selected (the window's ⌃Tab order, see `MainModel.tabMRU`).
     @ObservationIgnored var onTabShown: ((UUID) -> Void)?
+    /// The selected tab closes: the tab to show instead, from the window, which may show other connections' tabs too;
+    /// nil: this connection's own neighbour.
+    @ObservationIgnored var tabAfter: ((UUID) -> UUID?)?
+    /// Shows a tab of another connection (`MainModel.showTab`).
+    @ObservationIgnored var showOtherTab: ((UUID) -> Void)?
     var sidebarFilter = ""
     var message: String?
     /// An OpenAPI connection's operations that left its document, waiting for Remove or Keep.
@@ -935,12 +946,17 @@ final class WorkspaceModel {
         })
     }
 
-    private func forceCloseTab(_ id: UUID) {
+    func forceCloseTab(_ id: UUID) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let next = selectedTab == id ? tabAfter?(id) : nil
         if case .globalSQL(let m) = tabs[i].content { m.close() }
         if case .roles(let m) = tabs[i].content { m.close() }
         tabs.remove(at: i)   // a queue tab's auto refresh stops in `tabs`' didSet
-        if selectedTab == id { selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+        if selectedTab == id {
+            if let next, tabs.contains(where: { $0.id == next }) { selectedTab = next; return }
+            selectedTab = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id
+            if let next { showOtherTab?(next) }
+        }
     }
 
     /// Removes the Global SQL tabs, without closing them, to put them in another connection's tabs
@@ -967,6 +983,7 @@ final class WorkspaceModel {
         guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
         let t = tabs.remove(at: from)
         tabs.insert(t, at: max(0, min(index > from ? index - 1 : index, tabs.count)))
+        for (i, place) in tabs.map(\.place).sorted().enumerated() where tabs[i].place != place { tabs[i].place = place }
     }
 
     /// ⇧⌘] / ⇧⌘[: the next (previous) tab in `order` (the order they are shown in; default the row's), round the end.

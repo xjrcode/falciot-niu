@@ -215,8 +215,9 @@ struct MainView: View {
 
     @ViewBuilder
     private func detail(inset: CGFloat) -> some View {
-        if let id = main.selectedConnection, let ws = main.workspaces[id] {
-            WorkspaceView(model: ws, leadingInset: inset).id(id)
+        let ws = main.selectedWorkspace
+        if ws != nil || main.keepsOtherTabs {
+            WorkspaceView(model: ws, leadingInset: inset)
         } else if let id = main.selectedConnection, let c = main.config(id) {
             ConnectionSummary(config: c)
         } else {

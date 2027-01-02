@@ -157,9 +157,10 @@ struct AppSettings: Codable, Equatable {
     /// Settings › Appearance › Tabs › Icons in colour: each tab's symbol in the colour its kind has in the sidebar
     /// (on, the default), or all in the chrome's grey.
     var tabIconsInColor = true
-    /// The vertical tab column shows "connection" (the tabs of the connection on screen) or "all" (every open tab,
-    /// under a header per connection).
-    var tabScope = "connection"
+    /// The tabs shown, in the row and in the column: "all" (those of every connected connection, the default) or
+    /// "connection" (those of the connection on screen). Until 0.7.4 this was `tabScope`, for the column only,
+    /// "connection" by default and saved with every other setting, chosen or not: that key is not read.
+    var tabsShown = "all"
     /// The sidebar's rows: "comfortable" (the default, the system's row size), "cosy" or "compact" (`SidebarDensity`).
     var sidebarDensity = "comfortable"
     /// A database's objects in the sidebar: in Tables, Views, Functions… folders (true, the default), or in one
@@ -191,8 +192,7 @@ struct AppSettings: Codable, Equatable {
     var verticalTabs: Bool { tabLayout == "vertical" }
     /// One level of indentation for Format.
     var formatIndent: String { formatUseTabs ? "\t" : String(repeating: " ", count: min(8, max(1, formatIndentWidth))) }
-    /// The column lists the tabs of every connection (only with vertical tabs).
-    var tabsOfAllConnections: Bool { verticalTabs && tabScope == "all" }
+    var tabsOfAllConnections: Bool { tabsShown != "connection" }
 
     init() {}
 
@@ -244,7 +244,7 @@ struct AppSettings: Codable, Equatable {
         tabLayout = value(.tabLayout, "horizontal")
         tabColumnWidth = value(.tabColumnWidth, 200.0)
         tabIconsInColor = value(.tabIconsInColor, true)
-        tabScope = value(.tabScope, "connection")
+        tabsShown = value(.tabsShown, "all")
         sidebarDensity = value(.sidebarDensity, "comfortable")
         sidebarGroupObjects = value(.sidebarGroupObjects, true)
         liquidGlass = value(.liquidGlass, false)
