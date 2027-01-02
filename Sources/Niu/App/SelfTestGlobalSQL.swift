@@ -23,6 +23,7 @@ enum SelfTestGlobalSQL {
         colours(check)
         totals(check)
         endToEnd(check)
+        SelfTestGlobalSQLLinks.run(check)
     }
 
     /// Which blocks each result column comes from (`GlobalSQLOrigins`): plain columns, expressions, local blocks,
@@ -629,6 +630,10 @@ enum SelfTestGlobalSQL {
             check(types == [["integer", "integer", "text", "text"]], "globalsql totals: \(kind) counts are whole numbers, text stays text (\(types))")
             let codes = run("SELECT code FROM t ORDER BY day LIMIT 1")
             check(codes == [["007"]], "globalsql totals: \(kind) keeps the zeros of a computed code (\(codes))")
+            // Text is compared exactly, whatever the source's collation does; COLLATE NOCASE ignores the case of A to Z.
+            let exact = run("SELECT COUNT(*) FROM t JOIN (SELECT upper(shop) AS s FROM t) u ON u.s = t.shop")
+            let loose = run("SELECT COUNT(*) FROM t JOIN (SELECT upper(shop) AS s FROM t) u ON u.s = t.shop COLLATE NOCASE")
+            check(exact == [["0"]] && loose == [["4"]], "globalsql: \(kind) joins text exactly, or without case with COLLATE NOCASE (\(exact) \(loose))")
         }
     }
 

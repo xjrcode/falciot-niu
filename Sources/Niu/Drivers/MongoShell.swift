@@ -213,6 +213,38 @@ enum MongoShell {
         return .collection(database: targetDB, name: coll, method: method, modifiers: modifiers)
     }
 
+    /// The fields its documents will have, as far as the command says: a find's projection, the last `$project` or
+    /// `$group` of an aggregation (what comes after it keeps the fields). Empty when it does not say.
+    static func fields(_ parsed: Parsed) -> [String] {
+        guard case .collection(_, _, let method, let modifiers) = parsed else { return [] }
+        func picked(_ d: BSONDocument, group: Bool = false) -> [String] {
+            func off(_ v: BSON) -> Bool {
+                switch v {
+                case .int32(0), .int64(0), .bool(false): return true
+                case .double(let x): return x == 0
+                default: return false
+                }
+            }
+            let on = d.elements.filter { group || !off($0.1) }.map(\.0)
+            if group || on.contains("_id") { return on }
+            return on.isEmpty || d["_id"] != nil ? on : ["_id"] + on
+        }
+        if method.name == "aggregate" {
+            var stages = method.args
+            if case .array(let p)? = method.args.first { stages = p }
+            for case .document(let s) in stages.reversed() {
+                if case .document(let d)? = s["$project"] { return picked(d) }
+                if case .document(let d)? = s["$group"] { return picked(d, group: true) }
+                guard let name = s.elements.first?.0, ["$match", "$sort", "$limit", "$skip"].contains(name) else { return [] }
+            }
+            return []
+        }
+        let projection = modifiers.last { $0.name == "projection" || $0.name == "project" }?.args.first
+            ?? (method.args.count > 1 ? method.args[1] : nil)
+        if case .document(let d)? = projection { return picked(d) }
+        return []
+    }
+
     /// How a collection is written after `db`: `orders`, or `getCollection('some-name')` when it is not a plain name.
     static func written(_ name: String) -> String {
         plainName(name) ? name : "getCollection('" + name.replacingOccurrences(of: "'", with: "\\'") + "')"

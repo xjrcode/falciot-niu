@@ -38,7 +38,8 @@ enum SQLReadOnly {
 
     static let maxLength = 200_000
 
-    static func check(_ sql: String, dialect: SQLDialect) -> Verdict {
+    /// `maxLength`: a Global SQL block with another block's values in it may be longer.
+    static func check(_ sql: String, dialect: SQLDialect, maxLength: Int = SQLReadOnly.maxLength) -> Verdict {
         let statement = trimmedStatement(sql)
         func refuse(_ why: String) -> Verdict { Verdict(readOnly: false, reason: why, statement: statement, leading: "") }
         if sql.utf8.count > maxLength { return refuse("The statement is longer than \(maxLength) bytes.") }

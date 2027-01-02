@@ -622,12 +622,24 @@ final class BusinessCentralDriver: @unchecked Sendable {
 
     /// A Global SQL block on this connection: `GET <table>?<query options>` (the `GET` may be left out), read in the
     /// company, following the server's pages until there is no next link or more than `maxRows` rows (the caller
-    /// refuses that). Only reads: any other method is refused before a request.
-    func block(_ text: String, database: String, company: Company?, maxRows: Int, cancelled: () -> Bool) throws -> ([ColumnInfo], [[Cell]]) {
+    /// refuses that). Only reads: any other method is refused before a request. `uses`: other blocks' values, each
+    /// `field in (block.column)` written as the field's type wants them.
+    func block(_ text: String, uses: [GlobalSQLLinks.Use] = [], database: String, company: Company?, maxRows: Int,
+               cancelled: () -> Bool) throws -> ([ColumnInfo], [[Cell]]) {
         if let openAPI { return try openAPI.block(text, maxRows: maxRows, cancelled: cancelled) }
         if let graph { return try graph.block(text, maxRows: maxRows) }
-        let (table, query) = try Self.blockRequest(text)
+        // The values go in after the query is encoded, encoded whole: an & or a % in one stays part of it.
+        let marks = uses.map { _ in "v" + UUID().uuidString.replacingOccurrences(of: "-", with: "") }
+        var (table, query) = try Self.blockRequest(GlobalSQLLinks.fill(text, uses) { i, _ in marks[i] })
         let e = try entity(database, table)
+        if !uses.isEmpty {
+            let columns = try columns(database, table).map { FilterColumn(name: $0.name, type: $0.type) }
+            for (mark, use) in zip(marks, uses) {
+                let filter = try GlobalSQLLinks.odata(use, columns: columns, enums: Self.enumMembers(e))
+                query = query.replacingOccurrences(of: mark, with: GlobalSQLLinks.urlEncoded(filter))
+            }
+            try GlobalSQLLinks.checkSize(query.utf8.count, uses, .odata)
+        }
         let base = try url(database, company: company, table: table, query: OData.Query())
         guard let first = URL(string: base.absoluteString + (query.isEmpty ? "" : "?" + query)) else {
             throw DBError(L("Invalid Business Central address"))

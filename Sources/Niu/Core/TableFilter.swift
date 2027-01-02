@@ -118,6 +118,8 @@ enum SQLValue {
         matches(s, #"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?)?\s*(Z|[+-]\d{2}(:?\d{2})?)?$"#)
     }
     static func isTime(_ s: String) -> Bool { matches(s, #"^\d{1,2}:\d{2}(:\d{2}(\.\d{1,9})?)?\s*(Z|[+-]\d{2}(:?\d{2})?)?$"#) }
+    /// `2024-01-31T10:00:00Z`, a moment as MongoDB's dates show.
+    static func isISOMoment(_ s: String) -> Bool { matches(s, #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$"#) }
     static func isUUID(_ s: String) -> Bool {
         matches(s, #"^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$"#)
     }

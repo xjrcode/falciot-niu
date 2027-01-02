@@ -174,6 +174,8 @@ struct GlobalSQLSource {
     var schema: String? = nil
     /// Asks the open database for the columns of the tables a block names (`DatabaseSpace.fillColumns`).
     var needColumns: (@MainActor @Sendable (String) -> Void)? = nil
+    /// A MongoDB database's collections, as its sidebar lists them.
+    var collections: [String] = []
 
     /// A GraphQL connection's schema, when it has been read (its blocks' completion).
     var graphQLSchema: GraphQLAPI.Schema? {
@@ -211,6 +213,8 @@ struct GlobalSQLRead: Sendable {
     var rows: [[Cell]]
     /// The size of the values read (UTF-8 bytes), shown beside the block.
     var bytes: Int
+    /// Nothing was returned, not even the columns' names (MongoDB, GraphQL): `columns` are the ones it asks for.
+    var guessed = false
 
     init(columns: [(name: String, type: SQLTypeClass)], rows: [[Cell]]) {
         self.columns = columns
@@ -234,7 +238,21 @@ enum GlobalSQLReader {
         }
     }
 
-    static func read(_ body: String, on source: GlobalSQLSource, limit: Int, cancelled: @escaping @Sendable () -> Bool) async throws -> GlobalSQLRead {
+    /// What to say of a collection that is not among the database's; nil when it is there, or none is known.
+    static func missing(_ name: String, in db: String, among names: [String]) -> String? {
+        guard !names.isEmpty, !names.contains(name) else { return nil }
+        var s = String(format: L("The database %@ has no collection %@."), db, name)
+        if let near = MongoShell.closest(name, among: names) { s += " " + String(format: L("Did you mean %@?"), "db." + MongoShell.written(near)) }
+        else { s += " " + String(format: L("It has: %@"), names.prefix(12).joined(separator: ", ") + (names.count > 12 ? "…" : "")) }
+        return s
+    }
+
+    /// `uses`: the other blocks' values its body names, written in their place (`GlobalSQLLinks`).
+    static func read(_ body: String, uses: [GlobalSQLLinks.Use] = [], on source: GlobalSQLSource, limit: Int,
+                     cancelled: @escaping @Sendable () -> Bool) async throws -> GlobalSQLRead {
+        // OData values are written by the driver, which knows the table's columns.
+        let style = GlobalSQLListStyle(source.kind)
+        let sent = try style.map { $0 == .odata ? body : try GlobalSQLLinks.sent(body, uses, style: $0) } ?? body
         let session = DBSession(config: source.session.config, origin: .user, sharing: source.session)
         defer { session.close() }
         try await session.connect()
@@ -243,8 +261,15 @@ enum GlobalSQLReader {
             return try await session.perform(origin: .user) { () throws -> GlobalSQLRead in
                 guard case .mongo(let d) = session.backend else { throw DBError("Not a MongoDB connection") }
                 var db = database.isEmpty ? d.defaultDatabase : database
-                let r = try MongoShell.run(body, driver: d, db: &db, defaultLimit: limit + 1, readOnly: true)
-                return try flat(r, limit: limit)
+                let r = try MongoShell.run(sent, driver: d, db: &db, defaultLimit: limit + 1, readOnly: true)
+                let read = try flat(r, limit: limit)
+                // MongoDB answers a collection that does not exist as an empty one: a wrong name would read as "nothing
+                // matches". Asked only when nothing came; a server that does not list its collections changes nothing.
+                if read.rows.isEmpty, case .collection(let other, let name, _, _)? = try? MongoShell.parse(sent, readOnly: true),
+                   let names = try? d.listCollections(db: other ?? db).map(\.name), let why = missing(name, in: other ?? db, among: names) {
+                    throw DBError(why)
+                }
+                return read
             }
         }
         if kind.isAPI {
@@ -252,15 +277,18 @@ enum GlobalSQLReader {
             let company = source.schema
             return try await session.perform(origin: .user) { () throws -> GlobalSQLRead in
                 guard case .api(let d) = session.backend else { throw DBError("Not an API connection") }
-                let (cols, rows) = try d.block(body, database: database, company: try d.company(named: company), maxRows: limit, cancelled: cancelled)
+                let (cols, rows) = try d.block(sent, uses: style == .odata ? uses : [], database: database, company: try d.company(named: company),
+                                               maxRows: limit, cancelled: cancelled)
                 if rows.count > limit { throw LimitExceeded(limit: limit) }
-                guard !cols.isEmpty else { throw DBError(L("It returned no columns: a block must return rows (a SELECT).")) }
+                // An empty GraphQL list names no columns: the caller gives the ones its query asks for.
+                guard !cols.isEmpty || kind == .graphql else { throw DBError(L("It returned no columns: a block must return rows (a SELECT).")) }
                 return GlobalSQLRead(columns: cols.map { ($0.name, BusinessCentralDriver.typeClass($0.typeName)) }, rows: rows)
             }
         }
         guard kind.isSQL else { throw DBError(String(format: L("%@ cannot be read by Global SQL yet."), kind.title)) }
         let dialect = GlobalSQLSource.dialect(kind)
-        let verdict = SQLReadOnly.check(body, dialect: dialect)
+        // The text that is sent is the one checked, its values included.
+        let verdict = SQLReadOnly.check(sent, dialect: dialect, maxLength: uses.isEmpty ? SQLReadOnly.maxLength : style?.maxBytes ?? SQLReadOnly.maxLength)
         guard verdict.readOnly else {
             throw DBError(String(format: L("Only statements that read can run here: %@"), verdict.reason))
         }

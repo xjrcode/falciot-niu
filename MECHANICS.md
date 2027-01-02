@@ -2037,7 +2037,8 @@ structure, the sidebar and the completion catalog.
 
 One query over several open databases, of any engine Niu reads with SQL (PostgreSQL, MySQL, MariaDB, SQL Server,
 SQLite, CSV, BigQuery) and MongoDB; Redis has no tables and is left out. Files: `Core/GlobalSQL.swift` (parser,
-aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each block), `UI/GlobalSQLTab.swift`.
+aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each block), `Core/GlobalSQLLinks.swift` (values
+of another block), `UI/GlobalSQLTab.swift`.
 
 - **Button.** Before the SQL button of the tab strip, a "Global SQL" button shows while two or more databases are
   open in any connected window (every open, ready database of every connected connection counts). Until it is used
@@ -2067,6 +2068,46 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   is a plain CTE run locally. `name (a, b) AT @alias AS …` renames the columns; `MATERIALIZED` / `NOT MATERIALIZED`
   and `WITH RECURSIVE` are kept for the local blocks. At least one block must name a database; block names are unique
   (case ignored).
+- **A MongoDB collection that does not exist.** MongoDB answers it as an empty one. When a block brings no rows its
+  database's collections are listed, and a name that is not among them is an error, with the closest one.
+- **Values of another block.** A block can filter by the values another one returned, so its database sends only the
+  rows that can match (a semi-join):
+
+  ```sql
+  WITH signups   AT @logs AS ( db.events.find({ kind: "signup" }, { _id: 0, user_id: 1 }) ),
+       customers AT @shop AS ( SELECT id, name FROM customers WHERE id IN (signups.user_id) )
+  SELECT c.name FROM customers c JOIN signups s ON s.user_id = c.id
+  ```
+
+  - *Where.* `x IN (block.column)` and `x NOT IN (block.column)` in SQL; `[block.column]` in MongoDB
+    (`{ $in: [signups.user_id] }`, `$nin`) and in a GraphQL argument (`nodes(ids: [signups.gid])`);
+    `field in (block.column)` in a `$filter` of OData and Business Central. The brackets hold nothing else. OpenAPI
+    blocks take none: each API has its own way to receive a list. In local blocks and final statements the blocks are
+    tables: a `JOIN` or a subquery does it.
+  - *Which block.* Any other block of the same `WITH`, before or after it, with a database or local; a local block runs
+    with the local blocks it reads once those with a database are in. A name the body has in its own FROM (a table, an
+    alias, a CTE of its own) is that table, not the block, so a query written before this existed keeps its meaning.
+    Blocks that wait for each other are refused.
+  - *Order.* Blocks that use no others start at once, as before; one that does starts as soon as those are in the local
+    database ("waiting for signups" beside it until then). Its note then says how many values it took. Run reads it
+    again when one of those blocks was read since, or a local block between them changed.
+  - *The values* are the column's distinct ones, without the nulls, written once in one statement: never in batches,
+    which would give other results with OR, GROUP BY, LIMIT or NOT IN. Literals follow the column's type
+    (`GlobalSQLLinks.literal`): an integer goes in quotes where a quoted value takes the type of what it is compared
+    with (PostgreSQL, Steampipe, DuckDB, SQL Server), so it also finds a text column's; elsewhere both sides should be
+    of one type (a `CAST` in either block). Text with a backslash or a control character goes in hex where a backslash
+    may or may not escape. The read-only check reads the statement with the values in it. In MongoDB, text of 24 hex
+    digits is looked for as text and as an ObjectId, a UUID as text and as a UUID, an ISO moment as text and as a date.
+  - *No values.* `IN` finds nothing and `NOT IN` everything; the query is still sent, so the block has its columns. A
+    MongoDB or GraphQL block that returns nothing names no columns: its table has those its projection, its last
+    `$project` or `$group`, or its selection asks for.
+  - *Inside an array of a MongoDB document.* Each top-level field is a column, so a list of objects is one JSON text: to
+    join by a field of its items, `$match`, `$unwind` the list, `$match` again and `$project` the field. The block may
+    name the same values twice; the note counts them once.
+  - *Limits.* Over them the block fails, saying which column to filter first: 100,000 values (SQL Server and GraphQL
+    10,000, OData 1,000) and, with them in, a text of 4 MB (MongoDB 12 MB, GraphQL 1 MB, BigQuery 900 KB, DuckDB,
+    Steampipe and Pawrly 200 KB, an OData query 8 KB: some 200 short codes). The row limit is the block's own, after
+    the filter.
 - **Statements.** The editor holds statements ended by `;`, as the SQL editor (`GlobalSQLParser.script`). A `WITH`
   whose blocks name a database starts a group: the statement after its blocks and every statement after that, up to
   the next such `WITH`, are its final statements and share its blocks (they run on the local database, after the
@@ -2082,7 +2123,7 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   SQL Server, `//` comments and backslash escapes for MongoDB. A parenthesis inside a string or comment never closes a
   block. Errors say the line.
 - **Reading a block.** Each block runs on a connection of its own, opened beside its database's (same settings,
-  same SSH tunnel) and closed afterwards; blocks run in parallel. SQL is checked by the read-only check first
+  same SSH tunnel) and closed afterwards; blocks run in parallel, except those that use another's values. SQL is checked by the read-only check first
   (`SQLReadOnly.check`, as for MCP clients) and then runs inside the engine's read-only guard: PostgreSQL
   `BEGIN READ ONLY` … `ROLLBACK`; MySQL/MariaDB `sql_select_limit` and `START TRANSACTION READ ONLY` … `ROLLBACK`;
   SQLite and CSV `PRAGMA query_only = 1`; SQL Server `SET ROWCOUNT` and a transaction that is always rolled back;
@@ -2120,7 +2161,7 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   forgets the rows read and reads every block again from its database. ⌘↩ is a window shortcut of the tab (a hidden button), so it
   runs wherever the focus is in the tab. Stop drops the rows being read (the blocks' connections stop at their next
   batch) and interrupts the final statement. Forget Data (bottom bar) forgets every table.
-- **Progress.** In the editor, after the line of each block's `(`, a note shows its state: reading (with the seconds
+- **Progress.** In the editor, after the line of each block's `(`, a note shows its state: waiting (for which blocks), reading (with the seconds
   so far), read (rows, size of the values read in UTF-8 bytes, time), already read (rows, size), failed (the first
   line of the reason) or stopped; after the final statement's first line, its own (waiting for the blocks, running,
   rows and time), on the statement that ran. The notes are drawn by the text view (`CompletingTextView.lineNotes`) and placed by the text as it
@@ -2153,7 +2194,8 @@ aliases, values), `Core/GlobalSQLEngine.swift` (local database, reading each blo
   (`SQLFormatter.sameTokens`): one that would change is left as it is, with a note above the editor. One edit Undo
   takes back.
 - **Completion.** Only the statement under the cursor is read (the others are blanked). Inside a block that runs on a
-  database: that database's tables and columns, in its dialect; a Business Central or OData block, its options
+  database: after `IN (` (MongoDB and GraphQL: `[`), the other blocks' columns; elsewhere that database's tables and
+  columns, in its dialect; a Business Central or OData block, its options
   (`ODataCompletion`); a GraphQL block, the schema's fields (`GraphQLCompletion`); a MongoDB block, the shell's
   completion with that database's collections and each collection's fields (`MongoBlockAssist`, read once each in the
   background, as the shell does). Engines whose catalog lists tables only (Pawrly, BigQuery) read the columns of the

@@ -11,7 +11,7 @@ import FalciotBusinessCentral
 /// MongoDB database `niu_test_shot_events` (signups) and the store's orders. The databases are dropped before the
 /// process exits.
 extension ScreenshotRunner {
-    static let globalSQLViews: Set<String> = ["global-sql", "global-sql-files", "global-sql-colour"]
+    static let globalSQLViews: Set<String> = ["global-sql", "global-sql-files", "global-sql-colour", "global-sql-values"]
 
     static let globalSQLShotQuery = """
     WITH
@@ -40,8 +40,9 @@ extension ScreenshotRunner {
     private static let globalSQLCountries = ["ES", "FR", "IT", "SE", "GB", "ES", "DE", "PT", "NL", "CZ", "NO", "FR"]
 
     /// global-sql-files: the same query without servers, over four SQLite files of invented rows (their blocks in
-    /// SQL); global-sql-colour: that, with the colours of the first source open.
-    private static func globalSQLFiles(app: AppDelegate, choose: Bool) {
+    /// SQL); global-sql-colour: that, with the colours of the first source open. global-sql-values: blocks that use
+    /// another's values, and the guide.
+    private static func globalSQLFiles(app: AppDelegate, choose: Bool, values: Bool) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("niu-shot-gsql-\(getpid())", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         cleanups.append { try? FileManager.default.removeItem(at: dir) }
@@ -74,8 +75,24 @@ extension ScreenshotRunner {
         }
         guard let first else { return }
         main.resort()
-        connections.settings.globalSQL.guideHidden = true
-        let query = globalSQLShotQuery
+        connections.settings.globalSQL.guideHidden = !values
+        let query = values ? """
+            WITH
+              signups AT @events AS (
+                SELECT customer_id, channel FROM signups WHERE channel = 'search'
+              ),
+              customers AT @shop AS (
+                SELECT id, name, country FROM customers WHERE id IN (signups.customer_id)
+              ),
+              web AT @store AS (
+                SELECT customer_id, name FROM orders WHERE customer_id IN (customers.id)
+              )
+            SELECT c.name, c.country, s.channel, count(w.name) AS web_orders
+            FROM customers c
+            JOIN signups s ON s.customer_id = c.id
+            LEFT JOIN web w ON w.customer_id = c.id
+            GROUP BY c.id
+            """ : globalSQLShotQuery
             .replacingOccurrences(of: "SELECT id, name, email, country FROM", with: "SELECT id, name, country FROM")
             .replacingOccurrences(of: "db.signups.find({}, { _id: 0, customer_id: 1, channel: 1 })", with: "SELECT customer_id, channel FROM signups")
             .replacingOccurrences(of: "{ orders(first: 250) { nodes { name customer { email } } } }", with: "SELECT customer_id, name FROM orders")
@@ -103,7 +120,7 @@ extension ScreenshotRunner {
     }
 
     static func globalSQLScene(app: AppDelegate, view: String) {
-        if view != "global-sql" { globalSQLFiles(app: app, choose: view == "global-sql-colour"); return }
+        if view != "global-sql" { globalSQLFiles(app: app, choose: view == "global-sql-colour", values: view == "global-sql-values"); return }
         let env = ProcessInfo.processInfo.environment
         func server(_ key: String, _ kind: DBKind) -> (ConnectionConfig, String)? {
             guard let text = env[key], let u = URLComponents(string: text), let host = u.host else { return nil }

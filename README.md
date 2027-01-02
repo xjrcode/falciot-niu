@@ -220,6 +220,9 @@ ORDER BY i.spent DESC
   written as in the shell. Each top-level field becomes a column.
 - **APIs in their own language.** A GraphQL block is a query, a Business Central or OData block a `GET` with its
   options, and a Steampipe or Pawrly block plain SQL over its tables.
+- **Only the rows that match.** A block can filter by another one's values: with
+  `WHERE id IN (signups.user_id)` in `clients`, the 200 people who signed up bring 200 customers, not the 5 million
+  in the table. It is `{ $in: [signups.user_id] }` in MongoDB and `$filter=id in (signups.user_id)` in OData.
 - **Read once.** Each block's rows are kept until its text changes, so the final `SELECT` can be reworked without
   asking the sources again.
 

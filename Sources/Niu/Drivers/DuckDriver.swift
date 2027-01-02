@@ -24,6 +24,8 @@ final class DuckDriver: SQLDriver, @unchecked Sendable {
     }
 
     private static let library = Library()
+    /// Its library is where it should be (the self-test).
+    static var isHere: Bool { library != nil }
     let config: ConnectionConfig
     let dialect = SQLDialect.postgres
     let tap = QueryTap()

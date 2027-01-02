@@ -57,7 +57,8 @@ extension MainModel {
         return zip(found, aliases).map { f, a in
             GlobalSQLSource(alias: a, connectionName: f.1.name, database: f.0.name, kind: f.0.kind, tag: f.1.tag,
                             session: f.0.session, catalog: f.0.catalog, schema: f.0.kind.isAPI ? f.0.currentSchema : nil,
-                            needColumns: { [weak space = f.0] in space?.fillColumns(named: $0) })
+                            needColumns: { [weak space = f.0] in space?.fillColumns(named: $0) },
+                            collections: f.0.kind == .mongo ? f.0.items.map(\.name).filter { !$0.hasPrefix("system.") } : [])
         }
     }
 }
@@ -82,7 +83,17 @@ extension WorkspaceModel {
 final class GlobalSQLModel {
     struct BlockStatus: Identifiable, Equatable {
         enum State: Equatable {
+            /// The blocks whose values it uses are still being read.
+            case waiting(for: [String])
             case reading(since: Date), loaded(rows: Int, bytes: Int, seconds: Double), reused(rows: Int, bytes: Int), failed(String), stopped
+
+            /// Not read yet.
+            var isPending: Bool {
+                switch self {
+                case .waiting, .reading: return true
+                default: return false
+                }
+            }
         }
         var id: String { name.lowercased() }
         var name: String
@@ -92,6 +103,14 @@ final class GlobalSQLModel {
         /// Whose colour it has (`GlobalSQLSource.colourKey`).
         var colourKey = ""
         var state: State
+        /// The values of other blocks it was read with.
+        var used: [UsedValues] = []
+    }
+
+    /// How many values a block took from another (`GlobalSQLLinks`).
+    struct UsedValues: Equatable {
+        var block: String
+        var count: Int
     }
 
     /// The final statement's state, after the blocks'.
@@ -106,11 +125,19 @@ final class GlobalSQLModel {
         var columns: [String]
         var rows: Int
         var bytes = 0
-        /// The columns it returned (completion in the final statement).
+        /// The columns it returned (completion in the final statement) and their types.
         var readColumns: [String] = []
+        var types: [SQLTypeClass] = []
+        /// It returned nothing, not even its columns' names (`GlobalSQLRead.guessed`).
+        var guessed = false
+        /// The blocks whose values it uses, which of their reads it used (`version`), and how many values.
+        var link: GlobalSQLLinks.Link?
+        var version = 0
+        var needed: [String: Int] = [:]
+        var used: [UsedValues] = []
 
         func same(as o: Loaded) -> Bool {
-            alias == o.alias && connection == o.connection && database == o.database && body == o.body && columns == o.columns
+            alias == o.alias && connection == o.connection && database == o.database && body == o.body && columns == o.columns && link == o.link
         }
     }
 
@@ -163,6 +190,8 @@ final class GlobalSQLModel {
     @ObservationIgnored let store: ConnectionStore
     @ObservationIgnored private var local: GlobalSQLStore?
     @ObservationIgnored private var loaded: [String: Loaded] = [:]
+    /// Counts the blocks read: each read's `Loaded.version`.
+    @ObservationIgnored private var reads = 0
     /// What the MongoDB blocks' completion has read, by alias.
     @ObservationIgnored private var mongoAssist: [String: MongoBlockAssist] = [:]
     @ObservationIgnored private var stopFlag = LockedValue(false)
@@ -192,7 +221,7 @@ final class GlobalSQLModel {
             let d = GlobalSQLSource.dialect(src.kind)
             let body: String
             if src.kind == .mongo {
-                body = "db.collection.find({}, { _id: 1, name: 1 })"
+                body = "db." + MongoShell.written(src.collections.first ?? "collection") + ".find({}, { _id: 1 }).limit(50)"
             } else if src.kind == .graphql {
                 body = src.graphQLSchema.flatMap(GraphQLAPI.exampleBlock) ?? "{ customers(first: 50) { nodes { id } } }"
             } else if src.kind.isAPI {
@@ -260,13 +289,40 @@ final class GlobalSQLModel {
             fail(String(format: L("@%@ is not an open database. Open now: %@"), b.alias ?? "", names.isEmpty ? "—" : names))
             return
         }
-        // What each block needs: read it, or use what was read.
-        var plan: [(block: GlobalSQLQuery.Block, source: GlobalSQLSource, read: Bool)] = []
+        // Which blocks use another's values, and so wait for it.
+        let links: [String: GlobalSQLLinks.Link]
+        do {
+            links = try GlobalSQLLinks.links(q, style: { open[$0.lowercased()].flatMap { GlobalSQLListStyle($0.kind) } })
+        } catch {
+            let at = (error as? GlobalSQLError)?.offset
+            fail(at.map { String(format: L("Line %d: %@"), GlobalSQLParser.line(of: $0, in: text), error.localizedDescription) } ?? error.localizedDescription)
+            return
+        }
+        // What each block needs: read it, or use what was read. One that uses another's values is read again when that
+        // one is, or was since.
+        var fresh: [String: Loaded] = [:]
         for b in q.sources {
             guard let src = open[(b.alias ?? "").lowercased()] else { continue }
-            let key = Loaded(alias: src.alias, connection: src.session.config.id, database: src.database, body: b.body, columns: b.columns, rows: 0)
-            let same = loaded[b.name.lowercased()]?.same(as: key) ?? false
-            plan.append((b, src, reloadAll || !same))
+            fresh[b.name.lowercased()] = Loaded(alias: src.alias, connection: src.session.config.id, database: src.database, body: b.body,
+                                                columns: b.columns, rows: 0, link: links[b.name.lowercased()])
+        }
+        var decided: [String: Bool] = [:]
+        func mustRead(_ name: String) -> Bool {
+            if let d = decided[name] { return d }
+            var read = true
+            if !reloadAll, let old = loaded[name], let new = fresh[name], old.same(as: new) {
+                read = new.link?.needs.contains { mustRead($0) || loaded[$0]?.version != old.needed[$0] } ?? false
+            }
+            decided[name] = read
+            return read
+        }
+        let plan: [(block: GlobalSQLQuery.Block, source: GlobalSQLSource, read: Bool)] = q.sources.compactMap { b in
+            open[(b.alias ?? "").lowercased()].map { (b, $0, mustRead(b.name.lowercased())) }
+        }
+        /// The blocks being read that `b` waits for, as written.
+        func waits(_ b: GlobalSQLQuery.Block) -> [String] {
+            let needs = links[b.name.lowercased()]?.needs ?? []
+            return plan.filter { $0.read && needs.contains($0.block.name.lowercased()) }.map(\.block.name)
         }
         runID += 1
         let id = runID
@@ -278,7 +334,9 @@ final class GlobalSQLModel {
         blocks = plan.map { p in
             let l = loaded[p.block.name.lowercased()]
             return BlockStatus(name: p.block.name, alias: p.source.alias, label: p.source.label, tag: p.source.tag, colourKey: p.source.colourKey,
-                               state: p.read ? .reading(since: start) : .reused(rows: l?.rows ?? 0, bytes: l?.bytes ?? 0))
+                               state: !p.read ? .reused(rows: l?.rows ?? 0, bytes: l?.bytes ?? 0)
+                                   : waits(p.block).isEmpty ? .reading(since: start) : .waiting(for: waits(p.block)),
+                               used: p.read ? [] : l?.used ?? [])
         }
         giveColours(plan.map(\.source.colourKey))
         finalState = .waiting
@@ -291,26 +349,52 @@ final class GlobalSQLModel {
             let local: GlobalSQLStore
             do { local = try self.local ?? GlobalSQLStore() } catch { fail(error.localizedDescription); return }
             self.local = local
-            // Every block on its own connection, at once. The first one that fails ends the run there and then: the
-            // others are told to stop and what they read is dropped.
+            // Every block on its own connection, at once; one that uses others' values, as soon as those are in the
+            // local database. The first one that fails ends the run there and then: the others are told to stop and
+            // what they read is dropped.
             let failed: Bool = await withTaskGroup(of: (Int, Result<(GlobalSQLRead, Double), Error>).self) { group in
-                for (i, p) in toRead.enumerated() {
-                    let body = p.block.body, src = p.source
-                    group.addTask {
-                        let t0 = Date()
-                        do {
-                            let r = try await GlobalSQLReader.read(body, on: src, limit: limit, cancelled: { stop.get() })
-                            return (i, .success((r, Date().timeIntervalSince(t0))))
-                        } catch {
-                            return (i, .failure(error))
+                var toStart = Array(toRead.indices)
+                var missing = toRead.map { Set(waits($0.block).map { $0.lowercased() }) }
+                var used: [Int: [UsedValues]] = [:]
+                while true {
+                    for i in toStart where missing[i].isEmpty {
+                        toStart.removeAll { $0 == i }
+                        let p = toRead[i], body = p.block.body, src = p.source
+                        var uses: [GlobalSQLLinks.Use] = []
+                        if let link = links[p.block.name.lowercased()] {
+                            do {
+                                uses = try await self.values(link, for: src, local: local)
+                            } catch {
+                                guard id == self.runID, !stop.get() else { group.cancelAll(); return true }
+                                stop.set(true)
+                                group.cancelAll()
+                                self.blockFailed(p.block.name, src, error.localizedDescription, run: id)
+                                return true
+                            }
+                            guard id == self.runID, !stop.get() else { group.cancelAll(); return true }
+                            // A column used twice in the block is one list.
+                            var seen = Set<String>()
+                            used[i] = uses.filter { seen.insert($0.ref.key + "\u{0}" + $0.ref.column).inserted }
+                                .map { UsedValues(block: $0.ref.block, count: $0.list.values.count) }
+                            self.setState(p.block.name, .reading(since: Date()), used: used[i], run: id)
+                        }
+                        let taken = uses
+                        group.addTask {
+                            let t0 = Date()
+                            do {
+                                let r = try await GlobalSQLReader.read(body, uses: taken, on: src, limit: limit, cancelled: { stop.get() })
+                                return (i, .success((r, Date().timeIntervalSince(t0))))
+                            } catch {
+                                return (i, .failure(error))
+                            }
                         }
                     }
-                }
-                for await (i, outcome) in group {
+                    guard let (i, outcome) = await group.next() else { break }
                     guard id == self.runID, !stop.get() else { group.cancelAll(); return true }
                     let p = toRead[i]
                     do {
-                        let (r, secs) = try outcome.get()
+                        var (r, secs) = try outcome.get()
+                        if r.columns.isEmpty, r.rows.isEmpty { r = self.emptyRead(p.block, p.source) }
                         let columns = try Self.columns(of: r, block: p.block)
                         let table = p.block.name, rows = r.rows
                         // Its table is dropped and filled again: until that ends it holds nothing to reuse (a load
@@ -320,10 +404,17 @@ final class GlobalSQLModel {
                             try GlobalSQLStore.load(d, table: table, columns: columns, rows: rows, cancelled: { stop.get() })
                             try local.spillIfLarge()
                         }
+                        self.reads += 1
+                        let link = links[p.block.name.lowercased()]
+                        let needed = (link?.needs ?? []).map { ($0, self.loaded[$0]?.version ?? 0) }
                         self.loaded[p.block.name.lowercased()] = Loaded(alias: p.source.alias, connection: p.source.session.config.id,
                                                                         database: p.source.database, body: p.block.body,
                                                                         columns: p.block.columns, rows: rows.count, bytes: r.bytes,
-                                                                        readColumns: columns.map(\.name))
+                                                                        readColumns: columns.map(\.name), types: columns.map(\.type),
+                                                                        guessed: r.guessed, link: link, version: self.reads,
+                                                                        needed: Dictionary(needed, uniquingKeysWith: { a, _ in a }),
+                                                                        used: used[i] ?? [])
+                        for k in missing.indices { missing[k].remove(p.block.name.lowercased()) }
                         self.setState(p.block.name, .loaded(rows: rows.count, bytes: r.bytes, seconds: secs), run: id)
                     } catch {
                         stop.set(true)
@@ -368,6 +459,38 @@ final class GlobalSQLModel {
                 fail(String(format: L("Final statement: %@"), error.localizedDescription))
             }
         }
+    }
+
+    /// The values the uses of `link` take, from the local database (the blocks they come from are in it).
+    private func values(_ link: GlobalSQLLinks.Link, for source: GlobalSQLSource, local: GlobalSQLStore) async throws -> [GlobalSQLLinks.Use] {
+        let limit = GlobalSQLListStyle(source.kind)?.maxValues ?? 0
+        let from = link.refs.map { ($0, self.loaded[$0.key]?.types, self.loaded[$0.key]?.guessed ?? false) }
+        // A local block's columns have no type of their own, also when a block read before had its name.
+        let blocks = link.needs
+        return try await local.perform { d in
+            try from.map { ref, types, guessed in
+                let read = blocks.contains(ref.key)
+                return GlobalSQLLinks.Use(ref: ref, list: try GlobalSQLLinks.list(ref, link, types: read ? types : nil, guessed: read && guessed,
+                                                                                 limit: limit, driver: d))
+            }
+        }
+    }
+
+    /// A MongoDB or GraphQL block that returned nothing names no columns: the ones its query asks for, so that its
+    /// table is there, empty, for the final statement.
+    private func emptyRead(_ b: GlobalSQLQuery.Block, _ source: GlobalSQLSource) -> GlobalSQLRead {
+        var names = b.columns
+        if names.isEmpty {
+            if source.kind == .mongo {
+                names = (try? MongoShell.parse(b.body, readOnly: true)).map(MongoShell.fields) ?? []
+                if names.isEmpty { names = assist(source).columns(b.body) }
+            } else {
+                names = GraphQLCompletion.columns(b.body, schema: source.graphQLSchema)
+            }
+        }
+        var r = GlobalSQLRead(columns: (names.isEmpty ? ["_id"] : names).map { ($0, .text) }, rows: [])
+        r.guessed = true
+        return r
     }
 
     // MARK: colours
@@ -431,7 +554,7 @@ final class GlobalSQLModel {
     private func blockFailed(_ name: String, _ source: GlobalSQLSource, _ message: String, run: Int) {
         guard run == runID else { return }
         setState(name, .failed(message), run: run)
-        for b in blocks { if case .reading = b.state { setState(b.name, .stopped, run: run) } }
+        for b in blocks where b.state.isPending { setState(b.name, .stopped, run: run) }
         finalState = nil
         fail(String(format: L("%@ (@%@, %@): %@"), name, source.alias, source.label, message))
         runID += 1
@@ -451,8 +574,10 @@ final class GlobalSQLModel {
         var out: [CompletingTextView.LineNote] = []
         for b in q.blocks {
             guard let st = blocks.first(where: { $0.name.lowercased() == b.name.lowercased() }) else { continue }
-            let note: (String, String, NSColor)
+            var note: (String, String, NSColor)
             switch st.state {
+            case .waiting(let names):
+                note = ("clock", String(format: L("waiting for %@"), names.joined(separator: ", ")), grey)
             case .reading(let since):
                 note = ("hourglass", String(format: L("reading… %@"), GlobalChipText.seconds(now.timeIntervalSince(since))), grey)
             case .loaded(let n, let bytes, let secs):
@@ -466,6 +591,7 @@ final class GlobalSQLModel {
             case .stopped:
                 note = ("stop.circle", L("stopped"), grey)
             }
+            for u in st.used { note.1 += " · " + String(format: L("%@ values from %@"), u.count.formatted(), u.block) }
             out.append(CompletingTextView.LineNote(offset: b.bodyStart - 1, text: note.1, symbol: note.0, color: note.2))
         }
         if let f = finalState {
@@ -496,9 +622,10 @@ final class GlobalSQLModel {
         }
     }
 
-    private func setState(_ name: String, _ s: BlockStatus.State, run: Int) {
+    private func setState(_ name: String, _ s: BlockStatus.State, used: [UsedValues]? = nil, run: Int) {
         guard run == runID, let i = blocks.firstIndex(where: { $0.name == name }) else { return }
         blocks[i].state = s
+        if let used { blocks[i].used = used }
     }
 
     private func fail(_ message: String) {
@@ -515,7 +642,7 @@ final class GlobalSQLModel {
         local?.interrupt()
         runID += 1
         running = false
-        for i in blocks.indices { if case .reading = blocks[i].state { blocks[i].state = .stopped } }
+        for i in blocks.indices where blocks[i].state.isPending { blocks[i].state = .stopped }
         finalState = nil
         error = L("Stopped.")
     }
@@ -603,6 +730,7 @@ final class GlobalSQLModel {
         let open = byAlias()
         if let (body, start, alias) = Self.block(at: cursor, in: text, rules: { open[$0.lowercased()]?.rules }) {
             guard let src = open[alias.lowercased()] else { return nil }
+            if let r = completeValues(text, cursor, body: body, start: start, src, open) { return r }
             if src.kind == .mongo {
                 guard var r = MongoShellAssist.suggest(text: body, cursor: cursor - start, catalog: assist(src).catalog) else { return nil }
                 r.range.location += start
@@ -641,6 +769,41 @@ final class GlobalSQLModel {
             }
         }
         return SQLCompletion.suggest(text: plain, cursor: cursor, catalog: q.map { localCatalog($0, open) } ?? .empty, dialect: .sqlite)
+    }
+
+    /// Inside a block, after `IN (` (MongoDB and GraphQL: `[`): the other blocks' columns, whose values can go there.
+    /// Nil anywhere else, and when what is typed starts none of them (its own database's completion goes on).
+    private func completeValues(_ text: String, _ cursor: Int, body: String, start: Int, _ src: GlobalSQLSource,
+                                _ open: [String: GlobalSQLSource]) -> SQLCompletion.Result? {
+        guard let style = GlobalSQLListStyle(src.kind), let place = GlobalSQLLinks.place(body, cursor: cursor - start, style: style) else { return nil }
+        // While the block is being typed the WITH does not parse: closed here, it does.
+        let rules = { (a: String) in open[a.lowercased()]?.rules }
+        let ns = text as NSString
+        let closed = ns.substring(to: cursor) + "x" + (style == .mongo || style == .graphql ? "])})" : "))") + " SELECT 1"
+        let whole = GlobalSQLParser.script(text, rules: rules).statements.first { q in q.blocks.contains { $0.bodyStart == start } }
+        guard let q = whole ?? GlobalSQLParser.script(closed, rules: rules).statements.first(where: { q in q.blocks.contains { $0.bodyStart == start } }),
+              let own = q.blocks.first(where: { $0.bodyStart == start }) else { return nil }
+        let tables = GlobalSQLLinks.scan(own.body, style).own
+        let others = localCatalog(q, open).tables.filter { $0.name.lowercased() != own.name.lowercased() && !tables.contains($0.name.lowercased()) }
+        let quote = GlobalSQLLinks.written
+        let typed = place.typed.lowercased()
+        var items: [SQLCompletion.Suggestion] = []
+        if let block = place.block {
+            guard let t = others.first(where: { $0.name.caseInsensitiveCompare(block) == .orderedSame }) else { return nil }
+            items = t.columns.filter { typed.isEmpty || $0.lowercased().contains(typed) }
+                .map { SQLCompletion.Suggestion(text: quote($0), kind: .column, detail: t.name) }
+        } else {
+            for t in others {
+                let named = typed.isEmpty || t.name.lowercased().hasPrefix(typed)
+                if t.columns.isEmpty, named { items.append(SQLCompletion.Suggestion(text: quote(t.name), kind: .table, detail: L("another block"))) }
+                for c in t.columns where named || c.lowercased().hasPrefix(typed) {
+                    items.append(SQLCompletion.Suggestion(text: quote(t.name) + "." + quote(c), kind: .column, detail: L("another block's values")))
+                }
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        return SQLCompletion.Result(range: NSRange(location: start + place.start, length: (place.typed as NSString).length),
+                                    items: Array(items.prefix(SQLCompletion.maxItems)), prefix: place.typed, qualified: place.block != nil)
     }
 
     private func assist(_ src: GlobalSQLSource) -> MongoBlockAssist {
@@ -1124,6 +1287,8 @@ private struct GlobalSQLGuide: View {
                 Text("Each WITH block runs on the database after AT @, in that database's own SQL (MongoDB: a find or aggregate that returns flat documents). Its rows become a table named after the block in a local SQLite database, where the final SELECT runs: join a CSV with MySQL and PostgreSQL as if they were one database.")
                     .font(.callout).lineLimit(1...4)
                 Text("Blocks only read. Run runs the selection or the statement under the cursor; statements after a WITH, each ended by ;, share its blocks. It reads only the blocks that changed and reuses the rows of the others; Run Again on Every Source, in the menu beside it, reads them all again.")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
+                Text("To read only the rows that match another block, give a block its values: WHERE id IN (signups.user_id), or { $in: [signups.user_id] } in MongoDB. It waits for that block and its database filters by them.")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1...3)
                 let s = model.sources()
                 if !s.isEmpty {

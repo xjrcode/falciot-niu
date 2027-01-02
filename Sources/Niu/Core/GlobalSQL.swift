@@ -402,54 +402,55 @@ enum GlobalSQLParser {
         /// With `i` just after an opening parenthesis: the offset of the one that closes it, or nil when a
         /// parenthesis, string or comment is left open.
         mutating func matchingClose(_ rules: Rules) -> Int? {
-            let o = Self.options(rules)
             var depth = 1
             while i < u.count {
                 let before = i
                 skipTrivia(rules)
                 if i > u.count { return nil }
                 if i != before { continue }
-                let c = u[i]
-                switch c {
+                switch u[i] {
                 case 40: depth += 1; i += 1
                 case 41:
                     depth -= 1
                     if depth == 0 { return i }
                     i += 1
-                case 39:   // '…'
-                    let escapes: Bool
-                    switch o.single {
-                    case .always: escapes = true
-                    case .never: escapes = false
-                    case .ePrefixOnly: escapes = i > 0 && (u[i - 1] == 69 || u[i - 1] == 101) && (i < 2 || !Self.isWordPart(u[i - 2]))
-                    }
-                    guard skipQuoted(close: 39, backslash: escapes) else { return nil }
-                case 34:
-                    guard skipQuoted(close: 34, backslash: o.double) else { return nil }
-                case 96:
-                    guard skipQuoted(close: 96, backslash: rules == .mongo) else { return nil }
-                case 91 where o.bracketIdentifiers:
-                    guard skipQuoted(close: 93, backslash: false) else { return nil }
-                case 36 where o.dollarQuotes:
-                    var j = i + 1
-                    if let f = at(j), Self.isWordStart(f) { while let x = at(j), Self.isWordPart(x), x != 36 { j += 1 } }
-                    if at(j) == 36 {
-                        let tag = Array(u[i...j])
-                        var k = j + 1
-                        var found = false
-                        while k + tag.count <= u.count {
-                            if Array(u[k..<(k + tag.count)]) == tag { found = true; break }
-                            k += 1
-                        }
-                        guard found else { return nil }
-                        i = k + tag.count
-                    } else {
-                        i += 1
-                    }
-                default: i += 1
+                default:
+                    if let closed = passQuoted(rules) { if !closed { return nil } } else { i += 1 }
                 }
             }
             return nil
+        }
+
+        /// A string or quoted name that starts at `i`, as `rules` reads them, passed over: true, or false when it is
+        /// never closed; nil when none starts there (`i` is left where it was for both).
+        mutating func passQuoted(_ rules: Rules) -> Bool? {
+            guard let c = at(i) else { return nil }
+            let o = Self.options(rules)
+            switch c {
+            case 39:   // '…'
+                let escapes: Bool
+                switch o.single {
+                case .always: escapes = true
+                case .never: escapes = false
+                case .ePrefixOnly: escapes = i > 0 && (u[i - 1] == 69 || u[i - 1] == 101) && (i < 2 || !Self.isWordPart(u[i - 2]))
+                }
+                return skipQuoted(close: 39, backslash: escapes)
+            case 34: return skipQuoted(close: 34, backslash: o.double)
+            case 96: return skipQuoted(close: 96, backslash: rules == .mongo)
+            case 91 where o.bracketIdentifiers: return skipQuoted(close: 93, backslash: false)
+            case 36 where o.dollarQuotes:
+                var j = i + 1
+                if let f = at(j), Self.isWordStart(f) { while let x = at(j), Self.isWordPart(x), x != 36 { j += 1 } }
+                guard at(j) == 36 else { return nil }
+                let tag = Array(u[i...j])
+                var k = j + 1
+                while k + tag.count <= u.count {
+                    if Array(u[k..<(k + tag.count)]) == tag { i = k + tag.count; return true }
+                    k += 1
+                }
+                return false
+            default: return nil
+            }
         }
 
         /// From `i`: the offset of the `;` that ends the statement there, read with `rules` (strings, quoted names

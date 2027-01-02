@@ -721,6 +721,19 @@ enum SelfTestBusinessCentral {
             check(r.rows.count == 3 && r.columns.map(\.name).prefix(2) == ["id", "number"] && r.columns.first { $0.name == "balance" }?.type == .decimal,
                   "bc: a Global SQL block reads every page, typed (\(r.rows.count) rows)")
         } else { check(false, "bc: a Global SQL block reads every page") }
+        // Another block's values: in the address as the field's filter, encoded whole.
+        let named = "GET customers?$select=number&$filter=number in (s.code)"
+        let uses = GlobalSQLLinks.refs(named, name: "c", blocks: ["s"], style: .odata).map {
+            GlobalSQLLinks.Use(ref: $0, list: GlobalSQLList(values: [.text("C002"), .text("A&$top=0")], type: .text))
+        }
+        let asked = LockedValue(false)
+        Task { @MainActor in
+            _ = try? await GlobalSQLReader.read(named, uses: uses, on: src, limit: 10, cancelled: { false })
+            asked.set(true)
+        }
+        _ = spin(10) { asked.get() }
+        check(seen.get().reads.contains { $0.contains("$select=number&$filter=(number eq 'C002' or number eq 'A&$top=0')") || $0.contains("$filter=(number eq 'C002' or number eq 'A%26$top%3D0')") },
+              "bc: a block takes another's values (\(seen.get().reads.last ?? "-"))")
         if case .failure(let e)? = block("GET customers", limit: 2) {
             check(e is GlobalSQLReader.LimitExceeded, "bc: a block past the row limit is refused (\(e.localizedDescription))")
         } else { check(false, "bc: a block past the row limit is refused") }
