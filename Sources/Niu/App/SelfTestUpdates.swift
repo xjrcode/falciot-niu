@@ -60,9 +60,15 @@ enum SelfTestUpdates {
         check(version != nil && plist["CFBundleVersion"] as? String == version && (plist["NiuBuildNumber"] as? String)?.isEmpty == false,
               "updates: CFBundleVersion is the version (\(version ?? "-")), the build number is NiuBuildNumber (\(plist["NiuBuildNumber"] as? String ?? "-"))")
         let feedURL = URL(string: plist["SUFeedURL"] as? String ?? "")
+        // Each architecture has its own feed (build-app.sh).
+        #if arch(arm64)
+        let feedFile = "appcast.xml"
+        #else
+        let feedFile = "appcast-x86_64.xml"
+        #endif
         check(plist["NiuUpdateTest"] != nil || (feedURL?.scheme == "https" && feedURL?.host == "github.com"
-                                                && feedURL?.path.hasSuffix("/releases/latest/download/appcast.xml") == true),
-              "updates: the feed is the latest GitHub release's appcast.xml (\(feedURL?.absoluteString ?? "none"))")
+                                                && feedURL?.path.hasSuffix("/releases/latest/download/\(feedFile)") == true),
+              "updates: the feed is the latest GitHub release's \(feedFile) (\(feedURL?.absoluteString ?? "none"))")
         check(plist["SUEnableSystemProfiling"] as? Bool == false && plist["SUVerifyUpdateBeforeExtraction"] as? Bool == true
               && plist["SUEnableAutomaticChecks"] == nil,
               "updates: no system profile, archives verified before extraction, Sparkle asks before checking automatically")
