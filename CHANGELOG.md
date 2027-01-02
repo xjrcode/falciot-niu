@@ -2,6 +2,14 @@
 
 What changed in each version of Niu. The section of the version being built is published as the notes of its release.
 
+## 0.8.0
+
+- **Read only the rows that match.** In Global SQL a block can filter by another one's values: `WHERE id IN (signups.user_id)`, `{ $in: [signups.user_id] }` in MongoDB, `$filter=id in (signups.user_id)` in OData and Business Central, and `[signups.gid]` in GraphQL. Two hundred sign-ups bring two hundred customers instead of the whole table.
+- **Tabs of every connection, together.** Going to another connection no longer hides the tabs of the one before. On top, each says which connection it is from; on the side, they are grouped by connection. Settings › Appearance › Tabs can still show only those of the connection on screen.
+- **Niu for Intel Macs.** There are now two downloads: `arm64` for Apple silicon and `x86_64` for Intel, both for macOS 26 or later. The Intel app has been tested through Rosetta, not yet on an Intel Mac: if you have one, tell us how it goes.
+- **Show All in MongoDB.** Beside Find, and under "No documents match", it takes the filter out and shows every document again.
+- **A mistyped MongoDB collection is an error in Global SQL.** It said zero rows, as if nothing matched; now it says the collection does not exist and which ones do.
+
 ## 0.7.4
 
 - **CSV numbers are read as they are written.** A column of amounts such as `-1.346,20`, `+275,00` or `615,40 EUR` is now a column of numbers: it sorts, adds up and draws charts. The table holds the plain number, and the file keeps its commas, thousands separators, signs and currency when a change is saved.
